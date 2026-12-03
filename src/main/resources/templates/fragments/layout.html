@@ -95,7 +95,7 @@
         th:with="evaluation=${license != null and license.showEvaluationBanner()},
                  renewal=${isAdmin == true and license != null and license.showRenewalWarning()},
                  readOnly=${license != null and license.mode().name() == 'READ_ONLY'},
-                 adminPage=${active == 'admin' or active == 'integrations' or active == 'audit'}"
+                 adminPage=${active == 'admin' or active == 'integrations' or active == 'audit' or active == 'email-templates'}"
         th:classappend="(${demo} or ${evaluation} or ${renewal} or ${readOnly}) ? 'has-demo-strip'" data-bs-theme="dark">
     <!--/* The first thing the keyboard reaches: past the bar, to the page itself. */-->
     <a class="skip-link visually-hidden-focusable" href="#main-content">Skip to main content</a>
@@ -188,8 +188,9 @@
                 <li th:replace="~{fragments/layout :: navItem('pqc', @{/pqc}, 'shield-check', 'Post-quantum', 'risky-names')}"></li>
 
                 <!--/* Administrators and auditors, whatever the license says: the
-                       administration page, the integrations and the audit trail, under one
-                       entry. Entries here are one line each too: navMenuItem(...), the same
+                       administration page, the integrations, the audit trail and (where
+                       the license includes email) the email templates, under one entry.
+                       Entries here are one line each too: navMenuItem(...), the same
                        arguments as navItem. */-->
                 <li class="nav-item dropdown" th:if="${canReadAdmin}"
                     th:classappend="${adminPage} ? 'active'">
@@ -204,6 +205,7 @@
                         <a th:replace="~{fragments/layout :: navMenuItem('admin', @{/admin}, 'shield-check', 'Overview', null)}"></a>
                         <a th:replace="~{fragments/layout :: navMenuItem('integrations', @{/admin/integrations}, 'key', 'Integrations', null)}"></a>
                         <a th:replace="~{fragments/layout :: navMenuItem('audit', @{/admin/audit}, 'lock', 'Audit log', null)}"></a>
+                        <a th:replace="~{fragments/layout :: navMenuItem('email-templates', @{/admin/email-templates}, 'mail', 'Email templates', 'notifications')}"></a>
                     </div>
                 </li>
             </ul>

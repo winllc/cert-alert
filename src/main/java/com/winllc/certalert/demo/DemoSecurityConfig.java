@@ -1,5 +1,6 @@
 package com.winllc.certalert.demo;
 
+import com.winllc.certalert.mailtemplate.web.EmailTemplateAdminController;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -170,6 +171,14 @@ public class DemoSecurityConfig {
                                         && !licensing.isFullyLicensed()))
                         .requestMatchers("/admin/license", "/admin/license/**")
                         .hasRole("ADMIN")
+                        // The email templates: read and previewed by those who read them
+                        // anywhere else - a preview renders a draft and keeps nothing - and
+                        // never saved, reverted, reset or sent, which fall to the last rule.
+                        .requestMatchers(HttpMethod.GET, "/admin/email-templates", "/api/v1/admin/email-templates",
+                                "/api/v1/admin/email-templates/**")
+                        .hasAnyRole("ADMIN", "AUDITOR")
+                        .requestMatchers(HttpMethod.POST, EmailTemplateAdminController.PREVIEW)
+                        .hasAnyRole("ADMIN", "AUDITOR")
                         // The search tables and the export, which ask by POST and change nothing.
                         .requestMatchers(HttpMethod.POST, READ_ONLY_POSTS)
                         .authenticated()

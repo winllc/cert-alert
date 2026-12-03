@@ -11,7 +11,7 @@ disabilities. The draft Accessibility Conformance Report built from it is
 
 The CertAlert web application: every page an administrator, auditor or reader reaches -
 sign-in and the notice-and-consent banner; People, Servers, Certificates, Projects, Metrics,
-Post-quantum, Notifications; Administration, Audit log, Integrations, License; the person, server and project
+Post-quantum, Notifications; Administration, Audit log, Integrations, Email templates, License; the person, server and project
 pages; error pages - and the HTML email it sends (the expiry round-up and alerts). Not in
 scope: the REST API and OpenAPI document (no user interface), the Helm chart and installer
 scripts, and third-party identity providers' sign-in pages reached through SSO.
@@ -25,7 +25,10 @@ scripts, and third-party identity providers' sign-in pages reached through SSO.
    the WCAG 2.0 and 2.1 A and AA rules (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`). The build
    fails on any serious or critical violation. It also scans with a search-table row opened
    from the keyboard, the Post-quantum page with its folded filters, sources and policy form
-   opened, and a server page carrying a post-quantum TLS result, and checks that the skip link
+   opened, a server page carrying a post-quantum TLS result, and the Email templates page with a
+   message previewed (the editor, the preview and its plain text; the rendered email itself on
+   a page of its own, because axe cannot run inside the preview's frame, which is sandboxed
+   with scripts off), and checks that the skip link
    is the first thing Tab reaches and moves focus to the main region. axe's best-practice rules are reported alongside, without failing
    the build. Reports: `build/reports/a11y/axe-summary.md` and `axe-results.json`.
 2. **Review** of the Thymeleaf templates, the page scripts and the stylesheet against each
@@ -113,7 +116,7 @@ applicable.
 | 3.1.2 Language of parts | AA | N/A | Directory data is shown as written. |
 | 3.2.1 On focus / 3.2.2 On input | A | S | Filters update the table in place, without moving focus or the page. |
 | 3.2.3 Consistent navigation / 3.2.4 Consistent identification | AA | S | One layout fragment for every page; every entry on the bar comes from one `navItem` fragment, and the current page is marked with `aria-current="page"`. |
-| 3.3.1 Error identification | A | S | Errors are said in text next to the form, in a status region. |
+| 3.3.1 Error identification | A | S | Errors are said in text next to the form, in a status region. A template the email sandbox refuses lists every reason, with its line, in an alert that takes focus. |
 | 3.3.2 Labels or instructions | A | S | |
 | 3.3.3 Error suggestion | AA | S | Messages say what to change ("Give the token a name of up to 120 characters"). |
 | 3.3.4 Error prevention (legal, financial, data) | AA | S | Deleting and revoking ask for confirmation; prune and cleanup have previews. |
@@ -124,20 +127,25 @@ applicable.
 | --- | --- | --- | --- |
 | 4.1.1 Parsing | A | S | (Treated as always satisfied for HTML since the 2023 WCAG errata.) |
 | 4.1.2 Name, role, value | A | S | Native controls; the row toggle and sort buttons expose `aria-expanded`/`aria-sort`. Everything folded away - the Filters panel, the Columns menu, the Administration and account menus, the export menus, the "New ..." forms and a certificate's serial and fingerprint - opens from a button that carries `aria-expanded`; a filter chip is a button named "Remove filter: ...", and focus moves to the next chip, or back to Filters, when it goes. The column chooser is a fieldset of labelled check boxes. *Manual check pending* with a screen reader. |
-| 4.1.3 Status messages | AA | S | Counts, saved-view and export results, job status and form results are `role="status"`/`aria-live`. |
+| 4.1.3 Status messages | AA | S | Counts, saved-view and export results, job status and form results are `role="status"`/`aria-live`; so are the email template editor's results (saved, reset, sent) and a preview's notes. |
 
 ## Email
 
 The round-up and alert emails are HTML with a plain-text alternative; layout tables are
-`role="presentation"`, data tables have header cells, and the classification marking is text
-at the top and bottom of both parts and in the subject. *Manual check pending* in Outlook with a
+`role="presentation"`, data tables have header cells, the round-up's `<html>` says its
+language (`lang="en"`), and the classification marking is text at the top and bottom of both
+parts and in the subject. The scan of a previewed message found its faint grey (the dates,
+serials and footer) at 3.7:1; it is now `#68727d`, 4.9:1 on white. Administrators can now edit the round-up's templates
+(Administration > Email templates); what they write is theirs to keep accessible, and the
+page's preview is where to check it - the packaged templates are the model. *Manual check pending* in Outlook with a
 screen reader.
 
 ## Known gaps and next steps
 
 1. Screen-reader testing (JAWS and NVDA on Windows with Chrome/Edge, VoiceOver on macOS)
-   of the search tables, the expanded certificate detail, the pickers and the Integrations
-   page.
+   of the search tables, the expanded certificate detail, the pickers, the Integrations
+   page and the Email templates editor (two long monospace text areas, and the rendered
+   preview in a frame).
 2. Windows High Contrast / `forced-colors` mode: badges lose their tint (their text remains);
    not yet reviewed.
 3. Text-spacing override on the classification bars (1.4.12).

@@ -819,3 +819,15 @@ p[role="status"]:empty {
     letter-spacing: normal;
     font-size: 0.875rem;
 }
+
+/* Email templates: the rendered message, in a frame that runs nothing, tall enough to read. */
+.email-preview-frame {
+    height: 32rem;
+    background: #fff;
+}
+
+#preview-text {
+    white-space: pre-wrap;
+    max-height: 32rem;
+    overflow: auto;
+}

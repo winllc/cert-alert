@@ -105,7 +105,18 @@ public final class ApiEndpoints {
             post("/api/v1/admin/server-attributes", ApiScope.ADMIN),
             rule(HttpMethod.PUT, "/api/v1/admin/server-attributes/*", ApiScope.ADMIN),
             rule(HttpMethod.DELETE, "/api/v1/admin/server-attributes/*", ApiScope.ADMIN),
-            get("/api/v1/license", ApiScope.ADMIN));
+            get("/api/v1/license", ApiScope.ADMIN),
+            // The round-up's email templates. A token may edit them as an administrator may -
+            // the sandbox holds a token's template to what it holds anybody's - but not send
+            // a test, which goes to the signed-in person's own address and a token has none.
+            get("/api/v1/admin/email-templates", ApiScope.ADMIN),
+            get("/api/v1/admin/email-templates/*", ApiScope.ADMIN),
+            rule(HttpMethod.PUT, "/api/v1/admin/email-templates/*", ApiScope.ADMIN),
+            rule(HttpMethod.DELETE, "/api/v1/admin/email-templates/*", ApiScope.ADMIN),
+            get("/api/v1/admin/email-templates/*/versions", ApiScope.ADMIN),
+            get("/api/v1/admin/email-templates/*/versions/*", ApiScope.ADMIN),
+            post("/api/v1/admin/email-templates/*/versions/*/revert", ApiScope.ADMIN),
+            post("/api/v1/admin/email-templates/*/preview", ApiScope.ADMIN));
 
     private static Rule get(String pattern, ApiScope scope) {
         return new Rule(HttpMethod.GET, pattern, scope);

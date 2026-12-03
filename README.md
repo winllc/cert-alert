@@ -717,7 +717,8 @@ whether it is open (`aria-expanded`).
 
 - **The bar** has the inventory - People, Servers, Certificates, Projects and Metrics, the
   last two where the license includes them - and, for administrators and auditors, an
-  **Administration** menu with the overview, Integrations and the Audit log. The bell is the
+  **Administration** menu with the overview, Integrations, the Audit log and, where the
+  license includes email, Email templates. The bell is the
   way to notifications; the **account menu** (your name) holds your role, how you signed in,
   your directory entry and signing out.
 - **One strip under the bar** says what a visitor has to know before anything else - a demo,
@@ -2617,8 +2618,102 @@ cert-alert:
 
 What these messages say is a deployment's own — who signs them, what the internal renewal
 process is called, what somebody is meant to do next — and none of that belongs in an image
-everybody shares. Point `template-directory` at a directory and the templates in it are used
-in place of the packaged ones:
+everybody shares. There are two ways to change it, and the packaged templates underneath
+both.
+
+**Where each template comes from**, first match wins, per half (HTML and plain text):
+
+1. **An edit made on Administration → Email templates**, kept in the database with its
+   history;
+2. **a file in `template-directory`**, where one is configured and holds that template;
+3. **the template packaged in the jar.**
+
+Resetting an edit hands the template back to the directory's file, or the jar's. A save that
+leaves one half word for word as it already was stores only the other, so editing the plain
+text does not freeze a copy of the HTML, and a later release's HTML still arrives.
+
+##### Editing them in the browser
+
+**Administration → Email templates** (administrators edit; auditors read and preview; needs the
+`notifications` licensed feature) lists the three templates — `expiring-user`,
+`expiring-server` and `fragments`, the header, table and footer both messages are built
+from — with where each half comes from: *Edited here*, *Override directory* or *Packaged*.
+Opening one gives:
+
+- **the text**, HTML and plain text, in two monospace boxes. The subject is not a template:
+  it is `subject-prefix` and the round-up's headline, and the page says so;
+- **Preview**, rendered on the server in the same sandbox the round-up uses, against a
+  made-up round-up (greeted by name, or not) or against somebody in the directory — a
+  person for `expiring-user`, a server for `expiring-server` — built from their own
+  certificates and addressed as the round-up would address it. Nothing is saved or sent,
+  and the HTML is shown in a frame that runs nothing. Auditors may preview, drafts included;
+- **Send a test to me**, where a mail server is configured: the preview, to the signed-in
+  administrator's own address in the directory and nobody else's, through the outbox;
+- **Save**, which first checks the draft against the sandbox's rules and renders it against
+  every sample round-up — with a name and without, a pair, an expired and an expiring
+  certificate, and for `fragments` both messages. A draft that fails is refused with every
+  reason, line by line, and nothing is saved;
+- **History**: every save, revert and reset, with who and when and an optional note. Any
+  version can be loaded into the editor, or put back as a new version (checked again, since
+  the sandbox may since have grown stricter); **Reset to default** takes the edit away.
+
+Every change is audited (`email-template.changed`, `.reverted`, `.reset`, and
+`.test-sent`), and the next round-up anywhere uses it: each run reads the templates again as
+it starts, so an edit saved on one replica reaches the others without a restart. In a demo
+the page is read-only — the text can be changed and previewed, not saved.
+
+The same is an API, under `/api/v1/admin/email-templates`, documented in the OpenAPI
+document: list, read, save (`PUT`), reset (`DELETE`), the versions, revert and preview. A token
+needs the `admin` scope; sending a test is for a person in a browser, not a token.
+
+##### The sandbox
+
+A template is code that runs on the server, and Thymeleaf's expressions are Spring's
+expression language: left alone they reach beans (`${@name}`), static methods
+(`${T(java.lang.Runtime).getRuntime()}`), constructors (`${new java.io.File('/')}`) and any
+method on anything. So **every email template — edited here, in the template directory, or
+packaged — is rendered by an engine of its own**, not the one that renders the pages:
+
+- expressions are evaluated in a `SimpleEvaluationContext` with no bean resolver, no type
+  locator and no constructors; properties are read only from the round-up itself
+  (`ExpiryDigest`, its entries, Thymeleaf's iteration status), by their getters, never
+  `getClass()`; the only methods are `#strings.listJoin`, `abbreviate`, `isEmpty`,
+  `toUpperCase` and `toLowerCase`, and a collection's `size()` and `isEmpty()`;
+- the engine resolves the five email templates by name and nothing else — no file, class
+  path or URL — so `th:insert` and `th:replace` reach `email/fragments` at most; links
+  (`@{...}`) and messages (`#{...}`) refuse;
+- before anything is saved, and again whenever a template is loaded from wherever it came
+  from, its text is checked: `${...}` and `*{...}` are parsed and refused if they hold a type,
+  a constructor, a bean, a function, an assignment, a regular expression, a variable other
+  than `#strings`, or a call to anything else; `#{...}` and `@{...}` are refused;
+  preprocessing (`__${...}__`) is refused; a message inserts fragments from
+  `email/fragments`, named outright, and `fragments` inserts from nothing, so no template
+  inserts from itself and none can go round for ever; in HTML
+  nothing may be written out unescaped (`th:utext`, `[(...)]`), so a name or subject from the
+  directory is always text; and each half is at most 65,536 characters, an expression 1,000.
+
+What the round-up's model holds is `${digest}`: `recipientName`, `headline`, `total`,
+`expired`, `expiring`, `certificateCount`, `ownerType` and `entries`, each entry with
+`ownerName`, `ownerDn`, `subjectDn`, `issuerDn`, `serialNumbers`, `serialNumber`,
+`useSummary`, `pair`, `certificateCount`, `keyDescription`, `hashAlgorithm`, `days`,
+`daysAbsolute`, `expired`, `day`, `notAfter`, `summary` and `datedSummary`. A name that is not
+in scope is null, as it always was; a property the model does not have is an error.
+
+`${`, `*{`, `#{`, `@{` and `~{` are read as expressions wherever they appear, a `<style>` block
+included: write CSS as `* { ... }`, with a space.
+
+**Upgrading.** A template directory's files are now rendered in this sandbox too, because an
+edited `fragments` is inserted into them and the packaged `fragments` into them. One that
+calls a method on the model, reaches for a bean or a type, uses `th:utext`, inserts from a
+template other than `email/fragments` or uses preprocessing will be refused where it used to
+render: the round-up reports it as a message that could not be built (a dry run shows it),
+and the page shows it with the reason. The packaged templates needed no change beyond a
+`lang` on their `<html>`.
+
+##### A directory of your own
+
+Point `template-directory` at a directory and the templates in it are used in place of the
+packaged ones:
 
 ```yaml
 cert-alert:
@@ -2633,15 +2728,14 @@ The layout mirrors the jar, so the files go in an `email` subdirectory:
 /etc/cert-alert/templates/
 └── email/
     ├── expiring-user.html      expiring-user.txt
-    └── expiring-server.html    expiring-server.txt
+    ├── expiring-server.html    expiring-server.txt
+    └── fragments.html
 ```
 
 **Only what is there is used.** A directory holding one file overrides one template and the
 rest still come from the jar, so changing the wording of one message does not mean taking
-ownership of all four and keeping them in step with the packaged ones for ever. Start by
-copying the one you want to change out of `src/main/resources/templates/email`, since the
-model it renders — `digest.recipientName`, `digest.headline`, `digest.entries` and each
-entry's fields — is what the templates document.
+ownership of all of them and keeping them in step with the packaged ones for ever. Start by
+copying the one you want to change out of `src/main/resources/templates/email`.
 
 In a container, mount the directory read-only and name it in the environment:
 
@@ -2654,15 +2748,15 @@ services:
       CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY: /etc/cert-alert/templates
 ```
 
-Templates are read once and cached, so an edit to a mounted file takes effect on the next
-restart. The setting has to be **absent** to be off rather than empty: an empty value is a
-misconfiguration and says so at startup, because the alternative is a resolver silently
-pointing at whatever directory the process started in. When a directory is configured, one
-line at startup says which:
+The files are read again as each round-up starts, so an edit to a mounted file takes effect
+on the next run. The setting has to be **absent** to be off rather than empty: an empty value
+is a misconfiguration and says so at startup, because the alternative is quietly reading
+templates from whatever directory the process started in. When a directory is configured,
+one line at startup says which:
 
 ```
 INFO  c.w.c.config.EmailTemplateConfig : Email templates will be read from
-      /etc/cert-alert/templates/ before the packaged ones
+      /etc/cert-alert/templates before the packaged ones
 ```
 
 ### Editing the directory
@@ -3658,7 +3752,7 @@ the documentation site: [audit-logging.md](https://github.com/winllc/ens-apps-do
 | authentication | `auth.login` (success and failure; `details.method` `x509` or `ldap`, the attempted name as an `anonymous` actor on failure, `alert` severity after repeated failures for one name; a published client certificate refused as revoked, expired or not yet valid carries that as its reason and `details.fingerprint`, and a revoked one is `alert`), `auth.logout` |
 | authorization | `access.denied` for every 403: a role refused, `license_required`, `license_read_only`, `feature_not_licensed`, a CSRF failure — with method, path and reason code; the first is recorded at once, and identical refusals within the next 60 s are one more event with `details.count` |
 | account | `project.admin-added`, `project.admin-removed` (the one role this application grants) |
-| configuration | `settings.changed` (the round-up's lead days, `<field>.old`/`.new`), `server-attribute.defined`, `.changed`, `.retired` |
+| configuration | `settings.changed` (the round-up's lead days, `<field>.old`/`.new`), `server-attribute.defined`, `.changed`, `.retired`; `email-template.changed`, `.reverted`, `.reset` (with the version written) and `.test-sent` |
 | license | `license.installed`, `license.rejected` (with the reason), `license.mode-changed` (FULL / READ_ONLY / UNLICENSED, checked at startup, on every request and every minute), `license.limit-exceeded` (at most hourly, with the count refused) |
 | data | every entry change, as it always was: `entry.discovered`, `entry.pruned`, `certificate.cached`, `.removed`, `.deleted` (cleanup), `.revoked`, `.status-changed`, `contact.added`/`.removed`, `address.added`/`.removed`, `attribute.set`/`.cleared`, `project.joined`/`.left`, `endpoint.probed`; and `project.created`, `.updated`, `.deleted` |
 | system | `system.started`, `system.stopped`; `job.completed` / `job.failed` once per run of every job — user and server sweeps, the expiry refresh, changelog sync (each poll that applied changes, each run of failures), the expiry digest and notification trim, revocation checks, certificate cleanup, prune — with counts and duration, scheduled or started from the UI; `job.skipped` once each time a job stands down for the license; `alert.sent` / `alert.failed` |

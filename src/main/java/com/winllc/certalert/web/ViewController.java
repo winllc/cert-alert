@@ -9,6 +9,8 @@ import com.winllc.certalert.domain.Project;
 import com.winllc.certalert.config.ProbeProperties;
 import com.winllc.certalert.license.Licensing;
 import com.winllc.certalert.license.RequiresFeature;
+import com.winllc.certalert.mailtemplate.EmailTemplateService;
+import com.winllc.certalert.mailtemplate.SandboxPolicy;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.security.ServerAccessPolicy;
@@ -51,6 +53,7 @@ public class ViewController {
     private final ProbeProperties probeProperties;
     private final SignedInDirectoryUser signedIn;
     private final Licensing licensing;
+    private final EmailTemplateService emailTemplates;
     private final Clock clock;
 
     public ViewController(
@@ -63,6 +66,7 @@ public class ViewController {
             ProbeProperties probeProperties,
             SignedInDirectoryUser signedIn,
             Licensing licensing,
+            EmailTemplateService emailTemplates,
             Clock clock) {
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
@@ -73,6 +77,7 @@ public class ViewController {
         this.probeProperties = probeProperties;
         this.signedIn = signedIn;
         this.licensing = licensing;
+        this.emailTemplates = emailTemplates;
         this.clock = clock;
     }
 
@@ -194,6 +199,19 @@ public class ViewController {
     @GetMapping("/admin/integrations")
     public String integrations() {
         return "integrations";
+    }
+
+    /**
+     * The round-up's email templates: administrators edit them, auditors read and preview
+     * them (SecurityConfig). Whether a test can be sent is a question of whether there is
+     * a mail server to send it with.
+     */
+    @GetMapping("/admin/email-templates")
+    @RequiresFeature("notifications")
+    public String emailTemplates(Model model) {
+        model.addAttribute("canSendTest", emailTemplates.canSendTest());
+        model.addAttribute("maxTemplateChars", SandboxPolicy.MAX_TEMPLATE_CHARS);
+        return "email-templates";
     }
 
     @GetMapping("/notifications")

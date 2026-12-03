@@ -50,7 +50,7 @@
     <tr th:each="entry : ${entries}">
         <td valign="top" style="padding:10px;border-bottom:1px solid #eceff2;">
             <div style="font-weight:600;color:#1a2530;" th:text="${entry.ownerName}">Alice Archer</div>
-            <div style="color:#7b8794;font-size:12px;word-wrap:break-word;overflow-wrap:anywhere;" th:text="${entry.ownerDn}">
+            <div style="color:#68727d;font-size:12px;word-wrap:break-word;overflow-wrap:anywhere;" th:text="${entry.ownerDn}">
                 uid=alice,ou=people
             </div>
         </td>
@@ -63,15 +63,15 @@
                  th:text="${entry.useSummary} + (${entry.pair} ? ' (2 certificates, renewed together)' : '')">
                 Signing and encryption
             </div>
-            <div style="color:#7b8794;font-size:12px;">
+            <div style="color:#68727d;font-size:12px;">
                 <span th:text="${entry.keyDescription}">RSA 2048</span>
                 <span th:if="${entry.hashAlgorithm}" th:text="'/ ' + ${entry.hashAlgorithm}">/ SHA-256</span>
             </div>
-            <div th:if="${entry.pair}" style="color:#7b8794;font-size:12px;word-wrap:break-word;overflow-wrap:anywhere;"
+            <div th:if="${entry.pair}" style="color:#68727d;font-size:12px;word-wrap:break-word;overflow-wrap:anywhere;"
                  th:text="'Serials ' + ${#strings.listJoin(entry.serialNumbers, ', ')}">
                 Serials 65, 66
             </div>
-            <div style="color:#7b8794;font-size:12px;word-wrap:break-word;overflow-wrap:anywhere;"
+            <div style="color:#68727d;font-size:12px;word-wrap:break-word;overflow-wrap:anywhere;"
                  th:text="'Issued by ' + ${entry.issuerDn}">Issued by CN=Example CA
             </div>
         </td>
@@ -82,7 +82,7 @@
             <div th:unless="${entry.expired}" style="font-weight:600;color:#9a6700;"
                  th:text="'in ' + ${entry.days} + ' day(s)'">in 5 day(s)
             </div>
-            <div style="color:#7b8794;font-size:12px;" th:text="${entry.day}">2026-09-22</div>
+            <div style="color:#68727d;font-size:12px;" th:text="${entry.day}">2026-09-22</div>
         </td>
     </tr>
     </tbody>
@@ -92,7 +92,7 @@
 <table th:fragment="footer(closing)" role="presentation" cellpadding="0" cellspacing="0" width="100%"
        style="border-collapse:collapse;">
     <tr>
-        <td style="padding:16px 24px;border-top:1px solid #eceff2;color:#7b8794;font-size:12px;line-height:1.5;">
+        <td style="padding:16px 24px;border-top:1px solid #eceff2;color:#68727d;font-size:12px;line-height:1.5;">
             <p style="margin:0 0 8px 0;" th:text="'You are receiving this because ' + ${closing} + '.'">
                 You are receiving this because ...
             </p>

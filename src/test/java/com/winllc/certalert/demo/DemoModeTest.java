@@ -324,6 +324,46 @@ class DemoModeTest {
     }
 
     /**
+     * The email templates in a demo: read and previewed - a preview renders a draft and keeps
+     * nothing - and never saved, reverted, reset or sent, by anybody. A reader does not see
+     * them at all, as outside a demo.
+     */
+    @Test
+    void theEmailTemplatesAreReadAndPreviewedAndNeverChanged() throws Exception {
+        String api = "/api/v1/admin/email-templates";
+        mockMvc.perform(get("/admin/email-templates").session(admin))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("read-only demo")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("id=\"template-save\""))));
+        mockMvc.perform(get(api).session(admin)).andExpect(status().isOk());
+        mockMvc.perform(post(api + "/expiring-user/preview").session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"text\": \"Hello [(${digest.recipientName})]\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value("Hello Alice Archer"));
+
+        mockMvc.perform(put(api + "/expiring-user").session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"html\": \"<p>x</p>\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value(DemoSecurityConfig.REFUSAL));
+        mockMvc.perform(delete(api + "/expiring-user").session(admin).with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(api + "/expiring-user/versions/1/revert").session(admin).with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(api + "/expiring-user/test").session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/admin/email-templates").session(reader)).andExpect(status().isForbidden());
+        mockMvc.perform(get(api).session(reader)).andExpect(status().isForbidden());
+        mockMvc.perform(post(api + "/expiring-user/preview").session(reader).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+    }
+
+    /**
      * The one POST that is a read: it builds every message, says what would have gone out,
      * and saves nothing. Refusing it left a demo unable to show the round-up at all, since
      * the real one is - rightly - refused like every other write.

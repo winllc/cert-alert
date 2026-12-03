@@ -19,6 +19,7 @@ public final class AuditActions {
             // configuration
             "settings.changed", "server-attribute.defined", "server-attribute.changed", "server-attribute.retired",
             "logging.level-changed",
+            "email-template.changed", "email-template.reverted", "email-template.reset", "email-template.test-sent",
             // license
             "license.installed", "license.rejected", "license.mode-changed", "license.limit-exceeded",
             // data

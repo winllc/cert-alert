@@ -1,5 +1,6 @@
 package com.winllc.certalert.security;
 
+import com.winllc.certalert.mailtemplate.web.EmailTemplateAdminController;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -139,9 +140,10 @@ public class SecurityConfig {
                 // for itself, because a table is asked for directly as often as it is
                 // reached through the page it sits on. Auditors read it too; what they may
                 // not do is change anything (ReadOnlyRoleFilter, and the rules below).
-                .requestMatchers(HttpMethod.GET, "/admin", "/api/v1/audit/summary", "/admin/integrations")
+                .requestMatchers(
+                        HttpMethod.GET, "/admin", "/api/v1/audit/summary", "/admin/integrations", "/admin/email-templates")
                 .hasAnyRole("ADMIN", "AUDITOR")
-                .requestMatchers("/admin", "/api/v1/audit/summary", "/admin/integrations")
+                .requestMatchers("/admin", "/api/v1/audit/summary", "/admin/integrations", "/admin/email-templates")
                 .hasRole("ADMIN")
                 // The audit log page: the whole trail, its export, verification, delivery
                 // status and the SIEM tokens. Its API is under /api/v1/admin, below. The SIEM
@@ -179,6 +181,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/admin/**")
                 .hasAnyRole("ADMIN", "AUDITOR")
                 .requestMatchers(HttpMethod.POST, "/api/v1/admin/audit/verify")
+                .hasAnyRole("ADMIN", "AUDITOR")
+                // Rendering an email template, saved or as drafted, sends and saves nothing.
+                .requestMatchers(HttpMethod.POST, EmailTemplateAdminController.PREVIEW)
                 .hasAnyRole("ADMIN", "AUDITOR")
                 .requestMatchers("/api/v1/admin/**")
                 .hasRole("ADMIN")
