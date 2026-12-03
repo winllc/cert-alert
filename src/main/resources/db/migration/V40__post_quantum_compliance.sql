@@ -24,7 +24,12 @@ ALTER TABLE cached_certificate ADD COLUMN pqc_policy VARCHAR(80);
 ALTER TABLE cached_certificate ADD COLUMN pqc_classified_at TIMESTAMP WITH TIME ZONE;
 
 ALTER TABLE cached_certificate ADD CONSTRAINT ck_cached_certificate_pqc_readiness
-    CHECK (pqc_readiness IS NULL OR pqc_readiness IN ('NON_COMPLIANT', 'VULNERABLE', 'UNKNOWN', 'HYBRID', 'QUANTUM_SAFE'));
+    -- A CASE rather than an IN list: H2 2.4 ties a CHECK on a list of constants to the
+    -- connection that created it (see V20).
+    -- (Not yet classified is NULL, which passes as UNKNOWN would.)
+    CHECK (CASE COALESCE(pqc_readiness, 'UNKNOWN')
+               WHEN 'NON_COMPLIANT' THEN TRUE WHEN 'VULNERABLE' THEN TRUE WHEN 'UNKNOWN' THEN TRUE
+               WHEN 'HYBRID' THEN TRUE WHEN 'QUANTUM_SAFE' THEN TRUE ELSE FALSE END);
 
 CREATE INDEX idx_cached_certificate_pqc_readiness ON cached_certificate (pqc_readiness);
 CREATE INDEX idx_cached_certificate_pqc_policy ON cached_certificate (pqc_policy, id);
@@ -69,7 +74,8 @@ CREATE TABLE pqc_endpoint_test (
     checks               VARCHAR(4000),
     CONSTRAINT pk_pqc_endpoint_test PRIMARY KEY (id),
     CONSTRAINT fk_pqc_endpoint_test_server FOREIGN KEY (server_id) REFERENCES directory_server (id) ON DELETE CASCADE,
-    CONSTRAINT ck_pqc_endpoint_test_outcome CHECK (outcome IN ('PASS', 'PARTIAL', 'FAIL', 'ERROR'))
+    CONSTRAINT ck_pqc_endpoint_test_outcome CHECK (
+        CASE outcome WHEN 'PASS' THEN TRUE WHEN 'PARTIAL' THEN TRUE WHEN 'FAIL' THEN TRUE WHEN 'ERROR' THEN TRUE ELSE FALSE END)
 );
 
 CREATE INDEX idx_pqc_endpoint_test_server ON pqc_endpoint_test (server_id, tested_at);

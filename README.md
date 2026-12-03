@@ -103,8 +103,8 @@ included); jobs, menus, cards and buttons ask `Licensing` and are hidden when it
 | `metrics` | `/metrics`, `/api/v1/metrics`, the Metrics menu item |
 | `projects` | `/projects/**`, `/api/v1/projects/**`, the Projects menu item, project filters and cards |
 | `revocation-checks` | `/api/v1/revocation/**`, the revocation job, the administration page's revocation card |
-| `endpoint-checks` | `POST /api/v1/servers/{id}/probe` and the probe card on a server's page |
-| `risky-names` | Risk analysis: the risky-name badges, filters and metrics (flags are still computed during a sweep, so they appear at once when it is licensed) |
+| `endpoint-checks` | `POST /api/v1/servers/{id}/probe` and the probe card on a server's page; the [post-quantum TLS test](#testing-a-tls-endpoint) (`POST /api/v1/servers/{id}/pqc-test`, its results and the Post-quantum TLS card) |
+| `risky-names` | Risk analysis: the risky-name badges, filters and metrics, and [post-quantum readiness](#post-quantum-compliance) - the Post-quantum page, its API, exports and the readiness cards (flags and classes are still computed during a sweep, so they appear at once when it is licensed) |
 | `directory-cleanup` | `/api/v1/sync/prune/**`, `/api/v1/sync/certificate-cleanup/**` and their scheduled jobs |
 | `classification-banners` | The configured classification banner (`cert-alert.banner`): not drawn without it |
 | `multi-directory` (Enterprise) | Not yet implemented; listed on the license screen only |
@@ -1598,6 +1598,14 @@ What it holds is chosen to exercise the application rather than to look tidy:
   person's name on others, because the specification defines `serverPOC` as a name and
   real directories do both.
 - **A wildcard name** on one server, so the risky-name flag has something to flag.
+- **Post-quantum certificates** on three healthy servers - ML-DSA-65 under an ML-DSA-65
+  authority, ML-DSA-44 under the RSA one, and a composite ML-DSA-65 + ECDSA P-256 - minted with
+  Bouncy Castle, so the Post-quantum page has every class to show. The rest are RSA, as most
+  estates are today.
+- **Two post-quantum TLS results**, one server negotiating the ML-KEM hybrids and one
+  classical throughout. The demo's servers do not exist, so these are *stated*, not measured,
+  and say so in who ran them ("demo (stated result, not a live test)"); they are judged
+  exactly as a live test is.
 
 Seeded, so a demo restarted an hour later is the same demo; only the dates move.
 
@@ -2787,6 +2795,173 @@ is `never` and a stack trace tells an attacker more than it tells the reader.
 `error.html` is also what Spring Boot's own error dispatch renders, so a denial
 from the security filter chain - which reaches no exception handler at all - comes
 out as the same page rather than the Whitelabel one.
+
+## Post-quantum compliance
+
+A quantum computer able to run Shor's algorithm breaks RSA, elliptic-curve and finite-field
+Diffie-Hellman keys, so every certificate on one of them has to move to a post-quantum
+algorithm (ML-DSA, SLH-DSA, ML-KEM) on a schedule the government has set. The
+**Post-quantum** page (`/pqc`) tracks how far each certificate, server, person, project and
+organisation has got, and a server's page can test what its TLS endpoint actually negotiates.
+
+### Where every certificate stands
+
+Each cached certificate is classified when a sweep caches it, again when the hourly refresh
+runs, and again whenever the policy changes. What was cached before this feature existed is
+classified in pages once the application starts (`cert-alert.pqc.backfill-on-startup`). The
+classification reads the key's and the signature's algorithm identifiers (OIDs, read with
+Bouncy Castle from the certificate itself), the key size, and the issuer's signature:
+
+| Class | What it means |
+|---|---|
+| **Non-compliant** | quantum-vulnerable and past the policy's deadline for it, or weaker than the policy accepts at all (for NIST, below 112 bits of classical strength, such as RSA 1024) |
+| **Quantum-vulnerable** | RSA, ECDSA, EdDSA, DSA or DH: allowed for now, with a *migrate by* date - the next deadline the policy sets for it |
+| **Unknown** | an algorithm this does not recognise: check it by hand |
+| **Hybrid / transitional** | a composite ML-DSA key (RFC 10073), a post-quantum key its issuer still signs classically, or a post-quantum parameter set the policy does not accept (CNSA 2.0 accepts only ML-DSA-87 and ML-KEM-1024) |
+| **Quantum-safe** | ML-DSA, SLH-DSA or ML-KEM, signed post-quantum, in a parameter set the policy accepts |
+
+Every certificate carries the reason in words ("RSA 2048 is quantum-vulnerable; IR 8547
+deprecates it after 2030 ..."), shown on the page, the details pages and in the exports. A
+certificate that expires before its deadline says so: renewing it onto a post-quantum key is
+the migration.
+
+### The policy
+
+The dates and algorithms are data, in `src/main/resources/pqc/standards.yml`, not code. A
+deployment can point `cert-alert.pqc.standards-file` at a newer copy when guidance moves.
+Three frameworks ship:
+
+| Framework (`cert-alert.pqc.framework`) | Milestones | Status |
+|---|---|---|
+| `nist-ir-8547` (default) | TLS 1.3 supported by 2030-01-02; quantum-vulnerable algorithms **deprecated after 2030**, **disallowed after 2035** | verified |
+| `nist-ir-8547-high-impact` | TLS 1.3 by 2030-01-02; post-quantum key establishment by 2030-12-31; post-quantum signatures by 2031-12-31; disallowed after 2035 (high value assets and high-impact systems, as IR 8547 records EO 14412 and OMB M-26-15) | verified against IR 8547; M-26-15 itself not read |
+| `cnsa-2.0-web` | NSA CNSA 2.0, web browsers/servers and cloud: support and prefer by 2025, new NSS acquisitions from 2027-01-01, exclusively CNSA 2.0 by 2033, all NSS by 2035; ML-DSA-87 and ML-KEM-1024 only | **unverified** - see below |
+
+An administrator chooses the framework on the Post-quantum page (Policy, *Change the
+policy*), and may move a milestone's date where the organisation has committed to another;
+every certificate is classified again in the background, and the change is audited as
+`settings.changed`. The published date stays beside the moved one. Auditors and readers see
+the policy and every source, and change nothing.
+
+### Sources, and how far each was verified
+
+Every value in the standards file names the document it was read from and the date it was
+checked; the page shows the status beside each one, and a framework with anything less than
+verified carries a warning. Checked on **2026-12-03**:
+
+| Source | What was read from it | Status |
+|---|---|---|
+| [NIST IR 8547 (final, October 2026)](https://doi.org/10.6028/NIST.IR.8547) | deprecation after 2030, disallowance after 2035; the TLS 1.3 date; the high-impact dates; EdDSA strength | verified |
+| [NIST SP 800-57 Part 1 Rev. 5, Table 2](https://doi.org/10.6028/NIST.SP.800-57pt1r5) | classical security strength by key size (RSA 2048 = 112 bits, P-256 = 128 ...) | verified |
+| [NIST Computer Security Objects Register](https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration) | ML-DSA, HashML-DSA, SLH-DSA and ML-KEM OIDs (2.16.840.1.101.3.4.3.17-34, .4.4.1-3) | verified |
+| [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881), [RFC 9909](https://www.rfc-editor.org/rfc/rfc9909), [RFC 9935](https://www.rfc-editor.org/rfc/rfc9935) | ML-DSA, SLH-DSA, ML-KEM in X.509 | verified |
+| [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073) | composite ML-DSA OIDs 1.3.6.1.5.5.7.6.37-54 | verified |
+| [IANA TLS Supported Groups](https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-parameters-8) | X25519MLKEM768 = 4588 (0x11EC), SecP256r1MLKEM768 = 4587 (0x11EB), SecP384r1MLKEM1024 = 4589 (0x11ED), MLKEM512/768/1024 = 512/513/514, the classical groups | verified |
+| [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024) | the hybrid groups' key-share layouts | verified |
+| [IANA TLS SignatureScheme](https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-signaturescheme) | classical schemes; mldsa44/65/87 = 0x0904-0x0906 | verified (ML-DSA schemes: draft, [draft-ietf-tls-mldsa](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/)) |
+| [draft-ietf-tls-mlkem](https://datatracker.ietf.org/doc/draft-ietf-tls-mlkem/) | pure ML-KEM groups' specification | draft |
+| [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446) | TLS 1.3 messages, the HelloRetryRequest value, extension numbers | verified |
+| [NSA CNSA 2.0 advisory](https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF) and [FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF) | every CNSA 2.0 date and parameter set | **unverified**: the NSA's sites refused every request from where this was written; the values are those secondary sources consistently give |
+| [draft-becker-cnsa2-tls-profile](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/) | CNSA 2.0 TLS: ML-KEM-1024 alone, hybrids transitional | draft (Independent Submission) |
+
+**Confirm the CNSA 2.0 values against the NSA documents before relying on them.**
+
+### The page
+
+`/pqc`, for anybody signed in where the license includes `risky-names`: overall readiness;
+certificates by class (people and servers); what is due by each milestone, and how many of
+those will still be valid after it (so must be replaced early rather than at renewal); by key
+and by the issuer's signature; a daily trend (the hourly refresh records the day's counts); the
+servers, people, projects, organisations (`dutyOrganization`) and sub-organisations
+(`dutySubOrganization`) with the most to do, worst first; the latest TLS test of each server;
+and a drill-down table of every certificate, with filters (`pqc`, `pqcKey`, `pqcDueBy` and the
+inventory's own) that every "Show" link on the page fills in. A server's, a person's and a
+project's page each have a **Post-quantum readiness** card.
+
+### Exports
+
+Two files, as CSV or Excel, each a `POST` audited as `inventory.exported`:
+
+- **Inventory** (`POST /api/v1/pqc/export/certificates`): one row per certificate in the style
+  of the OMB M-23-02 cryptographic inventory - holder, organisation, contacts, subject,
+  issuer, serial, fingerprint, validity, use, key algorithm and size and OID, signature
+  algorithm and OID, hash, class, migrate-by date, milestone, reason, framework. It takes the
+  drill-down's filters, so it exports what the table shows.
+- **Entity summary** (`POST /api/v1/pqc/export/entities`): every server, person, project,
+  organisation and sub-organisation, its counts by class, its earliest migrate-by date and its
+  worst class.
+
+There is no PDF: the export module writes CSV and Excel only.
+
+### Testing a TLS endpoint
+
+A server's page has a **Post-quantum TLS** card (license feature `endpoint-checks`, offered to
+whoever may run the endpoint probe). Pressing **Test** sends a handful of TLS ClientHellos
+and reads only the server's first reply to each - a ServerHello, a HelloRetryRequest or an
+alert - and never goes beyond it:
+
+1. TLS 1.3 offering only classical groups (x25519, P-256, P-384);
+2. each of X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768 and MLKEM1024
+   **on its own**, with a real key share, to learn which it supports;
+3. post-quantum groups first but an **x25519 share only**: a server that prefers post-quantum
+   answers with a HelloRetryRequest asking for one, a server that does not settles for x25519;
+4. X25519MLKEM768 and x25519 shares together, as current browsers send;
+5. TLS 1.2 alone.
+
+It then reads the served chain with the ordinary probe and classifies each certificate. The
+result is **pass**, **partial** or **fail**, with every check written out:
+
+| Check | Pass | Falls short / fails |
+|---|---|---|
+| TLS 1.3 | negotiates it | fails without it (post-quantum key exchange needs it) |
+| Post-quantum key exchange | a group the framework accepts | transitional groups only (CNSA 2.0 counts hybrids so); fails with none - traffic recorded today can be decrypted later ("harvest now, decrypt later") |
+| Prefers post-quantum | asks for one with a HelloRetryRequest, or chooses one | takes one only when the client leads with it |
+| Classical-only, TLS 1.2 | refused | noted while the framework still allows them; fails once its date has passed |
+| Certificate | quantum-safe | quantum-vulnerable falls short; non-compliant fails. Java 21 cannot complete a handshake with an ML-DSA-only server, so such a chain is reported as unreadable rather than judged |
+
+The test reuses the probe's rules - `cert-alert.probe.enabled`, its timeouts, the host taken
+from the entry (`serverURL`, then `icServerAddress`) with only the port chosen by the caller,
+and who may run it - and adds two of its own: the host is resolved once, every address
+checked against `cert-alert.pqc.endpoint-test.refused-networks` (loopback, link-local and
+cloud metadata, multicast ...), and the connection made to that checked address; and the same
+server is not tested again within `cooldown` (30 seconds). Each test is audited
+(`ENDPOINT_PROBED`), and the last `history` (50) results per server are kept and shown, latest
+first, on the server's page and the Post-quantum page. Tests run when somebody asks: the
+endpoint probe has no schedule, so neither does this.
+
+| Setting | Default | |
+|---|---|---|
+| `cert-alert.pqc.framework` | `nist-ir-8547` | Until an administrator chooses another |
+| `cert-alert.pqc.standards-file` | (bundled) | A newer standards file |
+| `cert-alert.pqc.backfill-on-startup` | `true` | Classify what is cached once started |
+| `cert-alert.pqc.page-size` | `500` | Certificates per page when classifying |
+| `cert-alert.pqc.endpoint-test.refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Never connected to |
+| `cert-alert.pqc.endpoint-test.cooldown` | `30s` | Between two tests of one server |
+| `cert-alert.pqc.endpoint-test.history` | `50` | Results kept per server |
+
+### API
+
+| Method | Path | Scope | What |
+|---|---|---|---|
+| `GET` | `/api/v1/pqc/summary` | `certificates:read` | The whole report: counts by class, by key, by signature, milestones, trend, worst entities, endpoint tests, the policy |
+| `GET` | `/api/v1/pqc/policy` | `certificates:read` | The policy in force, every value with its source, checked date and status |
+| `GET` | `/api/v1/pqc/entities?type=servers\|people\|projects\|organizations\|suborganizations` | `certificates:read` | Every entity's counts by class |
+| `GET` | `/api/v1/pqc/servers/{id}` | `certificates:read` | One server's certificates and tests |
+| `GET` | `/api/v1/pqc/people/{id}` | `people:read` | One person's certificates |
+| `GET` | `/api/v1/pqc/endpoint-tests`, `/api/v1/servers/{id}/pqc-tests` | `certificates:read` | TLS test results |
+| `POST` | `/api/v1/servers/{id}/pqc-test?port=` | `admin` (as the probe) | Run a test; in a session, whoever may run the probe |
+| `POST` | `/api/v1/pqc/export/certificates`, `/api/v1/pqc/export/entities` `?format=csv\|xlsx` | `certificates:read` | The exports |
+| `GET`/`PUT`/`DELETE` | `/api/v1/admin/pqc/policy` | `admin` | Read, choose (`{"framework":"...","overrides":{"milestone-id":"YYYY-MM-DD"}}`) or reset the policy; returns the background reclassification run to poll |
+
+`GET /api/v1/certificates` also takes `pqc=VULNERABLE,NON_COMPLIANT`, `pqcKey=RSA 2048` and
+`pqcDueBy=2030-12-31`, and its rows carry the class, key, signature, migrate-by date and
+reason, where `risky-names` is licensed.
+
+### Not included
+
+No expiry-style alerts for post-quantum deadlines (the dates are years away and the
+round-up is about weeks; the page and the exports are the report). No scheduled TLS tests.
+No PDF export.
 
 ## Exports, saved views and scheduled reports
 

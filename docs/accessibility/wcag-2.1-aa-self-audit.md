@@ -11,7 +11,7 @@ disabilities. The draft Accessibility Conformance Report built from it is
 
 The CertAlert web application: every page an administrator, auditor or reader reaches -
 sign-in and the notice-and-consent banner; People, Servers, Certificates, Projects, Metrics,
-Notifications; Administration, Audit log, Integrations, License; the person, server and project
+Post-quantum, Notifications; Administration, Audit log, Integrations, License; the person, server and project
 pages; error pages - and the HTML email it sends (the expiry round-up and alerts). Not in
 scope: the REST API and OpenAPI document (no user interface), the Helm chart and installer
 scripts, and third-party identity providers' sign-in pages reached through SSO.
@@ -24,8 +24,9 @@ scripts, and third-party identity providers' sign-in pages reached through SSO.
    signs in as an administrator, and scans every page above with axe-core 4.14 in Chromium for
    the WCAG 2.0 and 2.1 A and AA rules (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`). The build
    fails on any serious or critical violation. It also scans with a search-table row opened
-   from the keyboard, and checks that the skip link is the first thing Tab reaches and moves
-   focus to the main region. axe's best-practice rules are reported alongside, without failing
+   from the keyboard, the Post-quantum page with its folded filters, sources and policy form
+   opened, and a server page carrying a post-quantum TLS result, and checks that the skip link
+   is the first thing Tab reaches and moves focus to the main region. axe's best-practice rules are reported alongside, without failing
    the build. Reports: `build/reports/a11y/axe-summary.md` and `axe-results.json`.
 2. **Review** of the Thymeleaf templates, the page scripts and the stylesheet against each
    success criterion below.

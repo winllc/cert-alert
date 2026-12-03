@@ -37,6 +37,7 @@ const PAGES = [
   ['Certificates', '/certificates'],
   ['Projects', '/projects'],
   ['Metrics', '/metrics'],
+  ['Post-quantum', '/pqc'],
   ['Notifications', '/notifications'],
   ['Administration', '/admin'],
   ['Audit log', '/admin/audit'],
@@ -114,6 +115,8 @@ try {
     ['Person', '/users', /\/users\/\d+$/],
     ['Server', '/servers', /\/servers\/\d+$/],
     ['Project', '/projects', /\/projects\/\d+$/],
+    // A server with a post-quantum TLS result on it: the Post-quantum page links them.
+    ['Server, post-quantum TLS result', '/pqc', /\/servers\/\d+#pqc-endpoint$/],
   ]) {
     await page.goto(base + list, { waitUntil: 'domcontentloaded' });
     await settle(page);
@@ -125,6 +128,19 @@ try {
       console.log(`skip ${name}: no link found on ${list}`);
     }
   }
+
+  // The Post-quantum page with what it folds away opened: the filters, the sources and the
+  // policy form, which axe cannot see while they are collapsed.
+  await page.goto(base + '/pqc', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  for (const selector of ['#pqc-filters-toggle', 'button[aria-controls="pqc-sources"]', 'button[aria-controls="pqc-policy-panel"]']) {
+    const toggle = await page.$(selector);
+    if (toggle) {
+      await toggle.click();
+    }
+  }
+  await page.waitForTimeout(400);
+  await scan(page, 'Post-quantum, folded parts opened', null);
 
   // Keyboard: a search table's row opens with Enter on its button, says so, and the certificate
   // detail it shows is scanned too.

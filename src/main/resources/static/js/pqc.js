@@ -254,6 +254,10 @@
         reload(null);
         $('#pqc-filters').on('change', 'select, input', function () {
             reload(table);
+        }).on('submit', function (event) {
+            // Enter in a field: the filters apply as they change, so there is nothing to send.
+            event.preventDefault();
+            reload(table);
         });
         $('#pqc-filter-clear').on('click', function () {
             $('#pqc-filters').find('input, select').val('');
