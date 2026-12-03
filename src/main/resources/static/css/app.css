@@ -788,3 +788,34 @@ p[role="status"]:empty {
 #certificates td:nth-child(5) {
     white-space: nowrap;
 }
+
+/* A scrolling table keeps everything inside it, the visually hidden header text included:
+   that text is absolutely positioned, and without a positioned ancestor inside the scroller it
+   escaped it and widened the whole page on a phone. */
+.table-responsive {
+    position: relative;
+}
+
+/* On a phone a card's own actions go under its title rather than off the side. */
+@media (max-width: 47.99rem) {
+    .card-header {
+        flex-wrap: wrap;
+        row-gap: 0.5rem;
+    }
+
+    .card-header .card-actions {
+        margin-left: 0;
+    }
+}
+
+/* A list in a card's header stays inside it, however long its longest choice. */
+.card-actions .form-select {
+    max-width: 15rem;
+}
+
+/* The account menu's name and username read as written, not as a shouted label. */
+.account-menu .dropdown-header {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 0.875rem;
+}
