@@ -9,44 +9,30 @@
     <header th:replace="~{fragments/layout :: navbar('admin')}"></header>
 
     <main class="page-wrapper" id="main-content" tabindex="-1">
-        <div th:replace="~{fragments/layout :: pageheader('Administration',
-             'Everything that has happened here, across every entry')}"></div>
+        <div th:replace="~{fragments/layout :: pagehead(null, 'Administration',
+             'Everything that has happened here, across every entry', true)}"></div>
 
         <div class="page-body">
             <div class="container-xl">
                 <!--/* How much trail there is, and how much of it is recent. The last two
                        together say whether anything is running at all. */-->
-                <div class="row row-deck row-cards mb-3">
-                    <div class="col-6 col-sm-3">
-                        <div class="card card-sm">
-                            <div class="card-body">
-                                <div class="h3 mb-0" id="audit-total">&ndash;</div>
-                                <div class="text-secondary">Records kept</div>
-                            </div>
+                <div class="card mb-3 stat-strip">
+                    <div class="row g-0">
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" id="audit-total">&ndash;</div>
+                            <div class="stat-label">Records kept</div>
                         </div>
-                    </div>
-                    <div class="col-6 col-sm-3">
-                        <div class="card card-sm">
-                            <div class="card-body">
-                                <div class="h3 mb-0" id="audit-last-day">&ndash;</div>
-                                <div class="text-secondary">Last 24 hours</div>
-                            </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" id="audit-last-day">&ndash;</div>
+                            <div class="stat-label">Last 24 hours</div>
                         </div>
-                    </div>
-                    <div class="col-6 col-sm-3">
-                        <div class="card card-sm">
-                            <div class="card-body">
-                                <div class="h3 mb-0" id="audit-last-week">&ndash;</div>
-                                <div class="text-secondary">Last 7 days</div>
-                            </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" id="audit-last-week">&ndash;</div>
+                            <div class="stat-label">Last 7 days</div>
                         </div>
-                    </div>
-                    <div class="col-6 col-sm-3">
-                        <div class="card card-sm">
-                            <div class="card-body">
-                                <div class="h3 mb-0" id="audit-actors">&ndash;</div>
-                                <div class="text-secondary">People and jobs</div>
-                            </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" id="audit-actors">&ndash;</div>
+                            <div class="stat-label">People and jobs</div>
                         </div>
                     </div>
                 </div>
@@ -59,7 +45,7 @@
                         <div class="card-actions text-secondary small" id="revocation-status">&ndash;</div>
                     </div>
                     <div class="card-body">
-                        <p class="text-secondary mb-3">
+                        <p class="text-secondary small mb-3">
                             Asks the issuing authorities whether the certificates these entries currently hold
                             have been revoked. It runs nightly; this is the same run started by hand, for when
                             waiting until tomorrow is not the answer. It reads every authority's list, and asks
@@ -67,8 +53,8 @@
                             not instant.
                         </p>
                         <div class="btn-list align-items-center" th:if="${isAdmin}">
-                            <button type="button" class="btn btn-primary" id="revocation-run">
-                                <svg class="icon me-1"><use href="#icon-refresh"></use></svg>
+                            <button type="button" class="btn" id="revocation-run">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-refresh"></use></svg>
                                 Refresh revocation statuses
                             </button>
                             <span id="revocation-result" class="text-secondary small"></span>
@@ -81,8 +67,16 @@
                 <div class="card mb-3" id="server-attribute-admin">
                     <div class="card-header">
                         <h2 class="card-title">Editable directory attributes</h2>
-                        <div class="card-actions text-secondary small">
+                        <span class="card-subtitle text-secondary ms-2 d-none d-lg-inline">
                             Attributes of the server entry, edited on a server's page and written to the directory
+                        </span>
+                        <div class="card-actions d-flex align-items-center gap-2" th:if="${isAdmin}">
+                            <span id="attribute-message" class="text-secondary small" role="status"></span>
+                            <button type="button" class="btn btn-sm" id="attribute-add" data-bs-toggle="collapse"
+                                    data-bs-target="#attribute-form-panel" aria-expanded="false"
+                                    aria-controls="attribute-form-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-plus"></use></svg>Add an attribute
+                            </button>
                         </div>
                     </div>
                     <div class="table-responsive">
@@ -102,7 +96,8 @@
                             </tbody>
                         </table>
                     </div>
-                    <div class="card-body border-top" th:if="${isAdmin}">
+                    <div class="collapse" id="attribute-form-panel" th:if="${isAdmin}">
+                    <div class="card-body border-top">
                         <form id="attribute-form" class="row g-2 align-items-end">
                             <input type="hidden" id="attribute-id">
                             <div class="col-12 col-md-2">
@@ -143,29 +138,29 @@
                             <div class="col-12 d-flex align-items-center gap-2">
                                 <button type="submit" class="btn btn-primary" id="attribute-submit">Make editable</button>
                                 <button type="button" class="btn d-none" id="attribute-cancel">Cancel</button>
-                                <span id="attribute-message" class="text-secondary small"></span>
                             </div>
                         </form>
+                    </div>
                     </div>
                 </div>
 
                 <!--/* The trail itself has a page of its own: every event the application
                        records, in the shared ENS format, with its filters, export, integrity
                        check, delivery to the SIEM and the SIEM's API tokens. */-->
-                <div class="card" id="audit-log-link">
+                <div class="card mb-3" id="audit-log-link">
                     <div class="card-header">
                         <h2 class="card-title">System audit log</h2>
                         <div class="card-actions text-secondary small" id="audit-span"></div>
                     </div>
                     <div class="card-body">
-                        <p class="text-secondary mb-3">
+                        <p class="text-secondary small mb-3">
                             Every sign-in, refusal, change to settings, projects, contacts and the license, every
                             job run and every change to a directory entry, as a tamper-evident chain in the
                             ENS audit format (ens-audit/1). Search and inspect it, export it as CSV or NDJSON,
                             verify its integrity, and see how it is being delivered to Splunk or syslog.
                         </p>
-                        <a th:href="@{/admin/audit}" class="btn btn-primary">
-                            <svg class="icon me-1"><use href="#icon-shield-check"></use></svg>
+                        <a th:href="@{/admin/audit}" class="btn">
+                            <svg class="icon me-1" aria-hidden="true"><use href="#icon-shield-check"></use></svg>
                             Open the audit log
                         </a>
                     </div>

@@ -215,7 +215,7 @@
            to be able to tell what they are looking at without pressing anything to find
            out. One strip under the bar, however many of them apply, rather than a strip
            each: they are part of the bar, not one more thing on the page. */-->
-    <div th:if="${demo or evaluation or readOnly or renewal}" class="demo-strip w-100" role="region"
+    <div th:if="${demo == true or evaluation or readOnly or renewal}" class="demo-strip w-100" role="region"
          aria-label="About this copy">
         <span th:if="${demo}" class="demo-strip-item" id="demo-notice-strip">
             <span class="badge bg-azure-lt me-1">Demo</span>

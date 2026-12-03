@@ -525,7 +525,7 @@ tr.notification-unread td:first-child {
 /* Links in running text are underlined, not told apart by colour alone (1.4.1). */
 main a:not(.btn):not(.page-link):not(.list-group-item):not(.nav-link):not(.dropdown-item):not(.card-link-plain),
 .demo-strip a,
-.card-actions a {
+.card-actions a:not(.btn):not(.dropdown-item) {
     text-decoration: underline;
 }
 /* A link or a quiet button inside a tinted badge takes the badge's (dark enough) colour. */
@@ -740,7 +740,7 @@ main a:not(.btn):not(.page-link):not(.list-group-item):not(.nav-link):not(.dropd
 
 /* A section heading on a page of many cards (metrics). */
 .section-title {
-    margin: 1.5rem 0 0.75rem;
+    margin: 0.5rem 0 0.75rem;
     font-size: 0.8125rem;
     font-weight: 600;
     text-transform: uppercase;
@@ -748,8 +748,8 @@ main a:not(.btn):not(.page-link):not(.list-group-item):not(.nav-link):not(.dropd
     color: #555d66;
 }
 
-.section-title:first-child {
-    margin-top: 0;
+section + section {
+    margin-top: 1.5rem;
 }
 
 /* The certificates page's bulk action: only there once rows are picked. */
@@ -762,4 +762,19 @@ main a:not(.btn):not(.page-link):not(.list-group-item):not(.nav-link):not(.dropd
 
 .bulk-contact[hidden] {
     display: none;
+}
+
+/* A sub-heading inside the directory-entry card of a details page. */
+.entry-heading {
+    margin-bottom: 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #555d66;
+}
+
+/* A status line with nothing to say takes no room. */
+p[role="status"]:empty {
+    margin: 0;
 }

@@ -443,20 +443,21 @@
 
     /** Renders the cached details of one certificate as a definition-style block. */
     function certificateBlock(certificate) {
+        // What is read most first - state, names, validity, key and use, revocation - and the
+        // identifiers and algorithms after, as on a details page.
         var rows = [
             ['Status', statusBadge(certificate.status)],
             ['Subject', text(certificate.subjectDn)],
             ['Issuer', text(certificate.issuerDn)],
-            ['Serial', '<span class="mono">' + text(certificate.serialNumber) + '</span>'],
-            ['Valid from', text(formatDate(certificate.notBefore))],
-            ['Valid to', expiryCell(certificate.notAfter)],
+            ['Valid', text(formatDate(certificate.notBefore)) + ' to ' + expiryCell(certificate.notAfter)],
             ['Key', text([certificate.keyAlgorithm, certificate.keySize ? certificate.keySize + ' bit' : null]
                 .filter(Boolean).join(' '))],
             ['Use', useCell(certificate)],
+            ['SANs', sanCell(certificate)],
             ['Revocation', revocationCell(certificate)],
+            ['Serial', '<span class="mono">' + text(certificate.serialNumber) + '</span>'],
             ['Signature', text(certificate.signatureAlgorithm)],
             ['Hash', text(certificate.hashAlgorithm)],
-            ['SANs', sanCell(certificate)],
             ['SHA-256', '<span class="mono">' + text(certificate.sha256Fingerprint) + '</span>']
         ];
         var body = rows.map(function (row) {

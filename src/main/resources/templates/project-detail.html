@@ -19,19 +19,6 @@
                         <h1 class="page-title" th:text="${project.name}">Project</h1>
                         <div class="text-secondary mt-1" th:text="${project.description}">Description</div>
                     </div>
-                    <div class="col-auto ms-auto">
-                        <div class="btn-list">
-                            <!-- The two tables, narrowed to this project. -->
-                            <a class="btn" th:href="@{/users(projectId=${project.id})}">
-                                <svg class="icon"><use href="#icon-users"></use></svg>
-                                Its people in the table
-                            </a>
-                            <a class="btn" th:href="@{/servers(projectId=${project.id})}">
-                                <svg class="icon"><use href="#icon-server"></use></svg>
-                                Its servers in the table
-                            </a>
-                        </div>
-                    </div>
                 </div>
             </div>
         </div>
@@ -45,10 +32,17 @@
                                 <h2 class="card-title">People</h2>
                                 <span class="card-subtitle text-secondary ms-2"
                                       th:text="${#lists.size(members)}">0</span>
+                                <!--/* The people table, narrowed to this project. */-->
+                                <div class="card-actions">
+                                    <a class="btn btn-sm" th:href="@{/users(projectId=${project.id})}">
+                                        <svg class="icon me-1" aria-hidden="true"><use href="#icon-users"></use></svg>
+                                        Its people in the table
+                                    </a>
+                                </div>
                             </div>
                             <div class="card-body">
                                 <div class="contacts-group" th:if="${#lists.isEmpty(members)}">
-                                    <span class="text-secondary">Nobody yet</span>
+                                    <span class="text-secondary">Nobody yet. Find a person below to add them.</span>
                                 </div>
                                 <!--/* A star marks whoever runs the project: they manage the
                                        points of contact on its servers and hear about those
@@ -92,10 +86,17 @@
                                 <h2 class="card-title">Servers</h2>
                                 <span class="card-subtitle text-secondary ms-2"
                                       th:text="${#lists.size(servers)}">0</span>
+                                <!--/* The servers table, narrowed to this project. */-->
+                                <div class="card-actions">
+                                    <a class="btn btn-sm" th:href="@{/servers(projectId=${project.id})}">
+                                        <svg class="icon me-1" aria-hidden="true"><use href="#icon-server"></use></svg>
+                                        Its servers in the table
+                                    </a>
+                                </div>
                             </div>
                             <div class="card-body">
                                 <div class="contacts-group" th:if="${#lists.isEmpty(servers)}">
-                                    <span class="text-secondary">Nothing yet</span>
+                                    <span class="text-secondary">No servers yet. Find a server below to add it.</span>
                                 </div>
                                 <div class="contacts-group">
                                     <span class="badge bg-azure-lt contact-badge" th:each="server : ${servers}">
