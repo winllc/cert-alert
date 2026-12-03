@@ -276,13 +276,13 @@
                     </div>
                     <div class="card-body">
                         <th:block th:each="entry : ${report.entities()}">
-                            <h3 class="h4 mt-2" th:text="${entry.key() == 'servers'} ? 'Servers'
-                                : (${entry.key() == 'people'} ? 'People'
-                                : (${entry.key() == 'projects'} ? 'Projects'
-                                : (${entry.key() == 'organizations'} ? 'Organizations (dutyOrganization)'
+                            <h3 class="h4 mt-2" th:text="${entry.key == 'servers'} ? 'Servers'
+                                : (${entry.key == 'people'} ? 'People'
+                                : (${entry.key == 'projects'} ? 'Projects'
+                                : (${entry.key == 'organizations'} ? 'Organizations (dutyOrganization)'
                                 : 'Sub-organizations (dutySubOrganization)')))">Servers</h3>
-                            <p class="text-secondary" th:if="${#lists.isEmpty(entry.value())}">None with certificates.</p>
-                            <div class="table-responsive" th:unless="${#lists.isEmpty(entry.value())}">
+                            <p class="text-secondary" th:if="${#lists.isEmpty(entry.value)}">None with certificates.</p>
+                            <div class="table-responsive" th:unless="${#lists.isEmpty(entry.value)}">
                                 <table class="table table-sm table-vcenter pqc-entities">
                                     <thead>
                                     <tr>
@@ -299,7 +299,7 @@
                                     </tr>
                                     </thead>
                                     <tbody>
-                                    <tr th:each="row : ${entry.value()}">
+                                    <tr th:each="row : ${entry.value}">
                                         <th scope="row" class="fw-normal">
                                             <a th:if="${row.href() != null}" th:href="@{${row.href()}}" th:text="${row.name()}">Name</a>
                                             <span th:unless="${row.href() != null}" th:text="${row.name()}">Name</span>
@@ -333,9 +333,9 @@
                     <div class="card-body">
                         <div class="mb-3">
                             <th:block th:each="outcome : ${report.endpoints().byOutcome()}">
-                                <span class="badge me-2" th:classappend="${outcome.key() == 'PASS'} ? 'bg-green-lt'
-                                        : (${outcome.key() == 'PARTIAL'} ? 'bg-yellow-lt' : (${outcome.key() == 'FAIL'} ? 'bg-red-lt' : 'bg-secondary-lt'))"
-                                      th:text="${outcome.key() == 'ERROR' ? 'Not tested' : #strings.capitalize(#strings.toLowerCase(outcome.key()))} + ': ' + ${outcome.value()}">Pass: 0</span>
+                                <span class="badge me-2" th:classappend="${outcome.key == 'PASS'} ? 'bg-green-lt'
+                                        : (${outcome.key == 'PARTIAL'} ? 'bg-yellow-lt' : (${outcome.key == 'FAIL'} ? 'bg-red-lt' : 'bg-secondary-lt'))"
+                                      th:text="${outcome.key == 'ERROR' ? 'Not tested' : #strings.capitalize(#strings.toLowerCase(outcome.key))} + ': ' + ${outcome.value}">Pass: 0</span>
                             </th:block>
                         </div>
                         <p class="text-secondary mb-0" th:if="${#lists.isEmpty(report.endpoints().recent())}">

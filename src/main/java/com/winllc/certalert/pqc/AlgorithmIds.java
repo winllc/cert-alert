@@ -1,6 +1,7 @@
 package com.winllc.certalert.pqc;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -129,6 +130,13 @@ final class AlgorithmIds {
             return postQuantum(pq.get());
         }
         String upper = name.trim().toUpperCase(Locale.ROOT);
+        // A provider that knows the family but not the parameter set (an older cache row, or
+        // a JDK naming the key "ML-DSA"): post-quantum, its strength unknown.
+        for (String family : List.of("ML-DSA", "SLH-DSA", "ML-KEM")) {
+            if (upper.equals(family) || upper.equals(family.replace("-", ""))) {
+                return new Resolved(Kind.PQ, family, family, null, family, family.equals("ML-KEM"));
+            }
+        }
         return switch (upper) {
             case "RSA", "RSASSA-PSS", "RSAES-OAEP" -> classical(standards, "RSA", null, size);
             case "EC", "ECDSA", "ECDH" -> classical(standards, "EC", null, size);

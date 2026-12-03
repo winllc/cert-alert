@@ -54,16 +54,20 @@ final class CertificateAlgorithms {
 
     /**
      * The provider's name for an algorithm, or - where the provider does not know it and so
-     * named it by its OID, which Java 21 does for ML-DSA and SLH-DSA - the standard name.
+     * named it by its OID, which Java 21 does for ML-DSA and SLH-DSA, or named only its family -
+     * the standard name.
      */
     static String named(String providerName, String oid) {
         boolean bare = providerName == null || providerName.isBlank() || providerName.equals(oid)
                 || providerName.matches("^\\d+(\\.\\d+)+$");
-        if (!bare) {
-            return providerName;
-        }
         String id = oid != null ? oid : providerName;
-        return com.winllc.certalert.pqc.PqcStandards.bundledName(id).orElse(providerName);
+        var standard = com.winllc.certalert.pqc.PqcStandards.bundledName(id);
+        if (!bare) {
+            // A provider that names only the family ("ML-DSA") loses the parameter set the
+            // OID carries ("ML-DSA-65"): the OID's name is the more precise of the two.
+            return standard.filter(name -> name.startsWith(providerName + "-")).orElse(providerName);
+        }
+        return standard.orElse(providerName);
     }
 
     /**
