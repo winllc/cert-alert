@@ -702,6 +702,52 @@ default. Choose a text and background colour with a contrast of at least 4.5:1.
 and at the top and bottom of its text and HTML (the round-up, alerts and scheduled reports
 alike), on the About sheet and the printed header and footer of an Excel export.
 
+## Finding your way around
+
+The pages share one layout, kept quiet on purpose: what a page is for comes first, and
+everything else is one press away rather than on the screen at once. Nothing is removed by
+it; what is folded away is reachable from the keyboard, and the button that opens it says
+whether it is open (`aria-expanded`).
+
+- **The bar** has the inventory - People, Servers, Certificates, Projects and Metrics, the
+  last two where the license includes them - and, for administrators and auditors, an
+  **Administration** menu with the overview, Integrations and the Audit log. The bell is the
+  way to notifications; the **account menu** (your name) holds your role, how you signed in,
+  your directory entry and signing out.
+- **One strip under the bar** says what a visitor has to know before anything else - a demo,
+  an evaluation copy, a read-only license, a renewal due - however many of them apply.
+- **One main action per page**, at the right of its title: **Sync directory** on the People,
+  Servers, Certificates and Administration pages (administrators), **Mark all read** on
+  notifications, **New project** on projects. A card's own actions sit in its header, and
+  forms for creating something (a token, a webhook, an attribute, a scheduled report) are
+  folded behind a **New ...** button until wanted.
+- **The tables** have a search box, a **Filters** button that opens the rest of the filters,
+  and the filters in force as chips beside it - press one to take it off. The People and
+  Servers tables, and the certificate inventory, start with the columns most people scan;
+  the **Columns** menu switches the others on (a hidden column still searches and sorts, and
+  its value is in the expanded row). What is chosen there is kept in the browser, for the
+  person signed in, per table.
+- **Status** that needs attention (expiring, expired) is a tinted badge; what does not
+  (valid, no certificate) is a plain word with a dot.
+- **A person's or a server's page** leads with a summary - the state of its certificates,
+  how many, when the first and the last expire - then the certificates, then contacts,
+  projects and the endpoint check, then the directory's record of the entry, then its audit
+  records. Each certificate shows state, names, validity, key, use and revocation; the
+  serial, algorithms and fingerprint are behind a button under it.
+
+**Adding a page to the bar** is one line in `fragments/layout.html`:
+
+```html
+<li th:replace="~{fragments/layout :: navItem('pqc', @{/pqc}, 'shield-check', 'Post-quantum', 'pqc')}"></li>
+```
+
+The arguments are the key the page passes to `navbar(...)` to be marked current, its address,
+an icon from `fragments/icons.html` (without `icon-`), the label, and the licensed feature it
+needs (`null` for none) - an entry for a feature the license does not include is not drawn.
+`navMenuItem(...)` takes the same arguments for an entry in the Administration menu. A page's
+title is `pagehead(pretitle, title, subtitle, sync)`, or `pageheader(title, subtitle)` for a
+directory page with the sweep button.
+
 ## Accessibility
 
 CertAlert targets WCAG 2.1 AA (Section 508). Every page is scanned with axe-core on every
@@ -1637,7 +1683,9 @@ is the soonest thing to run out.
 Lapsed entries are out of the way to begin with on both tables — they are what has already
 gone wrong rather than what is about to — but the two say so differently. On people it is
 the **Show expired** switch, off by default. On servers it is the first option of the
-Certificates list, **Hide expired**, which is the one selected when the page opens.
+Certificates list, **Hide expired**, which is the one selected when the page opens. Both are
+under the table's **Filters** button, and while either default applies the bar says so with a
+chip (*Expired hidden*, *Certificates: Hide expired*) that takes it off when pressed.
 
 Servers had the switch too and lost it. What to do about expired entries is the first thing
 that list asks, so a switch beside it hiding half the directory while the list read "Any"
@@ -2750,7 +2798,7 @@ same filters, as one query string, drive the table, the API's
 [`/api/v1/certificates`](#the-api), the exports, saved views and scheduled reports, so each
 of them is exactly what is on screen.
 
-**Export CSV / Export Excel** download the filtered inventory, without the paging: one row per
+**Export → CSV / Excel** (the Export menu above the table) download the filtered inventory, without the paging: one row per
 certificate with its holder, DN, points of contact, subject, issuer, serial, fingerprint,
 validity, days left, state, key, signature and hash algorithms, names, use, revocation and risk
 flags (`POST /api/v1/certificates/export` with `format=csv|xlsx` and the filters, in the
@@ -2778,18 +2826,20 @@ query string or a form body).
 - Audited as `inventory.exported`, with the format, the filters and the row count, before a
   byte is sent.
 
-**Saved views** keep the current filters under a name, for the person who saved them only
+**Saved views** (chosen from the list above the table, saved and deleted under **Filters**)
+keep the current filters under a name, for the person who saved them only
 (`/api/v1/saved-views`). Saving under a name already used replaces it. Only a filter is ever
 kept: every key and value is checked when it is saved. Auditors, who change nothing, still keep
 views of their own.
 
-**Bulk owner assignment.** Tick server certificates in the table and "Add to selected" adds one
+**Bulk owner assignment.** Tick server certificates in the table and a form appears above it:
+"Add to selected" adds one
 point of contact to all their servers at once (`POST /api/v1/servers/contacts/bulk`), server by
 server under the usual rule (see [Who may edit them](#who-may-edit-them)): a server the person
 may not manage is reported as refused and left alone. Each addition is audited as one would be.
 
-**Scheduled reports** (administrators; auditors can see them) email the current filters'
-export as CSV or Excel, daily, weekly (Monday) or monthly (the 1st) at an hour in UTC, to up to
+**Scheduled reports** (administrators, with **New scheduled report**; auditors can see them)
+email the current filters' export as CSV or Excel, daily, weekly (Monday) or monthly (the 1st) at an hour in UTC, to up to
 20 addresses (`/api/v1/admin/reports`). Every five minutes each replica looks for reports that
 are due, under the same database lock (ShedLock) every scheduled job takes, so one replica sends
 each report once. **Every run checks again** that the report's owner is still an administrator
@@ -2808,7 +2858,7 @@ scheduled or sent. Needs a mail server
 ## Public API, tokens and webhooks
 
 Other systems read CertAlert through a versioned REST API, and CertAlert tells them what
-happened through signed webhooks. Both are managed on **Admin > Integrations**
+happened through signed webhooks. Both are managed on **Administration > Integrations**
 (`/admin/integrations`): administrators create and revoke, auditors can look.
 
 ### The API
