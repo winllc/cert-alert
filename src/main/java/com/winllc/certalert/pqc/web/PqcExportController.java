@@ -82,7 +82,12 @@ public class PqcExportController {
 
     private static void start(HttpServletResponse response, CertificateExport.Format format, String fileName) {
         response.setStatus(HttpStatus.OK.value());
-        response.setContentType(format.contentType());
+        // Named outright, as the certificate export does, so the type is plainly never HTML.
+        if (format == CertificateExport.Format.XLSX) {
+            response.setContentType(CertificateExport.XLSX_CONTENT_TYPE);
+        } else {
+            response.setContentType(CertificateExport.CSV_CONTENT_TYPE);
+        }
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
         response.setHeader("Cache-Control", "no-store");

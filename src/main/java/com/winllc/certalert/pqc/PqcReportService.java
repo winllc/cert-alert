@@ -387,17 +387,17 @@ public class PqcReportService {
         entities.put("people", certificates.userProfiles(top).stream()
                 .map(p -> row("person", p, "/users/" + p.getId(), "userId=" + p.getId())).toList());
         if (licensing.shows("projects")) {
-            entities.put("projects", worstFirst(merge(
-                    certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
+            entities.put("projects", worstFirst(combine(
+certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
                     p -> String.valueOf(p.getId()),
                     p -> row("project", p, "/projects/" + p.getId(), "projectId=" + p.getId()))));
         }
-        entities.put("organizations", worstFirst(merge(
-                certificates.serverOrganizationProfiles(), certificates.userOrganizationProfiles(),
+        entities.put("organizations", worstFirst(combine(
+certificates.serverOrganizationProfiles(), certificates.userOrganizationProfiles(),
                 p -> p.getName() == null ? "" : p.getName(),
                 p -> row("organization", p, null, null))));
-        entities.put("subOrganizations", worstFirst(merge(
-                certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationProfiles(),
+        entities.put("subOrganizations", worstFirst(combine(
+certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationProfiles(),
                 p -> p.getName() == null ? "" : p.getName(),
                 p -> row("sub-organization", p, null, null))));
         return entities;
@@ -411,14 +411,14 @@ public class PqcReportService {
         certificates.serverProfiles(all).forEach(p -> rows.add(row("server", p, "/servers/" + p.getId(), "serverId=" + p.getId())));
         certificates.userProfiles(all).forEach(p -> rows.add(row("person", p, "/users/" + p.getId(), "userId=" + p.getId())));
         if (licensing.shows("projects")) {
-            rows.addAll(merge(certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
+            rows.addAll(combine(certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
                     p -> String.valueOf(p.getId()), p -> row("project", p, "/projects/" + p.getId(), "projectId=" + p.getId()))
                     .stream().sorted(WORST_FIRST).toList());
         }
-        rows.addAll(merge(certificates.serverOrganizationProfiles(), certificates.userOrganizationProfiles(),
+        rows.addAll(combine(certificates.serverOrganizationProfiles(), certificates.userOrganizationProfiles(),
                 p -> p.getName() == null ? "" : p.getName(), p -> row("organization", p, null, null))
                 .stream().sorted(WORST_FIRST).toList());
-        rows.addAll(merge(certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationProfiles(),
+        rows.addAll(combine(certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationProfiles(),
                 p -> p.getName() == null ? "" : p.getName(), p -> row("sub-organization", p, null, null))
                 .stream().sorted(WORST_FIRST).toList());
         return rows;
@@ -435,22 +435,22 @@ public class PqcReportService {
     }
 
     /** Two profiles of the same entities - its servers' and its people's - added together. */
-    private static List<EntityRow> merge(
+    private static List<EntityRow> combine(
             List<PqcReportRepository.Profile> first,
             List<PqcReportRepository.Profile> second,
             Function<PqcReportRepository.Profile, String> key,
             Function<PqcReportRepository.Profile, EntityRow> toRow) {
-        Map<String, EntityRow> merged = new LinkedHashMap<>();
-        for (PqcReportRepository.Profile profile : first) {
-            merged.merge(key.apply(profile), toRow.apply(profile), PqcReportService::add);
+        Map<String, EntityRow> combined = new LinkedHashMap<>();
+        for (List<PqcReportRepository.Profile> profiles : List.of(first, second)) {
+            for (PqcReportRepository.Profile profile : profiles) {
+                EntityRow row = toRow.apply(profile);
+                combined.compute(key.apply(profile), (k, sofar) -> sofar == null ? row : sum(sofar, row));
+            }
         }
-        for (PqcReportRepository.Profile profile : second) {
-            merged.merge(key.apply(profile), toRow.apply(profile), PqcReportService::add);
-        }
-        return new ArrayList<>(merged.values());
+        return new ArrayList<>(combined.values());
     }
 
-    private static EntityRow add(EntityRow a, EntityRow b) {
+    private static EntityRow sum(EntityRow a, EntityRow b) {
         LocalDate migrateBy = a.migrateBy() == null ? b.migrateBy()
                 : b.migrateBy() == null ? a.migrateBy() : a.migrateBy().isBefore(b.migrateBy()) ? a.migrateBy() : b.migrateBy();
         return new EntityRow(a.type(), a.id(), a.name(), a.href(), a.filter(),
@@ -509,8 +509,8 @@ public class PqcReportService {
     /** A project: its servers' certificates and its members', and its servers' latest endpoint tests. */
     @Transactional(readOnly = true)
     public Section project(Long projectId) {
-        List<EntityRow> profile = merge(
-                certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
+        List<EntityRow> profile = combine(
+certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
                 p -> String.valueOf(p.getId()), p -> row("project", p, null, null))
                 .stream().filter(row -> projectId.equals(row.id())).toList();
         Map<String, Long> byReadiness = emptyReadinessMap();
