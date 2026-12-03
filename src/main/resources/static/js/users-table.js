@@ -16,7 +16,12 @@
         if (wantedRisk && riskFilter) {
             riskFilter.value = wantedRisk;
         }
-        var applied = document.getElementById('applied-filters');
+        var chips = CertAlert.FilterPanel.attach({
+            panel: document.getElementById('filter-panel'),
+            chips: document.getElementById('applied-filters'),
+            count: document.getElementById('filter-count'),
+            toggle: document.getElementById('filters-toggle')
+        });
 
         function readFilters() {
             var filters = {};
@@ -73,6 +78,7 @@
         // arriving with ?projectId= in the URL beats the list of projects to the page.
         var projectFilter = ProjectFilter.attach(function () {
             CertAlert.reload(table, readFilters());
+            chips.render();
         });
 
         var table = CertAlert.initTable({
@@ -102,9 +108,13 @@
                 ['Telephone', 'telephoneNumber'],
                 ['IC networks', 'icNetworks']
             ],
-            onFiltersApplied: function (filters) {
-                applied.innerHTML = CertAlert.describeFilters(filters);
+            onFiltersApplied: function () {
+                chips.render();
             },
+            searchInput: document.getElementById('table-search'),
+            // The few columns people scan; the rest are in the Columns menu.
+            columnChooser: document.getElementById('column-chooser'),
+            chooserId: 'users',
             columns: [
                 {data: 'id', orderable: false, searchable: false, className: 'expand',
                     render: function () { return CertAlert.expandButton(); }},
@@ -116,7 +126,7 @@
                     return '<a class="fw-medium" href="/users/' + row.id + '">'
                         + CertAlert.escapeHtml(name) + '</a>';
                 }},
-                {data: 'uid', className: 'mono', render: renderText},
+                {data: 'uid', className: 'mono', visible: false, render: renderText},
                 // The link hands this person's id to the servers table, which resolves it
                 // to every value a serverPOC could name them by.
                 {data: 'email', render: function (value, type, row) {
@@ -128,7 +138,8 @@
                         + CertAlert.icon('link') + '</a>';
                     return (value ? CertAlert.escapeHtml(value) : CertAlert.text(null)) + link;
                 }},
-                // Hidden, not dropped: still searchable, and shown in the expanded row.
+                // Hidden by default, not dropped: still searchable, shown in the expanded
+                // row, and one switch away in the Columns menu.
                 {data: 'title', visible: false},
                 {data: 'employeeType', visible: false},
                 {data: 'dutyOrganization', render: renderText},
@@ -141,10 +152,10 @@
                     return type === 'display' ? CertAlert.expiryCell(value) : value;
                 }},
                 // The day the last of them runs out; the same as Expires where there is one.
-                {data: 'latestExpiry', searchable: false, render: function (value, type) {
+                {data: 'latestExpiry', searchable: false, visible: false, render: function (value, type) {
                     return type === 'display' ? CertAlert.expiryCell(value) : value;
                 }},
-                {data: 'lastSyncedAt', searchable: false, render: function (value, type) {
+                {data: 'lastSyncedAt', searchable: false, visible: false, render: function (value, type) {
                     return type === 'display' ? CertAlert.text(CertAlert.formatDate(value)) : value;
                 }},
                 // Kept as a column so it stays searchable, but not shown: a DN is long and

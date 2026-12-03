@@ -16,8 +16,23 @@
                 <div th:replace="~{fragments/layout :: stats}"></div>
 
                 <div class="card">
-                    <div class="card-body border-bottom py-3">
-                        <div class="row g-3 align-items-end">
+                    <!--/* The filter bar: search, the filters behind a button, what is applied
+                           as chips (press one to take it off), and the columns. */-->
+                    <div class="card-body border-bottom py-2">
+                        <div class="filter-bar">
+                            <label class="visually-hidden" for="table-search">Search servers</label>
+                            <input type="search" id="table-search" class="form-control form-control-sm filter-search"
+                                   placeholder="Search all columns">
+                            <button type="button" class="btn btn-sm" id="filters-toggle" data-bs-toggle="collapse"
+                                    data-bs-target="#filter-panel" aria-expanded="false" aria-controls="filter-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-filter"></use></svg>Filters
+                                <span class="badge bg-blue-lt ms-1" id="filter-count" hidden>0</span>
+                            </button>
+                            <div id="applied-filters" class="filter-chips" role="group" aria-label="Filters applied"></div>
+                            <div class="ms-auto" id="column-chooser"></div>
+                        </div>
+                        <div class="collapse" id="filter-panel">
+                        <div class="row g-3 align-items-end filter-panel">
                     <div class="col-12 col-md-auto">
                         <label class="form-label" for="cert-state">Certificates</label>
                         <!--/* What has already lapsed is not what is about to, so it is out of
@@ -41,7 +56,7 @@
                     <div class="col-12 col-md-auto" th:if="${myDirectoryUserId}">
                         <label class="form-check form-switch mb-2"
                                title="Servers you are a point of contact for, published by the directory or added here">
-                            <input type="checkbox" id="only-mine" class="form-check-input"
+                            <input type="checkbox" id="only-mine" class="form-check-input" data-chip-on="Only mine"
                                    th:attr="data-user-id=${myDirectoryUserId}">
                             <span class="form-check-label">Only mine</span>
                         </label>
@@ -50,7 +65,7 @@
                         <label class="form-label" for="within-days">Expiring within</label>
                         <div class="input-group">
                             <input type="number" id="within-days" class="form-control" min="1" max="3650"
-                                   placeholder="any" style="max-width: 7rem">
+                                   placeholder="any" style="max-width: 7rem" data-chip-label="Expiring within (days)">
                             <span class="input-group-text">days</span>
                         </div>
                     </div>
@@ -60,24 +75,16 @@
                         <label class="form-label" for="poc-email">Point of contact</label>
                         <input type="text" id="poc-email" class="form-control" placeholder="name or address">
                     </div>
-                    <div class="col-12 col-md-auto" id="poc-user-field" hidden>
-                        <label class="form-label">Responsible for</label>
-                        <div>
-                            <span class="badge bg-primary-lt">
-                                <span id="poc-user-label"></span>
-                                <button type="button" id="poc-user-clear" class="btn-close ms-2"
-                                        aria-label="Clear"></button>
-                            </span>
-                        </div>
-                    </div>
                     <div class="col-12 col-md-auto">
                         <!--/* The day the last of an entry's certificates runs out: what is
                                gone by the end of the quarter, rather than what expires next. */-->
                         <label class="form-label" for="latest-from">Last certificate expires</label>
                         <div class="input-group" style="max-width: 20rem;">
-                            <input type="date" id="latest-from" class="form-control" aria-label="from">
+                            <input type="date" id="latest-from" class="form-control" aria-label="from"
+                                   data-chip-label="Last expires from">
                             <span class="input-group-text">to</span>
-                            <input type="date" id="latest-to" class="form-control" aria-label="to">
+                            <input type="date" id="latest-to" class="form-control" aria-label="to"
+                                   data-chip-label="Last expires to">
                         </div>
                     </div>
                     <div class="col-12 col-md-auto" th:if="${@licensing.shows('risky-names')}">
@@ -102,9 +109,7 @@
                             <option value="">Any</option>
                         </select>
                     </div>
-                            <div class="col d-flex justify-content-md-end align-items-center">
-                                <span id="applied-filters" class="text-secondary small"></span>
-                            </div>
+                        </div>
                         </div>
                     </div>
 

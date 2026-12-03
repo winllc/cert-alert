@@ -15,28 +15,61 @@
         <div class="page-body">
             <div class="container-xl">
                 <div class="card mb-3">
-                    <div class="card-body border-bottom">
-                        <!--/* The same filters drive the table, the export and a saved view, so an
-                               export is exactly what is on screen, without the paging. */-->
-                        <form id="certificate-filters" class="row g-3 align-items-end" aria-label="Certificate filters">
-                            <div class="col-12 col-md-4">
-                                <label class="form-label" for="f-q">Search</label>
-                                <input type="search" id="f-q" name="q" class="form-control"
-                                       placeholder="subject, issuer, serial, owner">
+                    <!--/* The filter bar: search, the filters behind a button, what is applied as
+                           chips, saved views, the columns and the export. The same filters drive
+                           the table, the export and a saved view, so an export is exactly what
+                           is on screen, without the paging. */-->
+                    <div class="card-body border-bottom py-2">
+                        <div class="filter-bar">
+                            <label class="visually-hidden" for="f-q">Search certificates</label>
+                            <input type="search" id="f-q" name="q" form="certificate-filters" data-chip="false"
+                                   class="form-control form-control-sm filter-search"
+                                   placeholder="Subject, issuer, serial, owner">
+                            <button type="button" class="btn btn-sm" id="filters-toggle" data-bs-toggle="collapse"
+                                    data-bs-target="#filter-panel" aria-expanded="false" aria-controls="filter-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-filter"></use></svg>Filters
+                                <span class="badge bg-blue-lt ms-1" id="filter-count" hidden>0</span>
+                            </button>
+                            <div id="applied-filters" class="filter-chips" role="group" aria-label="Filters applied"></div>
+                            <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
+                                <!--/* Saved views: the filters, kept under a name, for this person. */-->
+                                <label class="visually-hidden" for="saved-views">Saved views</label>
+                                <select id="saved-views" class="form-select form-select-sm w-auto">
+                                    <option value="">Saved views&hellip;</option>
+                                </select>
+                                <div id="column-chooser"></div>
+                                <div class="dropdown">
+                                    <button type="button" class="btn btn-sm dropdown-toggle" id="export-toggle"
+                                            data-bs-toggle="dropdown" aria-expanded="false">
+                                        <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>Export
+                                    </button>
+                                    <div class="dropdown-menu dropdown-menu-end" aria-labelledby="export-toggle">
+                                        <button type="submit" class="dropdown-item" id="export-csv"
+                                                form="certificate-export" name="format" value="csv">CSV</button>
+                                        <button type="submit" class="dropdown-item" id="export-xlsx"
+                                                form="certificate-export" name="format" value="xlsx">Excel</button>
+                                    </div>
+                                </div>
                             </div>
+                        </div>
+                        <div class="collapse" id="filter-panel">
+                        <form id="certificate-filters" class="row g-3 align-items-end filter-panel" aria-label="Certificate filters">
                             <fieldset class="col-12 col-md-auto">
                                 <legend class="form-label">State</legend>
                                 <div class="d-flex gap-3">
                                     <label class="form-check" for="f-status-valid">
-                                        <input class="form-check-input" type="checkbox" id="f-status-valid" name="status" value="VALID">
+                                        <input class="form-check-input" type="checkbox" id="f-status-valid" name="status" value="VALID"
+                                               data-chip-on="State: Valid">
                                         <span class="form-check-label">Valid</span>
                                     </label>
                                     <label class="form-check" for="f-status-expiring">
-                                        <input class="form-check-input" type="checkbox" id="f-status-expiring" name="status" value="EXPIRING_SOON">
+                                        <input class="form-check-input" type="checkbox" id="f-status-expiring" name="status" value="EXPIRING_SOON"
+                                               data-chip-on="State: Expiring soon">
                                         <span class="form-check-label">Expiring soon</span>
                                     </label>
                                     <label class="form-check" for="f-status-expired">
-                                        <input class="form-check-input" type="checkbox" id="f-status-expired" name="status" value="EXPIRED">
+                                        <input class="form-check-input" type="checkbox" id="f-status-expired" name="status" value="EXPIRED"
+                                               data-chip-on="State: Expired">
                                         <span class="form-check-label">Expired</span>
                                     </label>
                                 </div>
@@ -108,65 +141,50 @@
                                     <option value="BARE_HOSTNAME">Bare hostname</option>
                                 </select>
                             </div>
-                            <div class="col-12 d-flex flex-wrap gap-2">
+                            <div class="col-12 d-flex flex-wrap align-items-end gap-2">
                                 <button type="submit" class="btn btn-primary">Apply filters</button>
                                 <button type="reset" class="btn">Clear</button>
-                                <button type="submit" class="btn ms-md-auto" id="export-csv"
-                                        form="certificate-export" name="format" value="csv">
-                                    <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>Export CSV
-                                </button>
-                                <button type="submit" class="btn" id="export-xlsx"
-                                        form="certificate-export" name="format" value="xlsx">
-                                    <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>Export Excel
-                                </button>
+                                <!--/* Keeping what is set as a saved view, and dropping the one chosen. */-->
+                                <div class="ms-md-auto d-flex flex-wrap align-items-end gap-2">
+                                    <div>
+                                        <label class="form-label" for="saved-view-name">Save these filters as</label>
+                                        <input type="text" id="saved-view-name" class="form-control" maxlength="120"
+                                               data-chip="false">
+                                    </div>
+                                    <button type="button" class="btn" id="saved-view-save">Save view</button>
+                                    <button type="button" class="btn btn-ghost-danger" id="saved-view-delete" disabled>Delete the chosen view</button>
+                                </div>
                             </div>
                         </form>
-                        <!--/* The export buttons above submit this form rather than the filters': a POST
+                        </div>
+                        <span class="small text-secondary" id="saved-view-message" role="status"></span>
+                        <!--/* The export menu submits this form rather than the filters': a POST
                                with the CSRF token, because every export is audited. Its fields - the
                                filters and the order, as they stand - are filled in as it is sent
-                               (certificates.js); the button pressed adds the format. The file comes back
+                               (certificates.js); the item pressed adds the format. The file comes back
                                as an attachment, so the page stays where it is. */-->
                         <form id="certificate-export" method="post" th:action="@{/api/v1/certificates/export}"></form>
                     </div>
 
-                    <!--/* Saved views: the filters above, kept under a name, for this person. */-->
-                    <div class="card-body border-bottom">
-                        <div class="row g-2 align-items-end">
-                            <div class="col-12 col-md-4">
-                                <label class="form-label" for="saved-views">Saved views</label>
-                                <select id="saved-views" class="form-select">
-                                    <option value="">Choose a saved view&hellip;</option>
-                                </select>
-                            </div>
-                            <div class="col-auto">
-                                <button type="button" class="btn" id="saved-view-delete" disabled>Delete view</button>
-                            </div>
-                            <div class="col-12 col-md-3">
-                                <label class="form-label" for="saved-view-name">Save these filters as</label>
-                                <input type="text" id="saved-view-name" class="form-control" maxlength="120">
-                            </div>
-                            <div class="col-auto">
-                                <button type="button" class="btn" id="saved-view-save">Save view</button>
-                            </div>
-                            <div class="col-12">
-                                <span class="small text-secondary" id="saved-view-message" role="status"></span>
-                            </div>
-                        </div>
-                    </div>
-
+                    <!--/* How many, and what can be done with the rows picked: adding a point of
+                           contact to the servers behind them, offered once there are some. */-->
                     <div class="card-body border-bottom py-2 d-flex flex-wrap align-items-center gap-2">
                         <span id="certificate-count" class="text-secondary" role="status" aria-live="polite">Loading&hellip;</span>
+                        <span class="text-secondary small" id="bulk-contact-hint" th:unless="${isAuditor and not isAdmin}">
+                            &middot; tick servers to add a point of contact to them
+                        </span>
                         <span class="ms-auto"></span>
-                        <!--/* Bulk owner assignment, for the servers behind the rows picked. */-->
-                        <form id="bulk-contact" class="d-flex flex-wrap gap-2 align-items-end" th:unless="${isAuditor and not isAdmin}">
+                        <form id="bulk-contact" class="bulk-contact" hidden
+                              th:unless="${isAuditor and not isAdmin}">
                             <div>
                                 <label class="form-label small mb-1" for="bulk-contact-email">Add a point of contact to the selected servers</label>
                                 <input type="email" id="bulk-contact-email" class="form-control form-control-sm"
                                        placeholder="name@example.gov" maxlength="320" required>
                             </div>
                             <button type="submit" class="btn btn-sm" id="bulk-contact-submit" disabled>Add to selected</button>
-                            <span class="small text-secondary align-self-center" id="bulk-contact-message" role="status"></span>
                         </form>
+                        <span class="small text-secondary" id="bulk-contact-message" role="status"
+                              th:unless="${isAuditor and not isAdmin}"></span>
                     </div>
 
                     <div class="table-responsive">
@@ -208,6 +226,13 @@
                 <section class="card mb-3" id="reports-card" th:if="${isAdmin or isAuditor}" aria-labelledby="reports-title">
                     <div class="card-header">
                         <h2 class="card-title" id="reports-title">Scheduled reports</h2>
+                        <div class="card-actions d-flex align-items-center gap-2" th:if="${isAdmin}">
+                            <span class="small text-secondary" id="report-message" role="status"></span>
+                            <button type="button" class="btn btn-sm" data-bs-toggle="collapse" data-bs-target="#report-form-panel"
+                                    aria-expanded="false" aria-controls="report-form-panel" id="report-new">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-plus"></use></svg>New scheduled report
+                            </button>
+                        </div>
                     </div>
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter" id="reports">
@@ -225,7 +250,9 @@
                             <tbody aria-live="polite"></tbody>
                         </table>
                     </div>
-                    <div class="card-body border-top" th:if="${isAdmin}">
+                    <!--/* Emails the filters set above, on a schedule. Kept folded until wanted. */-->
+                    <div class="collapse" id="report-form-panel" th:if="${isAdmin}">
+                    <div class="card-body border-top">
                         <form id="report-form" class="row g-3 align-items-end">
                             <div class="col-12 col-md-3">
                                 <label class="form-label" for="report-name">Name</label>
@@ -259,10 +286,8 @@
                             <div class="col-12 col-md-auto">
                                 <button type="submit" class="btn btn-primary">Schedule these filters</button>
                             </div>
-                            <div class="col-12">
-                                <span class="small text-secondary" id="report-message" role="status"></span>
-                            </div>
                         </form>
+                    </div>
                     </div>
                 </section>
             </div>
