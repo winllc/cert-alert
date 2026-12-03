@@ -42,7 +42,8 @@ public class CertificateInventory {
 
     /** Columns a list may be ordered by; anything else is refused rather than passed to the query. */
     public static final Set<String> SORTABLE =
-            Set.of("notAfter", "notBefore", "subjectDn", "issuerDn", "keySize", "keyAlgorithm", "hashAlgorithm", "status", "id");
+            Set.of("notAfter", "notBefore", "subjectDn", "issuerDn", "keySize", "keyAlgorithm", "hashAlgorithm", "status", "id",
+                    "pqcReadiness", "pqcKey", "pqcMigrateBy");
 
     /** Rows read before the persistence context is cleared, so an export's memory stays flat. */
     private static final int CLEAR_EVERY = 500;
@@ -170,6 +171,14 @@ public class CertificateInventory {
 
     private long countWith(CertificateFilter filter, Instant now, Specification<CachedCertificate> extra) {
         return certificates.count(specification(filter, now, false).and(extra));
+    }
+
+    /**
+     * The filter as a query, for a table that pages it itself (the Post-quantum page's
+     * DataTables table): owners fetched with the rows, not one query per row.
+     */
+    public Specification<CachedCertificate> specificationFor(CertificateFilter filter) {
+        return specification(filter, Instant.now(clock), true);
     }
 
     private Specification<CachedCertificate> specification(CertificateFilter filter, Instant now, boolean fetchOwners) {

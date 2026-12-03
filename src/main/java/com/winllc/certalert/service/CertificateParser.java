@@ -51,6 +51,7 @@ public class CertificateParser {
     public CachedCertificate parse(byte[] der, Instant cachedAt) {
         X509Certificate certificate = readCertificate(der);
         List<String> dnsNames = dnsNames(certificate);
+        String keyOid = CertificateAlgorithms.keyAlgorithmOid(certificate);
 
         CachedCertificate cached = new CachedCertificate(
                 CertificateFingerprints.sha256(der),
@@ -59,12 +60,14 @@ public class CertificateParser {
                 certificate.getIssuerX500Principal().getName(),
                 certificate.getNotBefore().toInstant(),
                 certificate.getNotAfter().toInstant(),
-                certificate.getSigAlgName(),
+                CertificateAlgorithms.named(certificate.getSigAlgName(), certificate.getSigAlgOID()),
                 CertificateAlgorithms.hashAlgorithm(certificate),
-                certificate.getPublicKey().getAlgorithm(),
+                CertificateAlgorithms.named(certificate.getPublicKey().getAlgorithm(), keyOid),
                 keySize(certificate.getPublicKey()),
                 subjectAlternativeNames(dnsNames),
                 cachedAt);
+        // The identifiers themselves, which the post-quantum classification is decided from.
+        cached.describeAlgorithmIds(keyOid, certificate.getSigAlgOID());
 
         // Assessed from the certificate rather than from what was stored: the stored list is
         // truncated when it is long, and a count taken from it would be short by exactly the

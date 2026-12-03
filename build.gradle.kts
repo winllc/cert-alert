@@ -71,8 +71,11 @@ dependencies {
     // OpenSAML 5.2.3 and the Shibboleth libraries under it reference Bouncy Castle and bring
     // 1.84, which has CVE-2026-8763 (critical) and CVE-2026-13506 (high). Pinned here, and named
     // outright so all three are in the boot jar whatever the transitive metadata says.
-    runtimeOnly("org.bouncycastle:bcprov-jdk18on:$bouncyCastle")
-    runtimeOnly("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
+    // The post-quantum module reads them directly as well: bcprov names the ML-DSA, SLH-DSA,
+    // ML-KEM and composite OIDs a certificate's classification is decided by, and generates the
+    // ML-KEM key shares the endpoint test offers; bcpkix mints the demo's ML-DSA certificates.
+    implementation("org.bouncycastle:bcprov-jdk18on:$bouncyCastle")
+    implementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
     runtimeOnly("org.bouncycastle:bcutil-jdk18on:$bouncyCastle")
     constraints {
         listOf("bcprov", "bcpkix", "bcutil").forEach { module ->
@@ -120,6 +123,9 @@ dependencies {
     testImplementation("org.springframework.security:spring-security-test")
     // Test-only: mints certificates with exact expiry offsets for the sync tests.
     testImplementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
+    // Test-only: a local TLS 1.3 server that negotiates the ML-KEM hybrid groups, for the
+    // post-quantum endpoint test's integration test.
+    testImplementation("org.bouncycastle:bctls-jdk18on:$bouncyCastle")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

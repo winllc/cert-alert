@@ -17,6 +17,9 @@ import java.util.List;
  * @param daysUntilExpiry whole days from now until it expires, negative once it has
  * @param pointsOfContact for a server's certificate, its directory points of contact as shown
  * @param risks flag names, where risk analysis is licensed; empty otherwise
+ * @param pqcReadiness post-quantum readiness under the policy in force, where risk analysis
+ *     is licensed; null otherwise, or before it has been classified
+ * @param pqcMigrateBy the next date the policy sets for moving off its algorithms
  */
 public record CertificateInventoryRow(
         Long id,
@@ -43,7 +46,12 @@ public record CertificateInventoryRow(
         String revocationStatus,
         Instant revokedAt,
         List<String> risks,
-        Instant cachedAt) {
+        Instant cachedAt,
+        String pqcReadiness,
+        String pqcKey,
+        String pqcSignature,
+        java.time.LocalDate pqcMigrateBy,
+        String pqcReason) {
 
     static CertificateInventoryRow of(CachedCertificate certificate, Instant now, boolean risksShown) {
         DirectoryUser user = certificate.getUser();
@@ -82,7 +90,12 @@ public record CertificateInventoryRow(
                 certificate.getRevocationStatus().name(),
                 certificate.getRevokedAt(),
                 risksShown ? certificate.getRisks().stream().map(CertificateRisk::name).toList() : List.of(),
-                certificate.getCachedAt());
+                certificate.getCachedAt(),
+                risksShown && certificate.getPqcReadiness() != null ? certificate.getPqcReadiness().name() : null,
+                risksShown ? certificate.getPqcKey() : null,
+                risksShown ? certificate.getPqcSignature() : null,
+                risksShown ? certificate.getPqcMigrateBy() : null,
+                risksShown ? certificate.getPqcReason() : null);
     }
 
     private static String firstOf(String... values) {

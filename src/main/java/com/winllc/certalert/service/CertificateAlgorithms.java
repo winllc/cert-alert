@@ -6,6 +6,7 @@ import java.security.spec.PSSParameterSpec;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,6 +37,34 @@ final class CertificateAlgorithms {
     private static final Pattern SHA2 = Pattern.compile("(?i)^SHA-?(\\d+(?:/\\d+)?)$");
 
     private CertificateAlgorithms() {}
+
+    /**
+     * The OID of the subject public key's algorithm, read from the subjectPublicKeyInfo
+     * itself: a provider that does not know the algorithm still hands back its encoding.
+     */
+    static String keyAlgorithmOid(X509Certificate certificate) {
+        try {
+            return SubjectPublicKeyInfo.getInstance(certificate.getPublicKey().getEncoded())
+                    .getAlgorithm().getAlgorithm().getId();
+        } catch (RuntimeException e) {
+            log.debug("Could not read the public key's algorithm identifier", e);
+            return null;
+        }
+    }
+
+    /**
+     * The provider's name for an algorithm, or - where the provider does not know it and so
+     * named it by its OID, which Java 21 does for ML-DSA and SLH-DSA - the standard name.
+     */
+    static String named(String providerName, String oid) {
+        boolean bare = providerName == null || providerName.isBlank() || providerName.equals(oid)
+                || providerName.matches("^\\d+(\\.\\d+)+$");
+        if (!bare) {
+            return providerName;
+        }
+        String id = oid != null ? oid : providerName;
+        return com.winllc.certalert.pqc.PqcStandards.bundledName(id).orElse(providerName);
+    }
 
     /**
      * The digest the signature was made over, canonically named: {@code SHA-256},
