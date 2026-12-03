@@ -52,6 +52,11 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
     @Query("select distinct a.id from Project p join p.admins a join p.servers s where s.id = :serverId")
     List<Long> findAdminIdsByServerId(@Param("serverId") Long serverId);
 
+    /** {@link #findAdminIdsByServerId} for many servers at once, as {@code [serverId, adminId]}. */
+    @Query("select distinct s.id, a.id from Project p join p.admins a join p.servers s "
+            + "where s.id in :serverIds order by s.id, a.id")
+    List<Object[]> findAdminIdsByServerIdIn(@Param("serverIds") java.util.Collection<Long> serverIds);
+
     /** Projection for {@link #countMembership()}. */
     interface ProjectSize {
         Long getProjectId();

@@ -993,6 +993,13 @@ paths:
           in: query
           description: Build every message and send none; answers 200 with what would have gone.
           schema: { type: boolean, default: false }
+        - name: background
+          in: query
+          description: >-
+            With dryRun, rehearse in the background instead: answers 202 with a run to ask
+            after (GET /api/v1/jobs/{id}), whose result is the same answer. One at a time;
+            it never holds up the real round-up, and is not recorded as a run of it.
+          schema: { type: boolean, default: false }
       responses:
         "200": { $ref: "#/components/responses/Json" }
         "202": { $ref: "#/components/responses/Accepted" }

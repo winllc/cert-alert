@@ -4,6 +4,7 @@ import com.winllc.certalert.config.NotificationProperties;
 import com.winllc.certalert.domain.OutboundEmail;
 import com.winllc.certalert.domain.OwnerType;
 import com.winllc.certalert.license.Licensing;
+import java.io.Writer;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -155,13 +156,26 @@ public class NotificationMailer {
      *     putting the whole deployment into dry run to find out
      */
     public Run beginRun(boolean dryRun) {
-        return new Run(dryRun || properties.getEmail().isDryRun());
+        return beginRun(dryRun, Integer.MAX_VALUE);
+    }
+
+    /**
+     * @param previews how many of a rehearsal's messages to keep, as they would have gone
+     *     out. Every one is still built - a rehearsal that skipped the rest could not say
+     *     which of them would fail, nor count them as a real run would - but past this many
+     *     the text is thrown away as it is written rather than held for an answer that
+     *     shows only the first few.
+     */
+    public Run beginRun(boolean dryRun, int previews) {
+        return new Run(dryRun || properties.getEmail().isDryRun(), Math.max(previews, 0), outbox);
     }
 
     /** One run's messages: what it built, queued and could not build, and how many. */
     public static final class Run {
 
         private final boolean dryRun;
+        private final int previews;
+        private final MailOutbox outbox;
         private int sent;
         private int overCap;
         private boolean warned;
@@ -171,13 +185,25 @@ public class NotificationMailer {
         private final List<Failure> failures = new ArrayList<>();
         /** What this run put in the outbox, for the caller to send once its transaction is done. */
         private final List<Long> queued = new ArrayList<>();
+        /** Built and not yet in the outbox: written together, by {@link #queued()}. */
+        private final List<OutboundEmail> building = new ArrayList<>();
 
-        private Run(boolean dryRun) {
+        private Run(boolean dryRun, int previews, MailOutbox outbox) {
             this.dryRun = dryRun;
+            this.previews = previews;
+            this.outbox = outbox;
         }
 
-        /** What this run queued, by outbox id. */
+        /**
+         * What this run queued, by outbox id - writing to the outbox, in the caller's
+         * transaction, whatever it has built since it was last asked. Hundreds of messages
+         * go in a few batched statements rather than two each.
+         */
         public List<Long> queued() {
+            if (!building.isEmpty()) {
+                queued.addAll(outbox.queueAll(List.copyOf(building)));
+                building.clear();
+            }
             return List.copyOf(queued);
         }
 
@@ -262,32 +288,38 @@ public class NotificationMailer {
             context.setVariable("digest", digest);
 
             String subject = settings.getSubjectPrefix() + digest.getHeadline();
-            String text = templates.process(template + ".txt", context);
-            String html = templates.process(template, context);
 
             if (run.dryRun) {
                 // Built and dropped, which is the point: everything that could go wrong in
-                // the building has already happened by here.
-                run.rendered.add(new Rendered(address, subject, text, html));
+                // the building has already happened by here. Past the previews it is built
+                // into nothing, so a rehearsal of thousands holds only what it shows.
+                if (run.rendered.size() < run.previews) {
+                    String text = templates.process(template + ".txt", context);
+                    String html = templates.process(template, context);
+                    run.rendered.add(new Rendered(address, subject, text, html));
+                } else {
+                    templates.process(template + ".txt", context, Writer.nullWriter());
+                    templates.process(template, context, Writer.nullWriter());
+                }
                 run.sent++;
                 return true;
             }
 
+            String text = templates.process(template + ".txt", context);
+            String html = templates.process(template, context);
             // One round-up of each kind per address is worth sending: a newer one replaces
             // whatever is still waiting from an earlier run.
             String supersedes = "digest:" + digest.getOwnerType() + ":" + address.toLowerCase(Locale.ROOT);
-            run.queued.add(outbox.queue(
-                    new OutboundEmail(
-                            OutboundEmail.Kind.DIGEST,
-                            settings.getFrom(),
-                            List.of(address),
-                            subject,
-                            text,
-                            html,
-                            supersedes,
-                            notificationId,
-                            Instant.now(clock)),
-                    false));
+            run.building.add(new OutboundEmail(
+                    OutboundEmail.Kind.DIGEST,
+                    settings.getFrom(),
+                    List.of(address),
+                    subject,
+                    text,
+                    html,
+                    supersedes,
+                    notificationId,
+                    Instant.now(clock)));
             run.sent++;
             return true;
         } catch (RuntimeException e) {

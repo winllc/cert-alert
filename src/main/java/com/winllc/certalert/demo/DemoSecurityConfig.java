@@ -178,7 +178,10 @@ public class DemoSecurityConfig {
                         // no notification and sends no mail - which is exactly what a demo
                         // of the round-up wants, and the only way to show it without
                         // writing to anybody. Administrators only, as in the ordinary
-                        // configuration: who would be written to is their business.
+                        // configuration: who would be written to is their business. Asked
+                        // for in the background, as the page asks, it leaves the run it
+                        // answers through (job_run) and nothing else, as an export leaves
+                        // its audit record.
                         .requestMatchers(HttpMethod.POST, DIGEST)
                         .access((authentication, context) -> new AuthorizationDecision(
                                 isRehearsal(context.getRequest())

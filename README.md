@@ -309,6 +309,12 @@ built jar.
 java -jar build/libs/cert-alert-0.0.1-SNAPSHOT.jar
 ```
 
+`./gradlew benchmark` times the expiry round-up - a dry run and a real one - over an estate of
+50,000 certificates and counts its statements (`DigestBenchmarkTest`, tagged `benchmark` and
+left out of `test`). It appends what it measured to `build/benchmark/digest.txt`; with
+`-Pprofile` it also writes a flight recording, `build/benchmark/digest.jfr`. The database is
+in memory, so nothing outlives the run but those two files.
+
 ### As a container
 
 Every push to `main` or a `v*` tag builds the image and, once it has been started and answered
@@ -2534,6 +2540,45 @@ POST /api/v1/notifications/digest?dryRun=true   (admin)
 The answer carries the counts and the messages themselves — the address, the subject line
 and the rendered text — so one can be read before an estate of a hundred thousand entries is
 written to. Up to twenty-five come back; the count says how many there would be in total.
+
+**The page rehearses in the background.** Over a large directory a rehearsal takes longer
+than a request should be held open, so the button asks for it as a job started by hand is
+asked for, and the card fills in when it has finished:
+
+```
+POST /api/v1/notifications/digest?dryRun=true&background=true   (admin) → 202, then GET /api/v1/jobs/{id}
+```
+
+It runs one at a time, under a lock of its own rather than the round-up's, so it never holds
+up the real one; and it is not recorded as a run of the round-up, so no `job.completed`
+record, metric or webhook says it went. What it leaves is the run the page reads its answer
+from (`job_run`, kept like any other run) and the `job.requested` audit record of who asked.
+Without `background` the endpoint answers straight away, as it always has.
+
+**What it costs.** A rehearsal is the round-up's own reading and building, shared code and
+not a copy of it, so it cannot disagree with a real run about who would be told, how many
+messages there would be, what the cap holds back or which ones would fail to build. It reads
+in a read-only transaction - on PostgreSQL one the database itself refuses to write in - and
+builds its messages after that has ended. Every message within the cap is still built,
+because a rehearsal that skipped the rest could not say which of them would fail; past the
+twenty-five it shows, each is built into nothing rather than kept. Measured with
+`./gradlew benchmark` (20,000 people holding a pair each, 5,000 servers, 50,000 certificates,
+4,845 people to tell, H2 in memory):
+
+| | before | after |
+|---|---|---|
+| dry run, `max-per-run` 500 | 1,200 ms, 6,953 statements | 747 ms, 60 statements |
+| dry run, every message built (5,286) | 1,895 ms, 6,953 statements | 1,423 ms, 60 statements |
+| real run, first | 23,213 ms, 15,411 statements | 2,571 ms, 2,673 statements |
+| real run, again | 19,993 ms, 15,312 statements | 1,705 ms, 2,573 statements |
+
+The statements are what a database across a network charges for. The points of contact of
+every server are resolved a few hundred servers at a time rather than one server at a time;
+the round-ups already held are read once rather than per person; and a real run lets go of
+the tens of thousands of entities it read before it writes, where every write used to
+dirty-check all of them first. What a real run still spends its statements on is sending:
+each message is claimed, sent and recorded on its own, so that two replicas never send one
+twice.
 
 **A rehearsal that builds nothing says why**, on the card and in the answer's `note`. "No
 messages" is what comes back from half a dozen different situations — a window nothing falls

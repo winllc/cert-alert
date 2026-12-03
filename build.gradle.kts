@@ -139,8 +139,13 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform {
-        // The accessibility scan needs Node and a browser; it has a task of its own, below.
-        if (name == "a11yTest") includeTags("a11y") else excludeTags("a11y")
+        // The accessibility scan needs Node and a browser, and the benchmark seeds an estate
+        // of fifty thousand certificates; each has a task of its own, below.
+        when (name) {
+            "a11yTest" -> includeTags("a11y")
+            "benchmark" -> includeTags("benchmark")
+            else -> excludeTags("a11y", "benchmark")
+        }
     }
     // Gradle's default for a test JVM is 512MB. The run keeps up to eight application
     // contexts (src/test/resources/spring.properties), about 300MB live at the most, and G1
@@ -160,5 +165,20 @@ val a11yTest by tasks.registering(Test::class) {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     outputs.dir(layout.buildDirectory.dir("reports/a11y"))
+    outputs.upToDateWhen { false }
+}
+
+// How long the expiry round-up takes over a large estate, and how many queries it asks
+// (DigestBenchmarkTest). Not part of `check`. Results in build/benchmark/digest.txt;
+// -Pprofile adds a flight recording, build/benchmark/digest.jfr.
+val benchmark by tasks.registering(Test::class) {
+    description = "Times the expiry round-up over a large estate"
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    maxHeapSize = "2g"
+    if (project.hasProperty("profile")) {
+        jvmArgs("-XX:StartFlightRecording=filename=build/benchmark/digest.jfr,settings=profile")
+    }
     outputs.upToDateWhen { false }
 }

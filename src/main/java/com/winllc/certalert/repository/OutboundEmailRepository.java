@@ -31,6 +31,17 @@ public interface OutboundEmailRepository extends JpaRepository<OutboundEmail, Lo
             @Param("pending") OutboundEmail.State pending,
             @Param("superseded") OutboundEmail.State superseded);
 
+    /** {@link #supersede} for many keys at once, for a round-up queueing hundreds of messages. */
+    @Modifying
+    @Query("""
+            update OutboundEmail e set e.state = :superseded
+            where e.supersedeKey in :keys and e.state = :pending
+            """)
+    int supersedeAll(
+            @Param("keys") java.util.Collection<String> keys,
+            @Param("pending") OutboundEmail.State pending,
+            @Param("superseded") OutboundEmail.State superseded);
+
     /** Forgets what is finished with - sent, given up on or replaced - once it is this old. */
     @Modifying
     @Query("delete from OutboundEmail e where e.state <> :pending and e.state <> :sending and e.createdAt < :before")

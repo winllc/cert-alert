@@ -15,6 +15,14 @@ public interface ServerContactRepository extends JpaRepository<ServerContact, Lo
     @EntityGraph(attributePaths = "user")
     List<ServerContact> findByServerIdOrderByAddedAtAscIdAsc(Long serverId);
 
+    /**
+     * The contacts of these servers, person and all, as {@code [serverId, ServerContact]},
+     * in the order {@link #findByServerIdOrderByAddedAtAscIdAsc} gives each server's.
+     */
+    @Query("select c.server.id, c from ServerContact c left join fetch c.user "
+            + "where c.server.id in :ids order by c.server.id, c.addedAt, c.id")
+    List<Object[]> findByServerIdIn(@Param("ids") java.util.Collection<Long> ids);
+
     @EntityGraph(attributePaths = "user")
     Optional<ServerContact> findByIdAndServerId(Long id, Long serverId);
 

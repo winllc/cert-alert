@@ -156,6 +156,47 @@ public class MailOutbox {
         });
     }
 
+    /**
+     * {@link #queue(OutboundEmail, boolean)} for a run's worth of messages at once, in the
+     * caller's transaction: what they replace retired in one statement per few hundred, and
+     * the rows written as JDBC batches, rather than two statements a message. For a caller
+     * that will {@link #deliver} them itself.
+     *
+     * @return their ids, in the order given
+     */
+    public List<Long> queueAll(List<OutboundEmail> messages) {
+        if (messages.isEmpty()) {
+            return List.of();
+        }
+        String classification = marking.marking();
+        for (OutboundEmail message : messages) {
+            if (classification != null) {
+                message.marked(marking.subject(message.getSubject(), classification),
+                        marking.text(message.getTextBody(), classification),
+                        marking.html(message.getHtmlBody(), classification));
+            }
+        }
+        return joining.execute(status -> {
+            List<String> keys = messages.stream()
+                    .map(OutboundEmail::getSupersedeKey)
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .toList();
+            int replaced = 0;
+            for (int from = 0; from < keys.size(); from += QUEUE_CHUNK) {
+                replaced += outbox.supersedeAll(keys.subList(from, Math.min(keys.size(), from + QUEUE_CHUNK)),
+                        OutboundEmail.State.PENDING, OutboundEmail.State.SUPERSEDED);
+            }
+            if (replaced > 0) {
+                log.info("Replaced {} unsent message(s) with newer ones", replaced);
+            }
+            return outbox.saveAll(messages).stream().map(OutboundEmail::getId).toList();
+        });
+    }
+
+    /** Supersede keys per statement in {@link #queueAll}; well inside any limit on parameters. */
+    private static final int QUEUE_CHUNK = 500;
+
     /** How one explicit delivery went. */
     /**
      * @param deferred whether they were left to the background instead, because the caller
