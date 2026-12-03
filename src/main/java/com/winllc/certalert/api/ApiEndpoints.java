@@ -36,6 +36,16 @@ public final class ApiEndpoints {
             get("/api/v1/stats/servers", ApiScope.CERTIFICATES_READ),
             get("/api/v1/projects", ApiScope.CERTIFICATES_READ),
             get("/api/v1/revocation", ApiScope.CERTIFICATES_READ),
+            // Post-quantum compliance: the report, the policy, the breakdowns, the exports, the
+            // endpoint tests' history.
+            get("/api/v1/pqc/summary", ApiScope.CERTIFICATES_READ),
+            get("/api/v1/pqc/policy", ApiScope.CERTIFICATES_READ),
+            get("/api/v1/pqc/entities", ApiScope.CERTIFICATES_READ),
+            get("/api/v1/pqc/servers/*", ApiScope.CERTIFICATES_READ),
+            get("/api/v1/pqc/endpoint-tests", ApiScope.CERTIFICATES_READ),
+            get("/api/v1/servers/*/pqc-tests", ApiScope.CERTIFICATES_READ),
+            post("/api/v1/pqc/export/certificates", ApiScope.CERTIFICATES_READ),
+            post("/api/v1/pqc/export/entities", ApiScope.CERTIFICATES_READ),
 
             // People.
             get("/api/v1/people", ApiScope.PEOPLE_READ),
@@ -43,6 +53,7 @@ public final class ApiEndpoints {
             get("/api/v1/users/*/certificates", ApiScope.PEOPLE_READ),
             get("/api/v1/users/*/addresses", ApiScope.PEOPLE_READ),
             get("/api/v1/stats/users", ApiScope.PEOPLE_READ),
+            get("/api/v1/pqc/people/*", ApiScope.PEOPLE_READ),
 
             // Jobs: how they went, and starting them.
             get("/api/v1/jobs", ApiScope.JOBS_READ),
@@ -78,6 +89,10 @@ public final class ApiEndpoints {
             post("/api/v1/projects/*/admins/*", ApiScope.ADMIN),
             rule(HttpMethod.DELETE, "/api/v1/projects/*/admins/*", ApiScope.ADMIN),
             post("/api/v1/servers/*/probe", ApiScope.ADMIN),
+            post("/api/v1/servers/*/pqc-test", ApiScope.ADMIN),
+            get("/api/v1/admin/pqc/policy", ApiScope.ADMIN),
+            rule(HttpMethod.PUT, "/api/v1/admin/pqc/policy", ApiScope.ADMIN),
+            rule(HttpMethod.DELETE, "/api/v1/admin/pqc/policy", ApiScope.ADMIN),
             get("/api/v1/audit/summary", ApiScope.ADMIN),
             get("/api/v1/users/*/audit", ApiScope.ADMIN),
             get("/api/v1/servers/*/audit", ApiScope.ADMIN),

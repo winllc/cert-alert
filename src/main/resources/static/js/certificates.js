@@ -96,6 +96,24 @@
         });
     }
 
+    /** The post-quantum class, where risk analysis is licensed and it has been classified. */
+    var PQC = {
+        NON_COMPLIANT: ['Non-compliant', 'bg-red-lt'],
+        VULNERABLE: ['Quantum-vulnerable', 'bg-orange-lt'],
+        UNKNOWN: ['PQ unknown', 'bg-secondary-lt'],
+        HYBRID: ['Hybrid / transitional', 'bg-yellow-lt'],
+        QUANTUM_SAFE: ['Quantum-safe', 'bg-green-lt']
+    };
+
+    function pqcBadge(row) {
+        var known = row.pqcReadiness && PQC[row.pqcReadiness];
+        if (!known) {
+            return '';
+        }
+        return ' <a class="badge ' + known[1] + '" href="/pqc?pqc=' + encodeURIComponent(row.pqcReadiness)
+            + '#pqc-certificates" title="' + esc(row.pqcReason || '') + '">' + esc(known[0]) + '</a>';
+    }
+
     function holder(row) {
         var link = row.ownerType === 'SERVER' ? '/servers/' + row.ownerId : '/users/' + row.ownerId;
         return '<a href="' + esc(link) + '">' + esc(row.ownerName || row.ownerDn) + '</a>'
@@ -124,7 +142,7 @@
                         + '<td class="text-break small">' + esc(row.issuerDn) + '</td>'
                         + '<td>' + CertAlert.expiryCell(row.notAfter, row.status) + '</td>'
                         + '<td>' + CertAlert.statusBadge(row.status) + '</td>'
-                        + '<td>' + esc(row.keyAlgorithm) + (row.keySize ? ' ' + esc(row.keySize) : '') + '</td>'
+                        + '<td>' + esc(row.keyAlgorithm) + (row.keySize ? ' ' + esc(row.keySize) : '') + pqcBadge(row) + '</td>'
                         + '<td>' + esc(row.hashAlgorithm) + '</td></tr>';
                 }).join('') : '<tr><td colspan="8" class="text-secondary">No certificate matches these filters</td></tr>');
                 updateBulk();

@@ -125,7 +125,7 @@ dependencies {
     testImplementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
     // Test-only: a local TLS 1.3 server that negotiates the ML-KEM hybrid groups, for the
     // post-quantum endpoint test's integration test.
-    testImplementation("org.bouncycastle:bctls-jdk18on:$bouncyCastle")
+    //BCTLS testImplementation("org.bouncycastle:bctls-jdk18on:$bouncyCastle")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

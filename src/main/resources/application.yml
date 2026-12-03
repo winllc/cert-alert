@@ -529,6 +529,32 @@ cert-alert:
     connect-timeout: 5s
     read-timeout: 5s
 
+  # Post-quantum compliance (licensed as risk analysis, risky-names; the TLS test as
+  # endpoint-checks). The dates and algorithms are not here: they are in the standards file,
+  # pqc/standards.yml in the jar, each beside the document it was read from, the date it was
+  # checked and whether it could be verified. README, "Post-quantum compliance".
+  pqc:
+    # The framework certificates and endpoints are judged by until an administrator chooses
+    # another on the Post-quantum page: nist-ir-8547, nist-ir-8547-high-impact or
+    # cnsa-2.0-web (whose dates could not be verified against the NSA's documents).
+    framework: ${CERT_ALERT_PQC_FRAMEWORK:nist-ir-8547}
+    # A standards file to read in place of the bundled one, when guidance has moved since
+    # this release. Empty for the bundled one.
+    standards-file: ${CERT_ALERT_PQC_STANDARDS_FILE:}
+    # Classify what is already cached once the application has started, in pages. The hourly
+    # refresh does the same, so off only delays it.
+    backfill-on-startup: true
+    page-size: 500
+    endpoint-test:
+      # Never connected to, whatever a directory entry says: loopback, link-local (cloud
+      # metadata), unspecified, multicast, broadcast. The probe's switch and timeouts
+      # (cert-alert.probe) apply as well.
+      refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
+      # The same server is not tested again sooner than this.
+      cooldown: 30s
+      # Results kept per server.
+      history: 50
+
   # A person is issued two certificates at once - one to sign with, one to be encrypted to -
   # and a CA signs them minutes apart. This is how close together they have to be to count
   # as one renewal; wider apart means one was renewed and the other was not.

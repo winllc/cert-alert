@@ -35,6 +35,14 @@ cert-alert:
     outbox:
       background: false
 
+  # Nothing classifies in the background while a test runs; tests that need the walk call
+  # it. The local TLS servers the endpoint test is tested against listen on loopback.
+  pqc:
+    backfill-on-startup: false
+    endpoint-test:
+      refused-networks: [169.254.0.0/16]
+      cooldown: 0s
+
   # The same for webhooks: tests post what is queued themselves (WebhookOutbox.deliverDue).
   webhooks:
     background: false

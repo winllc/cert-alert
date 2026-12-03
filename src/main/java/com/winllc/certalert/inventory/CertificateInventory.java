@@ -103,11 +103,21 @@ public class CertificateInventory {
      */
     @Transactional(readOnly = true)
     public long forEach(CertificateFilter filter, Sort sort, long limit, Consumer<CertificateInventoryRow> row) {
+        Instant now = Instant.now(clock);
+        boolean risks = risksShown();
+        return forEachCertificate(filter, sort, limit, certificate -> row.accept(CertificateInventoryRow.of(certificate, now, risks)));
+    }
+
+    /**
+     * The same walk, handing on the cached certificates themselves, owners attached, for an
+     * export that needs more of them than an inventory row carries (the post-quantum one).
+     */
+    @Transactional(readOnly = true)
+    public long forEachCertificate(CertificateFilter filter, Sort sort, long limit, Consumer<CachedCertificate> row) {
         if (limit == 0) {
             return 0;
         }
         Instant now = Instant.now(clock);
-        boolean risks = risksShown();
         CriteriaBuilder builder = entityManager.getCriteriaBuilder();
         CriteriaQuery<CachedCertificate> query = builder.createQuery(CachedCertificate.class);
         Root<CachedCertificate> root = query.from(CachedCertificate.class);
@@ -130,7 +140,7 @@ public class CertificateInventory {
         try (Stream<CachedCertificate> stream = typed.getResultStream()) {
             var iterator = stream.iterator();
             while (iterator.hasNext()) {
-                row.accept(CertificateInventoryRow.of(iterator.next(), now, risks));
+                row.accept(iterator.next());
                 if (++written % CLEAR_EVERY == 0) {
                     entityManager.clear();
                 }

@@ -150,6 +150,7 @@
                 </div>
                 <div th:replace="~{fragments/detail :: credentials(${credentials})}"></div>
                 <div th:replace="~{fragments/detail :: certificates(${certificates})}"></div>
+                <section th:replace="~{fragments/pqc :: userSection(${user.id})}"></section>
                 <div th:replace="~{fragments/detail :: audit('USER', ${user.id})}"></div>
             </div>
         </div>

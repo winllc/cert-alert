@@ -37,6 +37,7 @@ tags:
   - name: Servers
   - name: People
   - name: Projects
+  - name: Post-quantum
   - name: Jobs
   - name: Administration
 
@@ -67,6 +68,9 @@ paths:
         - $ref: "#/components/parameters/projectId"
         - $ref: "#/components/parameters/serverId"
         - $ref: "#/components/parameters/userId"
+        - $ref: "#/components/parameters/pqc"
+        - $ref: "#/components/parameters/pqcKey"
+        - $ref: "#/components/parameters/pqcDueBy"
         - $ref: "#/components/parameters/page"
         - $ref: "#/components/parameters/size"
         - name: sort
@@ -530,6 +534,223 @@ paths:
       x-required-scope: certificates:read
       security:
         - apiToken: [certificates:read]
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/summary:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcSummary
+      summary: The post-quantum readiness report
+      description: |
+        Every certificate's post-quantum class under the policy in force, counted: by class
+        (`NON_COMPLIANT`, `VULNERABLE`, `UNKNOWN`, `HYBRID`, `QUANTUM_SAFE`, and `UNCLASSIFIED`
+        for any not yet classified), by key and by signature, what is due by each of the
+        policy's milestones, the daily trend, the ten worst servers, people, projects,
+        organisations and sub-organisations, and the endpoint tests' latest outcomes. Part of
+        risk analysis (`risky-names`).
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/pqc/policy:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcPolicy
+      summary: The post-quantum policy in force
+      description: |
+        The framework, its milestones with their dates (and the published date where an
+        administrator moved one), and every value's source, the date it was checked and its
+        status (`Verified`, `Draft`, `Unverified`).
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/entities:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcEntities
+      summary: Every entity's certificates by post-quantum class, worst first
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - name: type
+          in: query
+          schema: { type: string, enum: [server, person, project, organization, sub-organization] }
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/servers/{id}:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcServer
+      summary: One server's post-quantum standing, with its endpoint tests
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/people/{id}:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcPerson
+      summary: One person's post-quantum standing
+      x-required-scope: people:read
+      security:
+        - apiToken: [people:read]
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/endpoint-tests:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcEndpointTests
+      summary: The newest post-quantum TLS tests, across every server
+      description: Part of endpoint checks (`endpoint-checks`).
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/servers/{id}/pqc-tests:
+    get:
+      tags: [Post-quantum]
+      operationId: serverPqcTests
+      summary: One server's post-quantum TLS tests, newest first
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/servers/{id}/pqc-test:
+    post:
+      tags: [Post-quantum]
+      operationId: testServerPqc
+      summary: Test the server's TLS endpoint for post-quantum key exchange, now
+      description: |
+        Connects to the address the directory entry names (the port may be chosen) and sends
+        hand-built TLS ClientHellos: classical groups only; each ML-KEM group on its own
+        (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768, MLKEM1024); post-quantum
+        groups first with only an x25519 key share; a browser-like hybrid share; and TLS 1.2
+        alone. Only the server's first handshake message is read. Then reads the served chain and
+        classifies it. Judged against the policy as `PASS`, `PARTIAL` or `FAIL` (`ERROR` where it
+        could not run), with each check explained, and kept. `409` where probing is off, the
+        entry names no address, or the server was tested within `cert-alert.pqc.endpoint-test.cooldown`.
+        Addresses in `cert-alert.pqc.endpoint-test.refused-networks` are never connected to.
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - { name: port, in: query, schema: { type: integer, minimum: 1, maximum: 65535 } }
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+        "409": { description: "Probing is switched off, the entry names no address, or the server was tested moments ago" }
+
+  /api/v1/pqc/export/certificates:
+    post:
+      tags: [Post-quantum]
+      operationId: exportPqcInventory
+      summary: The cryptographic inventory, one row per certificate, as CSV or Excel
+      description: |
+        Modelled on an OMB M-23-02 cryptographic inventory: holder and organisation, function,
+        algorithms with their OIDs and key size, validity, and the post-quantum class, migrate-by
+        date, milestone and reason. The certificate filters apply. Audited as `inventory.exported`.
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [csv, xlsx], default: csv } }
+        - $ref: "#/components/parameters/pqc"
+        - $ref: "#/components/parameters/pqcKey"
+        - $ref: "#/components/parameters/pqcDueBy"
+        - $ref: "#/components/parameters/ownerType"
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/userId"
+        - $ref: "#/components/parameters/projectId"
+      responses:
+        "200":
+          description: The file
+          content:
+            text/csv: { schema: { type: string } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+
+  /api/v1/pqc/export/entities:
+    post:
+      tags: [Post-quantum]
+      operationId: exportPqcEntities
+      summary: The entity-level post-quantum summary, as CSV or Excel
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [csv, xlsx], default: csv } }
+      responses:
+        "200":
+          description: The file
+          content:
+            text/csv: { schema: { type: string } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+
+  /api/v1/admin/pqc/policy:
+    get:
+      tags: [Administration]
+      operationId: getPqcPolicy
+      summary: The post-quantum policy, for changing it
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+    put:
+      tags: [Administration]
+      operationId: setPqcPolicy
+      summary: Choose the post-quantum framework, and move its dates
+      description: |
+        `{"framework": "nist-ir-8547", "overrides": {"deprecated": "2029-12-31"}}`. A date equal to
+        the published one is not an override. Audited as `settings.changed`; starts a background
+        run classifying every certificate again, returned as `reclassification` (`202`-style
+        run, ask after it at its `statusUrl`).
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [framework]
+              properties:
+                framework: { type: string, enum: [nist-ir-8547, nist-ir-8547-high-impact, cnsa-2.0-web] }
+                overrides: { type: object, additionalProperties: { type: string, format: date } }
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Administration]
+      operationId: resetPqcPolicy
+      summary: Back to the configured framework and its published dates
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
       responses:
         "200": { $ref: "#/components/responses/Json" }
 
@@ -1067,6 +1288,26 @@ components:
       in: query
       schema: { type: integer, format: int64 }
 
+    pqc:
+      name: pqc
+      in: query
+      description: Post-quantum class under the policy in force; repeat for more than one. Ignored where risk analysis is not licensed.
+      schema:
+        type: array
+        items: { type: string, enum: [NON_COMPLIANT, VULNERABLE, UNKNOWN, HYBRID, QUANTUM_SAFE] }
+      explode: true
+    pqcKey:
+      name: pqcKey
+      in: query
+      description: The key as the post-quantum report groups it (RSA 2048, EC 256, ML-DSA-65 ...); repeat for more than one.
+      schema: { type: array, items: { type: string } }
+      explode: true
+    pqcDueBy:
+      name: pqcDueBy
+      in: query
+      description: Due to migrate on or before this day under the policy in force.
+      schema: { type: string, format: date }
+
   responses:
     Json:
       description: JSON
@@ -1163,6 +1404,11 @@ components:
         revokedAt: { type: [string, "null"], format: date-time }
         risks: { type: array, items: { type: string } }
         cachedAt: { type: string, format: date-time }
+        pqcReadiness: { type: [string, "null"], enum: [NON_COMPLIANT, VULNERABLE, UNKNOWN, HYBRID, QUANTUM_SAFE, null], description: Post-quantum class under the policy in force; null where risk analysis is not licensed or not yet classified }
+        pqcKey: { type: [string, "null"] }
+        pqcSignature: { type: [string, "null"] }
+        pqcMigrateBy: { type: [string, "null"], format: date, description: The next date the policy sets for moving off its algorithms }
+        pqcReason: { type: [string, "null"] }
     ExpirySummary:
       type: object
       properties:

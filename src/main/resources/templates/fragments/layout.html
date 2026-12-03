@@ -199,6 +199,16 @@
                         <span class="nav-link-title">Metrics</span>
                     </a>
                 </li>
+                <!--/* Post-quantum readiness is part of risk analysis (risky-names). */-->
+                <li class="nav-item" th:classappend="${active == 'pqc'} ? 'active'"
+                    th:if="${@licensing.shows('risky-names')}">
+                    <a class="nav-link" th:href="@{/pqc}">
+                        <span class="nav-link-icon d-md-none d-lg-inline-block">
+                            <svg class="icon"><use href="#icon-lock"></use></svg>
+                        </span>
+                        <span class="nav-link-title">Post-quantum</span>
+                    </a>
+                </li>
                 <!--/* Administrators and auditors: the page reads the whole audit trail. */-->
                 <li class="nav-item" th:classappend="${active == 'admin'} ? 'active'" th:if="${canReadAdmin}">
                     <a class="nav-link" th:href="@{/admin}">

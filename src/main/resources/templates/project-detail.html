@@ -117,6 +117,8 @@
                     </div>
                 </div>
 
+                <section th:replace="~{fragments/pqc :: projectSection(${project.id})}"></section>
+
                 <p class="text-secondary mt-3 small">
                     Created by <span th:text="${project.createdBy} ?: 'somebody'">somebody</span>.
                     Removing an entry from a project changes nothing about the entry: it is the directory's,

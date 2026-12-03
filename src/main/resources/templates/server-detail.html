@@ -159,6 +159,7 @@
                     </div>
                 </div>
 
+                <section th:replace="~{fragments/pqc :: serverSection(${server.id}, ${probePort}, ${mayProbe})}"></section>
                 <div th:replace="~{fragments/detail :: certificates(${certificates})}"></div>
                 <div th:replace="~{fragments/detail :: audit('SERVER', ${server.id})}"></div>
             </div>

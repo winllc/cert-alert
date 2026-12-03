@@ -340,12 +340,13 @@ public final class PqcStandards {
         }
 
         Map<String, Object> strength = map(root, "classical-strength");
+        // Keys read as numbers where they are numbers, so every key is taken as an Object.
         TreeMap<Integer, Integer> ifc = new TreeMap<>();
-        map(strength, "ifc-ffc").forEach((size, bits) -> ifc.put(Integer.valueOf(size.toString()), ((Number) bits).intValue()));
+        ((Map<?, ?>) map(strength, "ifc-ffc")).forEach((size, bits) -> ifc.put(Integer.valueOf(size.toString()), ((Number) bits).intValue()));
         TreeMap<Integer, Integer> ecc = new TreeMap<>();
-        map(strength, "ecc").forEach((size, bits) -> ecc.put(Integer.valueOf(size.toString()), ((Number) bits).intValue()));
+        ((Map<?, ?>) map(strength, "ecc")).forEach((size, bits) -> ecc.put(Integer.valueOf(size.toString()), ((Number) bits).intValue()));
         Map<String, Integer> eddsa = new LinkedHashMap<>();
-        map(strength, "eddsa").forEach((name, bits) -> eddsa.put(name.toLowerCase(Locale.ROOT), ((Number) bits).intValue()));
+        ((Map<?, ?>) map(strength, "eddsa")).forEach((name, bits) -> eddsa.put(name.toString().toLowerCase(Locale.ROOT), ((Number) bits).intValue()));
 
         List<Framework> frameworks = new ArrayList<>();
         for (Map<String, Object> entry : list(root, "frameworks")) {

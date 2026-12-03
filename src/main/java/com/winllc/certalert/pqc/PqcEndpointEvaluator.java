@@ -96,7 +96,7 @@ public final class PqcEndpointEvaluator {
             checks.add(new Check("pq-key-exchange", "Post-quantum key exchange", CheckOutcome.FAIL,
                     "Refused every post-quantum group it was offered on its own (%s): its key exchange is classical, so "
                             .formatted(findings.groups().stream().map(r -> r.group().name()).reduce((a, b) -> a + ", " + b).orElse("none"))
-                            + "traffic recorded today can be decrypted once a quantum computer can break it." + expects));
+                            + "traffic recorded today can be decrypted once a quantum computer can break it (\"harvest now, decrypt later\")." + expects));
         }
 
         // Preference
