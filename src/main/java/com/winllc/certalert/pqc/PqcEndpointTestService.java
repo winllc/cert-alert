@@ -159,26 +159,7 @@ public class PqcEndpointTestService {
                 chainError = e.getMessage();
             }
 
-            PqcEndpointEvaluator.Verdict verdict =
-                    PqcEndpointEvaluator.evaluate(findings, chain, chainError, policy, policies.today());
-            PqcClassifier.Classification leaf = chain.isEmpty() ? null : chain.getFirst().classification();
-            result.found(
-                    verdict.outcome(),
-                    verdict.summary(),
-                    findings.tls13(),
-                    findings.classicalAccepted(),
-                    findings.tls12Accepted(),
-                    findings.preferredGroup(),
-                    codes(findings.supported()),
-                    codes(findings.refused()),
-                    leaf == null ? null : leaf.keyLabel(),
-                    leaf == null ? null : leaf.signatureLabel(),
-                    leaf == null ? null : leaf.readiness(),
-                    chain.stream()
-                            .map(entry -> "%s | %s | %s | %s".formatted(entry.subject(), entry.classification().keyLabel(),
-                                    entry.classification().signatureLabel(), entry.classification().readiness().name()))
-                            .collect(Collectors.joining("\n")),
-                    json.writeValueAsString(verdict.checks()));
+            fill(result, findings, chain, chainError, policy);
         } catch (EndpointProbeException | RefusedAddressException e) {
             log.info("Post-quantum test of {} for '{}' did not run: {}", address, server.getDn(), e.getMessage());
             result.failed(e.getMessage());
@@ -195,6 +176,51 @@ public class PqcEndpointTestService {
                     .by(actor));
             return saved;
         });
+    }
+
+    /** The verdict on what was found, written onto the result. */
+    private void fill(
+            PqcEndpointTest result,
+            PqTlsProbe.Findings findings,
+            List<PqcEndpointEvaluator.ChainEntry> chain,
+            String chainError,
+            PqcPolicy policy) {
+        PqcEndpointEvaluator.Verdict verdict =
+                PqcEndpointEvaluator.evaluate(findings, chain, chainError, policy, policies.today());
+        PqcClassifier.Classification leaf = chain.isEmpty() ? null : chain.getFirst().classification();
+        result.found(
+                verdict.outcome(),
+                verdict.summary(),
+                findings.tls13(),
+                findings.classicalAccepted(),
+                findings.tls12Accepted(),
+                findings.preferredGroup(),
+                codes(findings.supported()),
+                codes(findings.refused()),
+                leaf == null ? null : leaf.keyLabel(),
+                leaf == null ? null : leaf.signatureLabel(),
+                leaf == null ? null : leaf.readiness(),
+                chain.stream()
+                        .map(entry -> "%s | %s | %s | %s".formatted(entry.subject(), entry.classification().keyLabel(),
+                                entry.classification().signatureLabel(), entry.classification().readiness().name()))
+                        .collect(Collectors.joining("\n")),
+                json.writeValueAsString(verdict.checks()));
+    }
+
+    /**
+     * Records findings that were not measured here - the demo's, which has no real endpoints
+     * to connect to. Judged exactly as a live test is; {@code actor} says where they came
+     * from, and nothing is audited as a probe, since nothing was probed.
+     */
+    public PqcEndpointTest recordCanned(
+            Long serverId, String host, int port, PqTlsProbe.Findings findings,
+            List<PqcEndpointEvaluator.ChainEntry> chain, String actor) {
+        DirectoryServer server = servers.findById(serverId).orElseThrow(() -> ResourceNotFoundException.server(serverId));
+        PqcPolicy policy = policies.current();
+        PqcEndpointTest result =
+                new PqcEndpointTest(server, host, port, Instant.now(clock), actor, policy.framework().id());
+        fill(result, findings, chain, null, policy);
+        return transactions.execute(status -> tests.save(result));
     }
 
     /** Only the newest results are kept per server. */

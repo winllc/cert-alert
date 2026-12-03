@@ -69,6 +69,9 @@ class PqcModuleTest {
     private DirectoryServerRepository servers;
 
     @Autowired
+    private com.winllc.certalert.repository.DirectoryUserRepository users;
+
+    @Autowired
     private CachedCertificateRepository certificates;
 
     @Autowired
@@ -82,6 +85,12 @@ class PqcModuleTest {
 
     @Autowired
     private AuditStore audit;
+
+    @Autowired
+    private PqcEndpointTestService endpointTests;
+
+    @Autowired
+    private PqcEndpointTestRepository endpointResults;
 
     @Autowired
     private EntityManager entityManager;
@@ -125,10 +134,10 @@ class PqcModuleTest {
                 .apply(SecurityMockMvcConfigurers.springSecurity())
                 .build();
         policies.forget();
-        if (servers.findByDn("cn=pq01,ou=servers," + EmbeddedDirectory.BASE_DN).isEmpty()) {
-            servers.deleteAll();
-            syncService.syncServers();
-        }
+        // Whatever other tests left in the shared database goes, so the counts are these three.
+        servers.deleteAll();
+        users.deleteAll();
+        syncService.syncServers();
     }
 
     private CachedCertificate certificateOf(String fingerprint) {
@@ -275,6 +284,30 @@ class PqcModuleTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(page).contains("id=\"pqc-readiness\"", "id=\"pqc-endpoint\"", "Quantum-vulnerable", "RSA 2048", "2030-12-31")
                 .contains("This server's endpoint has not been tested yet.");
+    }
+
+    @Test
+    void theDemosStatedTlsResultsAreJudgedLikeLiveOnes() throws Exception {
+        endpointResults.deleteAll();
+        new com.winllc.certalert.demo.DemoPqcEndpointTests(servers, endpointTests, endpointResults, policies, transactionManager)
+                .seed();
+        assertThat(endpointResults.findAll())
+                .hasSize(2)
+                .allSatisfy(test -> assertThat(test.getTestedBy()).contains("not a live test"))
+                .anySatisfy(test -> {
+                    // Hybrid key exchange, preferred, and an ML-DSA certificate: a pass.
+                    assertThat(test.getHost()).isEqualTo("pq01.example.gov");
+                    assertThat(test.getOutcome()).isEqualTo(PqcEndpointTest.Outcome.PASS);
+                })
+                .anySatisfy(test -> assertThat(test.getOutcome()).isEqualTo(PqcEndpointTest.Outcome.FAIL));
+        mockMvc.perform(get("/api/v1/servers/" + serverId("pq01") + "/pqc-tests").with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].outcome").value("PASS"))
+                .andExpect(jsonPath("$[0].groupsSupported[0]").exists());
+        String page = mockMvc.perform(get("/pqc").with(user("reader").roles("USER")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("pq01.example.gov:443");
+        endpointResults.deleteAll();
     }
 
     @Test

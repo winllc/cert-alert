@@ -51,6 +51,7 @@ public class DemoDirectoryLoader implements ApplicationRunner {
     private final NotificationService notifications;
     private final DirectoryUserRepository users;
     private final DemoProject demoProject;
+    private final DemoPqcEndpointTests pqcEndpointTests;
     private final Licensing licensing;
 
     public DemoDirectoryLoader(
@@ -58,11 +59,13 @@ public class DemoDirectoryLoader implements ApplicationRunner {
             NotificationService notifications,
             DirectoryUserRepository users,
             DemoProject demoProject,
+            DemoPqcEndpointTests pqcEndpointTests,
             Licensing licensing) {
         this.syncService = syncService;
         this.notifications = notifications;
         this.users = users;
         this.demoProject = demoProject;
+        this.pqcEndpointTests = pqcEndpointTests;
         this.licensing = licensing;
     }
 
@@ -113,6 +116,15 @@ public class DemoDirectoryLoader implements ApplicationRunner {
             }
         } catch (RuntimeException e) {
             log.warn("Demo: could not create the project: {}", e.toString());
+        }
+        try {
+            // What the Post-quantum page and a server's page show of a TLS test, stated
+            // rather than measured: the demo's servers do not exist.
+            if (licensing.isEnabled("endpoint-checks")) {
+                pqcEndpointTests.seed();
+            }
+        } catch (RuntimeException e) {
+            log.warn("Demo: could not record the post-quantum TLS results: {}", e.toString());
         }
         try {
             // A real round-up, not a rehearsal: a rehearsal deliberately writes nothing,

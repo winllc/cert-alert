@@ -62,7 +62,7 @@ import org.slf4j.LoggerFactory;
  * decide is who may <em>read</em> what, which is a much shorter list, and signing in is
  * what decides it.
  *
- * <p>The exception is the three endpoints the search tables read through. They are POSTs
+ * <p>The exception is the endpoints the search tables read through. They are POSTs
  * because DataTables sends its paging, ordering and filters as a body, and they write
  * nothing; without them the demo has no tables.
  */
@@ -96,7 +96,11 @@ public class DemoSecurityConfig {
      */
     private static final String[] READ_ONLY_POSTS = {
         "/api/v1/datatables/users", "/api/v1/datatables/servers", "/api/v1/datatables/audit",
-        com.winllc.certalert.export.CertificateExportController.PATH
+        com.winllc.certalert.export.CertificateExportController.PATH,
+        // The Post-quantum page's drill-down table and its two exports.
+        "/api/v1/datatables/pqc/certificates",
+        com.winllc.certalert.pqc.web.PqcExportController.INVENTORY,
+        com.winllc.certalert.pqc.web.PqcExportController.ENTITIES
     };
 
     /**

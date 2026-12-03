@@ -238,7 +238,7 @@ class DemoModeTest {
 
     @Test
     void everyOtherPageIsOpenToAnybodySignedIn() throws Exception {
-        for (String page : new String[] {"/users", "/servers", "/projects", "/metrics", "/notifications"}) {
+        for (String page : new String[] {"/users", "/servers", "/projects", "/metrics", "/notifications", "/pqc"}) {
             mockMvc.perform(get(page).session(reader)).andExpect(status().isOk());
         }
     }
@@ -270,6 +270,17 @@ class DemoModeTest {
                         .with(csrf())
                         .param("format", "csv"))
                 .andExpect(status().isOk());
+        // The Post-quantum page's table and exports, the same.
+        mockMvc.perform(post("/api/v1/datatables/pqc/certificates")
+                        .session(reader)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(table("subjectDn")))
+                .andExpect(status().isOk());
+        for (String export : new String[] {"/api/v1/pqc/export/certificates", "/api/v1/pqc/export/entities"}) {
+            mockMvc.perform(post(export).session(reader).with(csrf()).param("format", "csv"))
+                    .andExpect(status().isOk());
+        }
     }
 
     // --- nothing changeable, for anybody --------------------------------------------------
@@ -287,6 +298,11 @@ class DemoModeTest {
             mockMvc.perform(post("/api/v1/sync/prune").session(session).with(csrf()))
                     .andExpect(status().isForbidden());
             mockMvc.perform(post("/api/v1/revocation/check").session(session).with(csrf()))
+                    .andExpect(status().isForbidden());
+            // A post-quantum TLS test connects out, and choosing the policy is a write.
+            mockMvc.perform(post("/api/v1/servers/1/pqc-test").session(session).with(csrf()))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(delete("/api/v1/admin/pqc/policy").session(session).with(csrf()))
                     .andExpect(status().isForbidden());
             mockMvc.perform(post("/api/v1/notifications/digest").session(session).with(csrf()))
                     .andExpect(status().isForbidden());
