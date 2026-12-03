@@ -21,7 +21,7 @@
             method: 'POST'
         }).done(function (result) {
             $status.text('Done: ' + (result.summary || result.outcomeLabel) + '. Reloading…');
-            window.location.hash = 'pqc-section';
+            window.location.hash = 'pqc-endpoint';
             window.location.reload();
         }).fail(function (xhr) {
             if (window.CertAlert && window.CertAlert.handleUnauthorized(xhr)) {

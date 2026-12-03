@@ -270,10 +270,10 @@ class PqcModuleTest {
 
     @Test
     void theServerPageHasAPostQuantumSection() throws Exception {
-        String page = mockMvc.perform(get("/servers/" + serverId("rsa01")).with(user("reader").roles("USER")))
+        String page = mockMvc.perform(get("/servers/" + serverId("rsa01")).with(user("admin").roles("USER", "ADMIN")))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        assertThat(page).contains("id=\"pqc-section\"", "Quantum-vulnerable", "RSA 2048", "2030-12-31")
+        assertThat(page).contains("id=\"pqc-readiness\"", "id=\"pqc-endpoint\"", "Quantum-vulnerable", "RSA 2048", "2030-12-31")
                 .contains("This server's endpoint has not been tested yet.");
     }
 

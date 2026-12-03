@@ -28,26 +28,27 @@ public class PqcEndpointTest {
 
     /** The verdict against the policy. */
     public enum Outcome {
-        PASS("Pass", "bg-green-lt"),
-        PARTIAL("Partial", "bg-yellow-lt"),
-        FAIL("Fail", "bg-red-lt"),
+        PASS("Pass", "status-quiet status-valid"),
+        PARTIAL("Partial", "badge bg-yellow-lt"),
+        FAIL("Fail", "badge bg-red-lt"),
         /** The endpoint could not be tested: unreachable, or refused by the address rules. */
-        ERROR("Not tested", "bg-secondary-lt");
+        ERROR("Not tested", "badge bg-secondary-lt");
 
         private final String label;
-        private final String badge;
+        private final String style;
 
-        Outcome(String label, String badge) {
+        Outcome(String label, String style) {
             this.label = label;
-            this.badge = badge;
+            this.style = style;
         }
 
         public String label() {
             return label;
         }
 
-        public String badge() {
-            return badge;
+        /** A pass is quiet text with a dot; anything else a tinted badge. */
+        public String style() {
+            return style;
         }
     }
 

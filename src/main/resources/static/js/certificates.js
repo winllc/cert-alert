@@ -17,6 +17,17 @@
     var totalPages = 0;
     var sort = 'notAfter,asc';
     var selected = {};
+    // Columns the reader has switched off (column-chooser.js), by position in the row.
+    var hiddenColumns = {};
+    var chips = null;
+
+    /** The filter form's controls, the search box in the bar above it included. */
+    function filterControls() {
+        var form = document.getElementById('certificate-filters');
+        return Array.prototype.filter.call(form.elements, function (element) {
+            return element.tagName === 'INPUT' || element.tagName === 'SELECT';
+        });
+    }
 
     function esc(value) {
         return CertAlert.escapeHtml(value === null || value === undefined ? '' : String(value));
@@ -25,7 +36,7 @@
     /** The filters and the order as name and value pairs: only what is set, in the form's order. */
     function filterPairs() {
         var pairs = [];
-        $('#certificate-filters').find('input, select').each(function () {
+        $(filterControls()).each(function () {
             if (!this.name || (this.type === 'checkbox' && !this.checked)) {
                 return;
             }
@@ -63,7 +74,7 @@
                 sort = value;
                 return;
             }
-            $(form).find('[name="' + name.replace(/[^A-Za-z]/g, '') + '"]').each(function () {
+            $(filterControls()).filter('[name="' + name.replace(/[^A-Za-z]/g, '') + '"]').each(function () {
                 if (this.type === 'checkbox') {
                     if (this.value === value) {
                         this.checked = true;
@@ -74,6 +85,24 @@
             });
         });
         showSort();
+        if (chips) {
+            chips.render();
+        }
+    }
+
+    /** Shows and hides cells to match the column chooser, header and rows alike. */
+    function showColumns() {
+        $('#certificates tr').each(function () {
+            var cells = this.children;
+            if (cells.length < 2) {
+                return;
+            }
+            Object.keys(hiddenColumns).forEach(function (index) {
+                if (cells[index]) {
+                    cells[index].classList.toggle('d-none', !!hiddenColumns[index]);
+                }
+            });
+        });
     }
 
     /**
@@ -96,13 +125,17 @@
         });
     }
 
-    /** The post-quantum class, where risk analysis is licensed and it has been classified. */
+    /**
+     * The post-quantum class, where risk analysis is licensed and it has been classified -
+     * only where it says something about this row. Nearly every certificate today is
+     * quantum-vulnerable, so that is left to the Post-quantum page rather than repeated on
+     * every row: a key already non-compliant gets a badge, a post-quantum or hybrid one a
+     * quiet note.
+     */
     var PQC = {
-        NON_COMPLIANT: ['Non-compliant', 'bg-red-lt'],
-        VULNERABLE: ['Quantum-vulnerable', 'bg-orange-lt'],
-        UNKNOWN: ['PQ unknown', 'bg-secondary-lt'],
-        HYBRID: ['Hybrid / transitional', 'bg-yellow-lt'],
-        QUANTUM_SAFE: ['Quantum-safe', 'bg-green-lt']
+        NON_COMPLIANT: ['PQ non-compliant', 'badge bg-red-lt'],
+        HYBRID: ['PQ hybrid', 'status-quiet'],
+        QUANTUM_SAFE: ['Quantum-safe', 'status-quiet status-valid']
     };
 
     function pqcBadge(row) {
@@ -110,8 +143,8 @@
         if (!known) {
             return '';
         }
-        return ' <a class="badge ' + known[1] + '" href="/pqc?pqc=' + encodeURIComponent(row.pqcReadiness)
-            + '#pqc-certificates" title="' + esc(row.pqcReason || '') + '">' + esc(known[0]) + '</a>';
+        return '<div><a class="' + known[1] + '" href="/pqc?pqc=' + encodeURIComponent(row.pqcReadiness)
+            + '#pqc-certificates" title="' + esc(row.pqcReason || '') + '">' + esc(known[0]) + '</a></div>';
     }
 
     function holder(row) {
@@ -144,7 +177,9 @@
                         + '<td>' + CertAlert.statusBadge(row.status) + '</td>'
                         + '<td>' + esc(row.keyAlgorithm) + (row.keySize ? ' ' + esc(row.keySize) : '') + pqcBadge(row) + '</td>'
                         + '<td>' + esc(row.hashAlgorithm) + '</td></tr>';
-                }).join('') : '<tr><td colspan="8" class="text-secondary">No certificate matches these filters</td></tr>');
+                }).join('') : '<tr><td colspan="8" class="text-secondary">No certificate matches these filters.'
+                    + ' Take a filter off above, or press Clear in Filters.</td></tr>');
+                showColumns();
                 updateBulk();
             })
             .fail(function (xhr) {
@@ -162,7 +197,7 @@
     function loadViews(select) {
         $.getJSON(VIEWS + '?page=certificates').done(function (rows) {
             views = rows;
-            $('#saved-views').html('<option value="">Choose a saved view…</option>' + rows.map(function (view) {
+            $('#saved-views').html('<option value="">Saved views…</option>' + rows.map(function (view) {
                 return '<option value="' + esc(view.id) + '">' + esc(view.name) + '</option>';
             }).join(''));
             if (select) {
@@ -176,6 +211,9 @@
 
     function updateBulk() {
         var count = Object.keys(selected).length;
+        // Offered once there is something to offer it to; until then a line says how.
+        $('#bulk-contact').prop('hidden', count === 0);
+        $('#bulk-contact-hint').prop('hidden', count > 0);
         $('#bulk-contact-submit').prop('disabled', count === 0)
             .text(count ? 'Add to ' + count + ' server' + (count === 1 ? '' : 's') : 'Add to selected');
     }
@@ -206,7 +244,9 @@
                         + (report.lastError ? '<span class="text-danger">' + esc(report.lastError) + '</span>'
                             : esc(report.lastRows) + ' rows') : '<span class="text-secondary">not yet</span>') + '</td>'
                     + '<td class="text-end text-nowrap">' + actions + '</td></tr>';
-            }).join('') : '<tr><td colspan="6" class="text-secondary">No scheduled reports</td></tr>');
+            }).join('') : '<tr><td colspan="6" class="text-secondary">No scheduled reports.'
+                + (admin ? ' Set the filters above, then press New scheduled report to have them emailed.' : '')
+                + '</td></tr>');
         });
     }
 
@@ -221,17 +261,66 @@
         if (!document.getElementById('certificates')) {
             return;
         }
+        var form = document.getElementById('certificate-filters');
+        // What is applied, as chips: drawn when the filters are applied, not as they are
+        // typed, since nothing changes until then. Removing one applies the rest.
+        chips = CertAlert.FilterPanel.attach({
+            panel: document.getElementById('filter-panel'),
+            chips: document.getElementById('applied-filters'),
+            count: document.getElementById('filter-count'),
+            toggle: document.getElementById('filters-toggle'),
+            controls: filterControls,
+            live: false,
+            apply: function () {
+                $(form).trigger('submit');
+            }
+        });
         $('#certificate-filters').on('submit', function (event) {
             event.preventDefault();
             page = 0;
+            chips.render();
             load();
         }).on('reset', function () {
             window.setTimeout(function () {
                 page = 0;
                 sort = 'notAfter,asc';
                 showSort();
+                chips.render();
                 load();
             }, 0);
+        });
+        // The search box sits in the bar, outside the panel: it searches as it is typed.
+        var searchTimer = null;
+        $('#f-q').on('input', function () {
+            window.clearTimeout(searchTimer);
+            searchTimer = window.setTimeout(function () {
+                page = 0;
+                load();
+            }, 400);
+        });
+
+        // The columns: the few that are scanned, the rest a switch away. Positions are the
+        // table's, the select box first.
+        var headers = $('#certificates thead th').toArray();
+        CertAlert.ColumnChooser.attach({
+            container: document.getElementById('column-chooser'),
+            id: 'certificates',
+            columns: [
+                {key: 'holder', label: 'Holder', visible: true, index: 1},
+                {key: 'subject', label: 'Subject', visible: true, index: 2},
+                {key: 'issuer', label: 'Issuer', visible: false, index: 3},
+                {key: 'expires', label: 'Expires', visible: true, index: 4},
+                {key: 'state', label: 'State', visible: true, index: 5},
+                {key: 'key', label: 'Key', visible: true, index: 6},
+                {key: 'hash', label: 'Hash', visible: false, index: 7}
+            ].filter(function (column) {
+                return headers[column.index];
+            }),
+            set: function (key, visible) {
+                var index = {holder: 1, subject: 2, issuer: 3, expires: 4, state: 5, key: 6, hash: 7}[key];
+                hiddenColumns[index] = !visible;
+            },
+            changed: showColumns
         });
         $('#certificate-export').on('submit', fillExport);
         $('#certificates-prev').on('click', function () {

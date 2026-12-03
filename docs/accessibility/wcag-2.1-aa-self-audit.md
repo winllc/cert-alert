@@ -75,7 +75,7 @@ applicable.
 | 1.3.3 Sensory characteristics | A | S | Instructions do not rely on shape or position. |
 | 1.3.4 Orientation | AA | S | Responsive (Tabler/Bootstrap); no orientation lock. |
 | 1.3.5 Identify input purpose | AA | S | Sign-in fields carry `username`/`password` purposes; no other personal-data fields. |
-| 1.4.1 Use of colour | A | S | Status is a word in a badge, not a colour; links underlined in text. |
+| 1.4.1 Use of colour | A | S | Status is a word - in a tinted badge where it needs attention, plain with a decorative dot where it does not - never a colour alone; links underlined in text. |
 | 1.4.2 Audio control | A | N/A | No audio. |
 | 1.4.3 Contrast (minimum) | AA | S | Scanned on every page; text at 4.5:1 or more. Operator-chosen banner colours are the operator's: the README says to pick a pair with 4.5:1. |
 | 1.4.4 Resize text | AA | S | Relative units; usable at 200% zoom. |
@@ -111,7 +111,7 @@ applicable.
 | 3.1.1 Language of page | A | S | `lang="en"`. |
 | 3.1.2 Language of parts | AA | N/A | Directory data is shown as written. |
 | 3.2.1 On focus / 3.2.2 On input | A | S | Filters update the table in place, without moving focus or the page. |
-| 3.2.3 Consistent navigation / 3.2.4 Consistent identification | AA | S | One layout fragment for every page. |
+| 3.2.3 Consistent navigation / 3.2.4 Consistent identification | AA | S | One layout fragment for every page; every entry on the bar comes from one `navItem` fragment, and the current page is marked with `aria-current="page"`. |
 | 3.3.1 Error identification | A | S | Errors are said in text next to the form, in a status region. |
 | 3.3.2 Labels or instructions | A | S | |
 | 3.3.3 Error suggestion | AA | S | Messages say what to change ("Give the token a name of up to 120 characters"). |
@@ -122,7 +122,7 @@ applicable.
 | Criterion | Level | Result | Notes |
 | --- | --- | --- | --- |
 | 4.1.1 Parsing | A | S | (Treated as always satisfied for HTML since the 2023 WCAG errata.) |
-| 4.1.2 Name, role, value | A | S | Native controls; the row toggle and sort buttons expose `aria-expanded`/`aria-sort`. *Manual check pending* with a screen reader. |
+| 4.1.2 Name, role, value | A | S | Native controls; the row toggle and sort buttons expose `aria-expanded`/`aria-sort`. Everything folded away - the Filters panel, the Columns menu, the Administration and account menus, the export menus, the "New ..." forms and a certificate's serial and fingerprint - opens from a button that carries `aria-expanded`; a filter chip is a button named "Remove filter: ...", and focus moves to the next chip, or back to Filters, when it goes. The column chooser is a fieldset of labelled check boxes. *Manual check pending* with a screen reader. |
 | 4.1.3 Status messages | AA | S | Counts, saved-view and export results, job status and form results are `role="status"`/`aria-live`. |
 
 ## Email

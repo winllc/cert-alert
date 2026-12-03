@@ -319,10 +319,11 @@ class InventoryExportTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(page).contains("id=\"certificate-filters\"", "id=\"export-xlsx\"", "id=\"saved-views\"")
-                // The export is a form post carrying the CSRF token; its buttons are buttons.
+                // The export is a form post carrying the CSRF token; its buttons are buttons
+                // (items of the Export menu).
                 .containsPattern("<form id=\"certificate-export\" method=\"post\" action=\"/api/v1/certificates/export\">"
                         + "\\s*<input type=\"hidden\" name=\"_csrf\" value=\"[^\"]+\"")
-                .containsPattern("<button type=\"submit\" class=\"btn[^\"]*\" id=\"export-csv\"\\s+form=\"certificate-export\" "
+                .containsPattern("<button type=\"submit\" class=\"[^\"]*\" id=\"export-csv\"\\s+form=\"certificate-export\" "
                         + "name=\"format\" value=\"csv\">")
                 // Scheduled reports are for administrators and auditors.
                 .doesNotContain("id=\"reports-card\"");

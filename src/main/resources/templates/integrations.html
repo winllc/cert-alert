@@ -9,8 +9,8 @@
     <header th:replace="~{fragments/layout :: navbar('integrations')}"></header>
 
     <main class="page-wrapper" id="main-content" tabindex="-1">
-        <div th:replace="~{fragments/layout :: pageheader('Integrations',
-             'API tokens for other systems to read CertAlert, and webhooks for CertAlert to tell them')}"></div>
+        <div th:replace="~{fragments/layout :: pagehead('Administration', 'Integrations',
+             'API tokens for other systems to read CertAlert, and webhooks for CertAlert to tell them', false)}"></div>
 
         <div class="page-body">
             <div class="container-xl">
@@ -19,10 +19,17 @@
                 <section class="card mb-3" id="api-tokens-card" aria-labelledby="api-tokens-title">
                     <div class="card-header">
                         <h2 class="card-title" id="api-tokens-title">API tokens</h2>
-                        <div class="card-actions text-secondary small">
-                            <span class="mono">Authorization: Bearer cat_&hellip;</span> &middot;
-                            <a th:href="@{/api/v1/openapi.yaml}">OpenAPI document</a>
+                        <div class="card-actions d-flex align-items-center gap-2" th:if="${isAdmin}">
+                            <span class="text-secondary small" id="api-token-message" role="status"></span>
+                            <button type="button" class="btn btn-sm" id="api-token-new" data-bs-toggle="collapse"
+                                    data-bs-target="#api-token-panel" aria-expanded="false" aria-controls="api-token-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-plus"></use></svg>New API token
+                            </button>
                         </div>
+                    </div>
+                    <div class="card-body py-2 border-bottom text-secondary small">
+                        Sent as <span class="mono">Authorization: Bearer cat_&hellip;</span> &middot;
+                        <a th:href="@{/api/v1/openapi.yaml}">OpenAPI document</a>
                     </div>
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter" id="api-tokens">
@@ -44,7 +51,9 @@
                             </tbody>
                         </table>
                     </div>
-                    <div class="card-body border-top" th:if="${isAdmin}">
+                    <!--/* Folded until wanted; what it makes is shown outside it, below. */-->
+                    <div class="collapse" id="api-token-panel" th:if="${isAdmin}">
+                    <div class="card-body border-top">
                         <form id="api-token-form" class="row g-3 align-items-end">
                             <div class="col-12 col-md-4">
                                 <label class="form-label" for="api-token-name">Name</label>
@@ -64,11 +73,11 @@
                                     <svg class="icon me-1" aria-hidden="true"><use href="#icon-key"></use></svg>Create token
                                 </button>
                             </div>
-                            <div class="col-12">
-                                <span class="text-secondary small" id="api-token-message" role="status"></span>
-                            </div>
                         </form>
-                        <div class="alert alert-warning mt-3 d-none" id="api-token-created" role="alert">
+                    </div>
+                    </div>
+                    <div th:if="${isAdmin}">
+                        <div class="alert alert-warning m-3 d-none" id="api-token-created" role="alert">
                             <div class="mb-2">Copy this token now. It is not shown again, and CertAlert keeps only a hash of it.</div>
                             <div class="input-group">
                                 <label class="visually-hidden" for="api-token-secret">New API token</label>
@@ -83,9 +92,16 @@
                 <section class="card mb-3" id="webhooks-card" aria-labelledby="webhooks-title">
                     <div class="card-header">
                         <h2 class="card-title" id="webhooks-title">Webhooks</h2>
-                        <div class="card-actions text-secondary small">
-                            Signed with HMAC-SHA256 in <span class="mono">X-CertAlert-Signature</span>
+                        <div class="card-actions d-flex align-items-center gap-2" th:if="${isAdmin}">
+                            <span class="text-secondary small" id="webhook-message" role="status"></span>
+                            <button type="button" class="btn btn-sm" id="webhook-new" data-bs-toggle="collapse"
+                                    data-bs-target="#webhook-panel" aria-expanded="false" aria-controls="webhook-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-plus"></use></svg>New webhook
+                            </button>
                         </div>
+                    </div>
+                    <div class="card-body py-2 border-bottom text-secondary small">
+                        Signed with HMAC-SHA256 in <span class="mono">X-CertAlert-Signature</span>
                     </div>
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter" id="webhooks">
@@ -106,7 +122,8 @@
                             </tbody>
                         </table>
                     </div>
-                    <div class="card-body border-top" th:if="${isAdmin}">
+                    <div class="collapse" id="webhook-panel" th:if="${isAdmin}">
+                    <div class="card-body border-top">
                         <form id="webhook-form" class="row g-3 align-items-end">
                             <div class="col-12 col-md-3">
                                 <label class="form-label" for="webhook-name">Name</label>
@@ -133,11 +150,11 @@
                             <div class="col-12 col-md-auto">
                                 <button type="submit" class="btn btn-primary">Add webhook</button>
                             </div>
-                            <div class="col-12">
-                                <span class="text-secondary small" id="webhook-message" role="status"></span>
-                            </div>
                         </form>
-                        <div class="alert alert-warning mt-3 d-none" id="webhook-created" role="alert">
+                    </div>
+                    </div>
+                    <div th:if="${isAdmin}">
+                        <div class="alert alert-warning m-3 d-none" id="webhook-created" role="alert">
                             <div class="mb-2">Copy this signing secret now. It is not shown again.</div>
                             <div class="input-group">
                                 <label class="visually-hidden" for="webhook-secret">Webhook signing secret</label>

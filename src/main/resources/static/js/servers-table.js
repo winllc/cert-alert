@@ -40,9 +40,6 @@
         var pocInput = document.getElementById('poc-email');
         // The box under the contacts column, which searches the same thing as the one above.
         var pocColumn = document.querySelector('#servers-table tfoot input[data-filter="poc"]');
-        var pocUserField = document.getElementById('poc-user-field');
-        var pocUserLabel = document.getElementById('poc-user-label');
-        var pocUserClear = document.getElementById('poc-user-clear');
         var riskFilter = document.getElementById('risk-filter');
         // Arriving from the metrics page with a kind of risk already chosen.
         var wantedRisk = new URLSearchParams(window.location.search).get('risk');
@@ -56,7 +53,6 @@
         if (wantedState !== null) {
             certState.value = wantedState;
         }
-        var applied = document.getElementById('applied-filters');
 
         // One filter, two ways in: arriving from a person's row, and the switch that names
         // the person reading the page. The id travels rather than the address, because the
@@ -74,18 +70,32 @@
         }
 
         /**
-         * The badge names whoever the table is narrowed to, unless the switch already says
-         * so: "Responsible for Alice Archer" beside a ticked "Only mine", read by Alice, is
-         * the same sentence twice.
+         * The chip names whoever the table is narrowed to, unless the switch already says
+         * so: "Responsible: Alice Archer" beside "Only mine", read by Alice, is the same
+         * thing twice. Pressing it lets go of that person.
          */
-        function refreshPocBadge() {
+        function followedChip() {
             var id = contactUserId();
             var mine = id && myId && String(id) === String(myId);
-            pocUserField.hidden = !id || !!mine;
-            if (id && !mine) {
-                pocUserLabel.textContent = followedName || ('user #' + id);
+            if (!id || mine) {
+                return [];
             }
+            return [{
+                text: 'Responsible: ' + (followedName || ('user #' + id)),
+                remove: function () {
+                    followedUserId = null;
+                    CertAlert.reload(table, readFilters());
+                }
+            }];
         }
+
+        var chips = CertAlert.FilterPanel.attach({
+            panel: document.getElementById('filter-panel'),
+            chips: document.getElementById('applied-filters'),
+            count: document.getElementById('filter-count'),
+            toggle: document.getElementById('filters-toggle'),
+            extra: followedChip
+        });
 
         // Arriving at one's own servers by link is the switch being on, not a badge with
         // one's own name in it.
@@ -93,7 +103,6 @@
             onlyMine.checked = true;
             followedUserId = null;
         }
-        refreshPocBadge();
         var literalPoc = params.get('poc') || params.get('pocEmail');
         if (literalPoc) {
             pocInput.value = literalPoc;
@@ -158,6 +167,7 @@
         // arriving with ?projectId= in the URL beats the list of projects to the page.
         var projectFilter = ProjectFilter.attach(function () {
             CertAlert.reload(table, readFilters());
+            chips.render();
         });
 
         var table = CertAlert.initTable({
@@ -192,9 +202,13 @@
                 ['Admin org', 'adminOrganization'],
                 ['IC networks', 'icNetworks']
             ],
-            onFiltersApplied: function (filters) {
-                applied.innerHTML = CertAlert.describeFilters(filters);
+            onFiltersApplied: function () {
+                chips.render();
             },
+            searchInput: document.getElementById('table-search'),
+            // The few columns people scan; the rest are in the Columns menu.
+            columnChooser: document.getElementById('column-chooser'),
+            chooserId: 'servers',
             columns: [
                 {data: 'id', orderable: false, searchable: false, className: 'expand',
                     render: function () { return CertAlert.expandButton(); }},
@@ -206,7 +220,8 @@
                             + CertAlert.escapeHtml(value) + '</a>'
                         : CertAlert.text(null);
                 }},
-                // Hidden, not dropped: still searchable, and shown in the expanded row.
+                // Hidden by default, not dropped: still searchable, shown in the expanded
+                // row, and one switch away in the Columns menu.
                 {data: 'serverUrl', visible: false},
                 {data: 'icServerAddress', visible: false},
                 // The first contact and a count of the rest. A server with a whole team on
@@ -234,10 +249,10 @@
                     return type === 'display' ? CertAlert.expiryCell(value) : value;
                 }},
                 // The day the last of them runs out; the same as Expires where there is one.
-                {data: 'latestExpiry', searchable: false, render: function (value, type) {
+                {data: 'latestExpiry', searchable: false, visible: false, render: function (value, type) {
                     return type === 'display' ? CertAlert.expiryCell(value) : value;
                 }},
-                {data: 'lastSyncedAt', searchable: false, render: function (value, type) {
+                {data: 'lastSyncedAt', searchable: false, visible: false, render: function (value, type) {
                     return type === 'display' ? CertAlert.text(CertAlert.formatDate(value)) : value;
                 }},
                 // Searchable but not shown; it appears in the expanded row instead.
@@ -252,16 +267,6 @@
             $(this).closest('tr').find('td.expand').trigger('click');
         });
 
-        // The table reloads itself from filterInputs; this only keeps the badge honest.
-        if (onlyMine) {
-            onlyMine.addEventListener('change', refreshPocBadge);
-        }
-
-        pocUserClear.addEventListener('click', function () {
-            followedUserId = null;
-            pocUserField.hidden = true;
-            CertAlert.reload(table, readFilters());
-        });
 
         function renderText(value, type) {
             return type === 'display' ? CertAlert.text(value) : value;

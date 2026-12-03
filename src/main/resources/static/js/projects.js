@@ -33,7 +33,7 @@
                 if (projects.length === 0) {
                     $body.html('<tr><td colspan="6" class="text-secondary">'
                         + 'No projects yet. A project is what a group of people and servers is for - the '
-                        + 'directory has no way to say that.</td></tr>');
+                        + 'directory has no way to say that. Press New project to start one.</td></tr>');
                     return;
                 }
                 $body.html(projects.map(row).join(''));

@@ -19,13 +19,21 @@
                             What the people and servers are for, which the directory has no way to say
                         </div>
                     </div>
+                    <!--/* The one thing to do here; its form is folded until wanted. */-->
+                    <div class="col-auto ms-auto">
+                        <button type="button" class="btn btn-primary" id="project-new" data-bs-toggle="collapse"
+                                data-bs-target="#project-create-card" aria-expanded="false"
+                                aria-controls="project-create-card">
+                            <svg class="icon me-1" aria-hidden="true"><use href="#icon-plus"></use></svg>New project
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
 
         <div class="page-body">
             <div class="container-xl">
-                <div class="card" id="project-create-card">
+                <div class="card mb-3 collapse" id="project-create-card">
                     <div class="card-body">
                         <div class="row g-2 align-items-end">
                             <div class="col-12 col-md-3">
@@ -40,14 +48,12 @@
                             <div class="col-auto">
                                 <button type="button" id="project-create" class="btn btn-primary">Create</button>
                             </div>
-                            <div class="col d-flex align-items-center">
-                                <span id="project-message" class="text-secondary small"></span>
-                            </div>
                         </div>
                     </div>
                 </div>
+                <p id="project-message" class="text-secondary small" role="status"></p>
 
-                <div class="card mt-3">
+                <div class="card">
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter">
                             <thead>

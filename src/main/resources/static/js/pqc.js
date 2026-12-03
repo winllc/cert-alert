@@ -41,18 +41,28 @@
         }).join('&');
     }
 
-    function describeEntity(filters) {
-        var parts = [];
-        if (filters.serverId) {
-            parts.push('one server (id ' + filters.serverId + ')');
-        }
-        if (filters.userId) {
-            parts.push('one person (id ' + filters.userId + ')');
-        }
-        if (filters.projectId) {
-            parts.push('one project (id ' + filters.projectId + ')');
-        }
-        $('#pqc-filter-entity').text(parts.length ? 'Showing the certificates of ' + parts.join(', ') + '.' : '');
+    var ENTITIES = [
+        ['serverId', 'Server'],
+        ['userId', 'Person'],
+        ['projectId', 'Project']
+    ];
+
+    /** An entity followed from a breakdown, as a chip that can be taken off. */
+    function entityChips(table) {
+        var chips = [];
+        ENTITIES.forEach(function (entity) {
+            var $input = $('#pqc-filters').find('[name="' + entity[0] + '"]');
+            if ($input.val()) {
+                chips.push({
+                    text: entity[1] + ': #' + $input.val(),
+                    remove: function () {
+                        $input.val('');
+                        reload(table);
+                    }
+                });
+            }
+        });
+        return chips;
     }
 
     /** The filters in this page's address, into the form. */
@@ -92,7 +102,7 @@
                 }},
                 {data: 'pqcReadiness', name: 'pqcReadiness', searchable: false, defaultContent: '', render: function (value, type, row) {
                     return type === 'display'
-                        ? '<span class="badge ' + escapeHtml(row.readinessBadge) + '">' + escapeHtml(row.readinessLabel) + '</span>'
+                        ? '<span class="' + escapeHtml(row.readinessStyle) + '">' + escapeHtml(row.readinessLabel) + '</span>'
                         : value;
                 }},
                 {data: 'pqcKey', name: 'pqcKey', searchable: true, defaultContent: '', className: 'mono small'},
@@ -137,7 +147,6 @@
 
     function reload(table) {
         var filters = readFilters();
-        describeEntity(filters);
         // The export buttons export what the table shows.
         $('.pqc-export-form').each(function () {
             var $form = $(this);
@@ -231,6 +240,17 @@
         }
         fromAddress();
         var table = initTable();
+        var chips = window.CertAlert.FilterPanel
+            ? window.CertAlert.FilterPanel.attach({
+                panel: document.getElementById('pqc-filter-panel'),
+                chips: document.getElementById('pqc-applied-filters'),
+                count: document.getElementById('pqc-filter-count'),
+                toggle: document.getElementById('pqc-filters-toggle'),
+                extra: function () {
+                    return entityChips(table);
+                }
+            })
+            : {render: function () {}};
         reload(null);
         $('#pqc-filters').on('change', 'select, input', function () {
             reload(table);
@@ -240,6 +260,7 @@
             if (window.history && window.history.replaceState) {
                 window.history.replaceState(null, '', window.location.pathname + '#pqc-certificates');
             }
+            chips.render();
             reload(table);
         });
         initPolicyForm();

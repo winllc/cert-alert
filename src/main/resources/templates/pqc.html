@@ -11,45 +11,8 @@
 
     <main class="page-wrapper" id="main-content" tabindex="-1"
           th:with="policy=${report.policy()}, counts=${report.byReadiness()}">
-        <div class="page-header d-print-none">
-            <div class="container-xl">
-                <div class="row g-2 align-items-center">
-                    <div class="col">
-                        <div class="page-pretitle">IC Full Service Directory</div>
-                        <h1 class="page-title">Post-quantum</h1>
-                        <div class="text-secondary mt-1">
-                            How ready every certificate is for a quantum computer, judged by
-                            <strong th:text="${policy.name()}">NIST IR 8547</strong>
-                            <span th:replace="~{fragments/pqc :: status(${policy.weakestStatus()})}"></span>
-                        </div>
-                    </div>
-                    <div class="col-auto ms-auto">
-                        <div class="btn-list">
-                            <!--/* Downloads are POSTs, audited as inventory.exported; each form carries the CSRF token. */-->
-                            <form method="post" th:action="@{/api/v1/pqc/export/certificates}" class="d-inline pqc-export-form">
-                                <input type="hidden" name="format" value="csv">
-                                <button type="submit" class="btn">
-                                    <svg class="icon"><use href="#icon-download"></use></svg>
-                                    Inventory (CSV)
-                                </button>
-                            </form>
-                            <form method="post" th:action="@{/api/v1/pqc/export/certificates}" class="d-inline pqc-export-form">
-                                <input type="hidden" name="format" value="xlsx">
-                                <button type="submit" class="btn">Inventory (Excel)</button>
-                            </form>
-                            <form method="post" th:action="@{/api/v1/pqc/export/entities}" class="d-inline">
-                                <input type="hidden" name="format" value="csv">
-                                <button type="submit" class="btn">Entities (CSV)</button>
-                            </form>
-                            <form method="post" th:action="@{/api/v1/pqc/export/entities}" class="d-inline">
-                                <input type="hidden" name="format" value="xlsx">
-                                <button type="submit" class="btn">Entities (Excel)</button>
-                            </form>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <div th:replace="~{fragments/layout :: pagehead('IC Full Service Directory', 'Post-quantum',
+             ${'How ready every certificate is for a quantum computer, judged by ' + policy.name()}, false)}"></div>
 
         <div class="page-body" id="pqc-page">
             <div class="container-xl">
@@ -62,46 +25,39 @@
                     <span th:if="${policy.note() != null}" th:text="${policy.note()}">Note</span>
                     Each value's status is shown beside it under <a href="#pqc-policy">Policy</a>.
                 </div>
-                <div class="alert alert-info" role="status" th:if="${report.notYetClassified() > 0}">
+                <p class="text-secondary small" role="status" th:if="${report.notYetClassified() > 0}">
                     <th:block th:text="${report.notYetClassified()}">12</th:block>
                     certificate(s) have not yet been classified under the policy in force. They are being classified in
                     the background; until then they count as they were last classified.
-                </div>
+                </p>
 
-                <!--/* Overall readiness */-->
-                <div class="row row-deck row-cards">
-                    <div class="col-6 col-md-3">
-                        <div class="card card-sm"><div class="card-body">
-                            <div class="h3 mb-0" th:text="${report.total()}">0</div>
-                            <div class="text-secondary">Certificates</div>
-                        </div></div>
-                    </div>
-                    <div class="col-6 col-md-3">
-                        <div class="card card-sm"><div class="card-body">
-                            <div class="h3 mb-0 text-green"
-                                 th:text="${#numbers.formatDecimal(report.quantumSafeShare() * 100, 1, 1)} + '%'">0%</div>
-                            <div class="text-secondary">Quantum-safe</div>
-                        </div></div>
-                    </div>
-                    <div class="col-6 col-md-3">
-                        <div class="card card-sm"><div class="card-body">
-                            <div class="h3 mb-0 text-orange"
-                                 th:text="${#numbers.formatDecimal(report.needsActionShare() * 100, 1, 1)} + '%'">0%</div>
-                            <div class="text-secondary">Need migrating</div>
-                        </div></div>
-                    </div>
-                    <div class="col-6 col-md-3">
-                        <div class="card card-sm"><div class="card-body">
-                            <div class="h3 mb-0 text-red" th:text="${counts.get('NON_COMPLIANT')}">0</div>
-                            <div class="text-secondary">Non-compliant now</div>
-                        </div></div>
+                <!--/* Overall readiness: one strip, the number first and what it counts under it,
+                       a coloured dot beside each label and never the colour alone. */-->
+                <div class="card mb-3 stat-strip" id="pqc-overall">
+                    <div class="row g-0">
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" th:text="${report.total()}">0</div>
+                            <div class="stat-label"><span class="stat-dot bg-blue" aria-hidden="true"></span>Certificates</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" th:text="${#numbers.formatDecimal(report.quantumSafeShare() * 100, 1, 1)} + '%'">0%</div>
+                            <div class="stat-label"><span class="stat-dot bg-green" aria-hidden="true"></span>Quantum-safe</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" th:text="${#numbers.formatDecimal(report.needsActionShare() * 100, 1, 1)} + '%'">0%</div>
+                            <div class="stat-label"><span class="stat-dot bg-orange" aria-hidden="true"></span>Need migrating</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" th:text="${counts.get('NON_COMPLIANT')}">0</div>
+                            <div class="stat-label"><span class="stat-dot bg-red" aria-hidden="true"></span>Non-compliant now</div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="row row-cards mt-0">
+                <div class="row row-cards mb-3">
                     <!--/* By class */-->
                     <div class="col-12 col-lg-6">
-                        <section class="card" aria-labelledby="pqc-classes-title">
+                        <div class="card h-100">
                             <div class="card-header"><h2 class="card-title" id="pqc-classes-title">By readiness</h2></div>
                             <div class="table-responsive">
                                 <table class="table card-table table-vcenter">
@@ -130,12 +86,12 @@
                                     </tbody>
                                 </table>
                             </div>
-                        </section>
+                        </div>
                     </div>
 
                     <!--/* What is due by each milestone */-->
                     <div class="col-12 col-lg-6">
-                        <section class="card" aria-labelledby="pqc-milestones-title">
+                        <div class="card h-100">
                             <div class="card-header"><h2 class="card-title" id="pqc-milestones-title">Due by milestone</h2></div>
                             <div class="table-responsive">
                                 <table class="table card-table table-vcenter">
@@ -154,7 +110,7 @@
                                         <th scope="row" class="fw-normal">
                                             <span th:text="${milestone.label()}">Deprecated after 2030</span>
                                             <span th:replace="~{fragments/pqc :: status(${milestone.status()})}"></span>
-                                            <span class="badge bg-secondary-lt ms-1" th:if="${milestone.passed()}">Passed</span>
+                                            <span class="text-secondary small ms-1" th:if="${milestone.passed()}">(passed)</span>
                                         </th>
                                         <td class="text-nowrap" th:text="${milestone.date()}">2030-12-31</td>
                                         <td class="text-end">
@@ -179,14 +135,14 @@
                                 <strong>Still valid after</strong>: those of them that will not have expired by then, so must
                                 be replaced early rather than at renewal.
                             </div>
-                        </section>
+                        </div>
                     </div>
                 </div>
 
                 <!--/* By algorithm */-->
-                <div class="row row-cards mt-0">
+                <div class="row row-cards mb-3">
                     <div class="col-12 col-lg-7">
-                        <section class="card" aria-labelledby="pqc-keys-title">
+                        <div class="card h-100">
                             <div class="card-header"><h2 class="card-title" id="pqc-keys-title">By key</h2></div>
                             <div class="table-responsive">
                                 <table class="table card-table table-vcenter">
@@ -213,10 +169,10 @@
                                     </tbody>
                                 </table>
                             </div>
-                        </section>
+                        </div>
                     </div>
                     <div class="col-12 col-lg-5">
-                        <section class="card" aria-labelledby="pqc-signatures-title">
+                        <div class="card h-100">
                             <div class="card-header"><h2 class="card-title" id="pqc-signatures-title">By issuer's signature</h2></div>
                             <div class="table-responsive">
                                 <table class="table card-table table-vcenter">
@@ -232,12 +188,12 @@
                                     </tbody>
                                 </table>
                             </div>
-                        </section>
+                        </div>
                     </div>
                 </div>
 
                 <!--/* The trend, from the daily counts the refresh records. */-->
-                <section class="card mt-3" aria-labelledby="pqc-trend-title">
+                <div class="card mb-3">
                     <div class="card-header"><h2 class="card-title" id="pqc-trend-title">Trend</h2></div>
                     <div class="card-body" th:if="${#lists.isEmpty(report.trend())}">
                         <p class="text-secondary mb-0">
@@ -266,13 +222,27 @@
                             </tbody>
                         </table>
                     </div>
-                </section>
+                </div>
 
                 <!--/* Worst first, by entity */-->
-                <section class="card mt-3" aria-labelledby="pqc-entities-title">
+                <div class="card mb-3">
                     <div class="card-header">
                         <h2 class="card-title" id="pqc-entities-title">Worst first</h2>
-                        <div class="card-actions text-secondary small">The ten with the most to do of each kind; every one is in the entities export</div>
+                        <span class="card-subtitle text-secondary ms-2 d-none d-lg-inline">The ten with the most to do of each kind; every one is in the export</span>
+                        <!--/* Downloads are POSTs, audited as inventory.exported, carrying the CSRF token. */-->
+                        <div class="card-actions">
+                            <div class="dropdown">
+                                <button type="button" class="btn btn-sm dropdown-toggle" id="pqc-entities-export-toggle"
+                                        data-bs-toggle="dropdown" aria-expanded="false">
+                                    <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>Export
+                                </button>
+                                <div class="dropdown-menu dropdown-menu-end" aria-labelledby="pqc-entities-export-toggle">
+                                    <button type="submit" class="dropdown-item" form="pqc-entities-export" name="format" value="csv">CSV</button>
+                                    <button type="submit" class="dropdown-item" form="pqc-entities-export" name="format" value="xlsx">Excel</button>
+                                </div>
+                            </div>
+                            <form method="post" th:action="@{/api/v1/pqc/export/entities}" id="pqc-entities-export" class="d-none"></form>
+                        </div>
                     </div>
                     <div class="card-body">
                         <th:block th:each="entry : ${report.entities()}">
@@ -322,21 +292,22 @@
                             </div>
                         </th:block>
                     </div>
-                </section>
+                </div>
 
                 <!--/* The endpoint tests: what servers actually negotiate. */-->
-                <section class="card mt-3" aria-labelledby="pqc-endpoints-title" th:if="${@licensing.shows('endpoint-checks')}">
+                <div class="card mb-3" th:if="${@licensing.shows('endpoint-checks')}">
                     <div class="card-header">
                         <h2 class="card-title" id="pqc-endpoints-title">TLS endpoint tests</h2>
-                        <div class="card-actions text-secondary small">Run from a server's page; the latest of each server</div>
+                        <span class="card-subtitle text-secondary ms-2 d-none d-lg-inline">Run from a server's page; the latest of each server</span>
                     </div>
                     <div class="card-body">
                         <div class="mb-3">
-                            <th:block th:each="outcome : ${report.endpoints().byOutcome()}">
-                                <span class="badge me-2" th:classappend="${outcome.key == 'PASS'} ? 'bg-green-lt'
-                                        : (${outcome.key == 'PARTIAL'} ? 'bg-yellow-lt' : (${outcome.key == 'FAIL'} ? 'bg-red-lt' : 'bg-secondary-lt'))"
+                            <div class="d-flex flex-wrap gap-3">
+                                <span th:each="outcome : ${report.endpoints().byOutcome()}"
+                                      th:class="${outcome.key == 'PASS'} ? 'status-quiet status-valid' : (${outcome.key == 'PARTIAL'} ? 'badge bg-yellow-lt'
+                                              : (${outcome.key == 'FAIL'} ? 'badge bg-red-lt' : 'badge bg-secondary-lt'))"
                                       th:text="${outcome.key == 'ERROR' ? 'Not tested' : #strings.capitalize(#strings.toLowerCase(outcome.key))} + ': ' + ${outcome.value}">Pass: 0</span>
-                            </th:block>
+                            </div>
                         </div>
                         <p class="text-secondary mb-0" th:if="${#lists.isEmpty(report.endpoints().recent())}">
                             No server has been tested yet.
@@ -357,58 +328,82 @@
                             <tbody>
                             <tr th:each="test : ${report.endpoints().recent()}">
                                 <th scope="row" class="fw-normal">
-                                    <a th:href="@{/servers/{id}(id=${test.serverId()})} + '#pqc-section'" th:text="${test.serverName()}">web01</a>
+                                    <a th:href="@{/servers/{id}(id=${test.serverId()})} + '#pqc-endpoint'" th:text="${test.serverName()}">web01</a>
                                 </th>
                                 <td class="mono" th:text="${test.host()} + ':' + ${test.port()}">host:443</td>
                                 <td class="text-nowrap" th:text="${#strings.substring(test.testedAt(), 0, 10)}">2026-12-01</td>
-                                <td><span class="badge" th:classappend="${test.outcomeBadge()}" th:text="${test.outcomeLabel()}">Pass</span></td>
+                                <td><span th:class="${test.outcomeStyle()}" th:text="${test.outcomeLabel()}">Pass</span></td>
                                 <td class="small" th:text="${test.summary()}">Summary</td>
                             </tr>
                             </tbody>
                         </table>
                     </div>
-                </section>
+                </div>
 
                 <!--/* The drill-down: the certificates behind any number above. */-->
-                <section class="card mt-3" id="pqc-certificates" aria-labelledby="pqc-certificates-title">
+                <div class="card mb-3" id="pqc-certificates">
                     <div class="card-header"><h2 class="card-title" id="pqc-certificates-title">Certificates</h2></div>
-                    <div class="card-body border-bottom">
-                        <form id="pqc-filters" class="row g-2 align-items-end" action="#" onsubmit="return false;">
-                            <div class="col-12 col-md-3">
-                                <label class="form-label" for="pqc-filter-class">Class</label>
-                                <select class="form-select" id="pqc-filter-class" name="pqc">
-                                    <option value="">Any</option>
-                                    <option th:each="readiness : ${classes}" th:value="${readiness.name()}" th:text="${readiness.label()}">Class</option>
-                                </select>
+                    <!--/* The filter bar: the filters behind a button, what is applied as chips, and
+                           the export, which exports exactly what the table shows. */-->
+                    <div class="card-body border-bottom py-2">
+                        <div class="filter-bar">
+                            <button type="button" class="btn btn-sm" id="pqc-filters-toggle" data-bs-toggle="collapse"
+                                    data-bs-target="#pqc-filter-panel" aria-expanded="false" aria-controls="pqc-filter-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-filter"></use></svg>Filters
+                                <span class="badge bg-blue-lt ms-1" id="pqc-filter-count" hidden>0</span>
+                            </button>
+                            <div id="pqc-applied-filters" class="filter-chips" role="group" aria-label="Filters applied"></div>
+                            <div class="ms-auto dropdown">
+                                <button type="button" class="btn btn-sm dropdown-toggle" id="pqc-export-toggle"
+                                        data-bs-toggle="dropdown" aria-expanded="false">
+                                    <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>Export inventory
+                                </button>
+                                <div class="dropdown-menu dropdown-menu-end" aria-labelledby="pqc-export-toggle">
+                                    <button type="submit" class="dropdown-item" form="pqc-inventory-export" name="format" value="csv">CSV</button>
+                                    <button type="submit" class="dropdown-item" form="pqc-inventory-export" name="format" value="xlsx">Excel</button>
+                                </div>
+                                <form method="post" th:action="@{/api/v1/pqc/export/certificates}" id="pqc-inventory-export"
+                                      class="d-none pqc-export-form"></form>
                             </div>
-                            <div class="col-12 col-md-3">
-                                <label class="form-label" for="pqc-filter-key">Key</label>
-                                <input class="form-control" id="pqc-filter-key" name="pqcKey" list="pqc-keys" placeholder="RSA 2048">
-                                <datalist id="pqc-keys">
-                                    <option th:each="key : ${report.byKey()}" th:value="${key.name()}"></option>
-                                </datalist>
-                            </div>
-                            <div class="col-6 col-md-2">
-                                <label class="form-label" for="pqc-filter-due">Due by</label>
-                                <input class="form-control" type="date" id="pqc-filter-due" name="pqcDueBy">
-                            </div>
-                            <div class="col-6 col-md-2">
-                                <label class="form-label" for="pqc-filter-owner">Holder</label>
-                                <select class="form-select" id="pqc-filter-owner" name="ownerType">
-                                    <option value="">Anyone</option>
-                                    <option value="USER">People</option>
-                                    <option value="SERVER">Servers</option>
-                                </select>
-                            </div>
-                            <div class="col-12 col-md-2">
-                                <button type="button" class="btn btn-outline-secondary w-100" id="pqc-filter-clear">Clear filters</button>
-                            </div>
-                            <!--/* An entity chosen from a breakdown, carried along unseen and said in words. */-->
-                            <input type="hidden" name="serverId" id="pqc-filter-server">
-                            <input type="hidden" name="userId" id="pqc-filter-user">
-                            <input type="hidden" name="projectId" id="pqc-filter-project">
-                            <div class="col-12 text-secondary small" id="pqc-filter-entity" role="status" aria-live="polite"></div>
-                        </form>
+                        </div>
+                        <div class="collapse" id="pqc-filter-panel">
+                            <form id="pqc-filters" class="row g-3 align-items-end filter-panel" action="#" onsubmit="return false;"
+                                  aria-label="Post-quantum certificate filters">
+                                <div class="col-12 col-md-3">
+                                    <label class="form-label" for="pqc-filter-class">Class</label>
+                                    <select class="form-select" id="pqc-filter-class" name="pqc">
+                                        <option value="">Any</option>
+                                        <option th:each="readiness : ${classes}" th:value="${readiness.name()}" th:text="${readiness.label()}">Class</option>
+                                    </select>
+                                </div>
+                                <div class="col-12 col-md-3">
+                                    <label class="form-label" for="pqc-filter-key">Key</label>
+                                    <input class="form-control" id="pqc-filter-key" name="pqcKey" list="pqc-keys" placeholder="RSA 2048">
+                                    <datalist id="pqc-keys">
+                                        <option th:each="key : ${report.byKey()}" th:value="${key.name()}"></option>
+                                    </datalist>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <label class="form-label" for="pqc-filter-due">Due by</label>
+                                    <input class="form-control" type="date" id="pqc-filter-due" name="pqcDueBy">
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <label class="form-label" for="pqc-filter-owner">Held by</label>
+                                    <select class="form-select" id="pqc-filter-owner" name="ownerType">
+                                        <option value="">Anyone</option>
+                                        <option value="USER">People</option>
+                                        <option value="SERVER">Servers</option>
+                                    </select>
+                                </div>
+                                <div class="col-12 col-md-2">
+                                    <button type="button" class="btn btn-outline-secondary w-100" id="pqc-filter-clear">Clear</button>
+                                </div>
+                                <!--/* An entity chosen from a breakdown, carried along unseen and shown as a chip. */-->
+                                <input type="hidden" name="serverId" id="pqc-filter-server">
+                                <input type="hidden" name="userId" id="pqc-filter-user">
+                                <input type="hidden" name="projectId" id="pqc-filter-project">
+                            </form>
+                        </div>
                     </div>
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter" id="pqc-table">
@@ -428,14 +423,21 @@
                             <tbody></tbody>
                         </table>
                     </div>
-                </section>
+                </div>
 
                 <!--/* The policy, every value with where it came from. */-->
-                <section class="card mt-3" id="pqc-policy" aria-labelledby="pqc-policy-title">
+                <div class="card mb-3" id="pqc-policy">
                     <div class="card-header">
                         <h2 class="card-title" id="pqc-policy-title">Policy</h2>
-                        <div class="card-actions text-secondary small">
+                        <span class="card-subtitle text-secondary ms-2 d-none d-lg-inline">
                             Standards file revision <span th:text="${policy.standardsRevision()}">2026-12-03</span>
+                        </span>
+                        <div class="card-actions btn-list">
+                            <button type="button" class="btn btn-sm" data-bs-toggle="collapse" data-bs-target="#pqc-sources"
+                                    aria-expanded="false" aria-controls="pqc-sources">Sources</button>
+                            <!--/* An administrator chooses the framework and may move its dates; an auditor reads. */-->
+                            <button type="button" class="btn btn-sm" th:if="${isAdmin}" data-bs-toggle="collapse"
+                                    data-bs-target="#pqc-policy-panel" aria-expanded="false" aria-controls="pqc-policy-panel">Change the policy</button>
                         </div>
                     </div>
                     <div class="card-body">
@@ -512,6 +514,7 @@
                     </div>
 
                     <!--/* Every document the standards file cites, so a reader can check a value for themselves. */-->
+                    <div class="collapse" id="pqc-sources">
                     <div class="card-body border-top">
                         <h3 class="h4">Sources</h3>
                         <div class="table-responsive">
@@ -534,8 +537,10 @@
                         </div>
                     </div>
 
-                    <!--/* An administrator chooses the framework and may move its dates; an auditor reads. */-->
-                    <div class="card-body border-top" th:if="${isAdmin}">
+                    </div>
+
+                    <div class="collapse" id="pqc-policy-panel" th:if="${isAdmin}">
+                    <div class="card-body border-top">
                         <h3 class="h4">Change the policy</h3>
                         <form id="pqc-policy-form" th:attr="data-framework=${policy.framework()}">
                             <div class="row g-3">
@@ -571,7 +576,8 @@
                             </div>
                         </form>
                     </div>
-                </section>
+                    </div>
+                </div>
             </div>
         </div>
     </main>

@@ -9,75 +9,47 @@
     <header th:replace="~{fragments/layout :: navbar('audit')}"></header>
 
     <main class="page-wrapper" id="main-content" tabindex="-1">
-        <div th:replace="~{fragments/layout :: pageheader('Audit log',
-             'Every audited event, newest first, as a tamper-evident chain (ens-audit/1)')}"></div>
+        <div th:replace="~{fragments/layout :: pagehead('Administration', 'Audit log',
+             'Every audited event, newest first, as a tamper-evident chain (ens-audit/1)', false)}"></div>
 
         <div class="page-body">
             <div class="container-xl">
 
-                <!--/* Integrity, delivery and retention: is the trail whole, and where is it going. */-->
-                <div class="row row-cards mb-3">
-                    <div class="col-12 col-lg-5">
-                        <div class="card h-100" id="audit-verify-card">
-                            <div class="card-header">
-                                <h2 class="card-title">Integrity</h2>
-                            </div>
-                            <div class="card-body">
-                                <p class="text-secondary">
-                                    Recomputes every retained event's SHA-256 hash in seq order. A record edited or
-                                    deleted in the database breaks the chain at that seq.
-                                </p>
-                                <div class="btn-list align-items-center">
-                                    <button type="button" class="btn btn-primary" id="audit-verify">
-                                        <svg class="icon me-1"><use href="#icon-shield-check"></use></svg>
-                                        Verify integrity
-                                    </button>
-                                </div>
-                                <div class="mt-3" id="audit-verify-result" role="status"></div>
-                                <p class="text-secondary small mt-3 mb-0">
-                                    <strong>Retention:</strong>
-                                    <span id="audit-retention" th:text="${retention}">Kept forever</span>
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-12 col-lg-7">
-                        <div class="card h-100">
-                            <div class="card-header">
-                                <h2 class="card-title">Delivery</h2>
-                                <div class="card-actions text-secondary small" id="audit-head"></div>
-                            </div>
-                            <div class="table-responsive">
-                                <table class="table card-table table-vcenter" id="audit-delivery">
-                                    <thead>
-                                    <tr>
-                                        <th>Output</th>
-                                        <th>Status</th>
-                                        <th>Last delivered</th>
-                                        <th>Backlog</th>
-                                        <th>Last error</th>
-                                    </tr>
-                                    </thead>
-                                    <tbody>
-                                    <tr><td colspan="5" class="text-secondary">Loading&hellip;</td></tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!--/* The log. Filters are query parameters; paging is the server's. */-->
+                <!--/* The log, first: it is what the page is for. Filters are query
+                       parameters; paging is the server's. */-->
                 <div class="card mb-3">
                     <div class="card-header">
                         <h2 class="card-title">Events</h2>
-                        <div class="card-actions btn-list">
-                            <a href="#" class="btn btn-sm" id="audit-export-csv">Export CSV</a>
-                            <a href="#" class="btn btn-sm" id="audit-export-ndjson">Export NDJSON</a>
+                        <div class="card-actions">
+                            <div class="dropdown">
+                                <button type="button" class="btn btn-sm dropdown-toggle" id="audit-export-toggle"
+                                        data-bs-toggle="dropdown" aria-expanded="false">
+                                    <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>Export
+                                </button>
+                                <div class="dropdown-menu dropdown-menu-end" aria-labelledby="audit-export-toggle">
+                                    <a href="#" class="dropdown-item" id="audit-export-csv">CSV</a>
+                                    <a href="#" class="dropdown-item" id="audit-export-ndjson">NDJSON</a>
+                                </div>
+                            </div>
                         </div>
                     </div>
-                    <div class="card-body border-bottom py-3">
-                        <form id="audit-filters" class="row g-2 align-items-end" autocomplete="off">
+                    <!--/* The filter bar: the text search, the rest behind a button, what is
+                           applied as chips. */-->
+                    <div class="card-body border-bottom py-2">
+                        <div class="filter-bar">
+                            <label class="visually-hidden" for="f-q">Search the events</label>
+                            <input type="search" id="f-q" name="q" form="audit-filters" data-chip="false"
+                                   class="form-control form-control-sm filter-search"
+                                   placeholder="Anything in the event's JSON">
+                            <button type="button" class="btn btn-sm" id="filters-toggle" data-bs-toggle="collapse"
+                                    data-bs-target="#filter-panel" aria-expanded="false" aria-controls="filter-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-filter"></use></svg>Filters
+                                <span class="badge bg-blue-lt ms-1" id="filter-count" hidden>0</span>
+                            </button>
+                            <div id="applied-filters" class="filter-chips" role="group" aria-label="Filters applied"></div>
+                        </div>
+                        <div class="collapse" id="filter-panel">
+                        <form id="audit-filters" class="row g-2 align-items-end filter-panel" autocomplete="off">
                             <div class="col-6 col-md-2">
                                 <label class="form-label" for="f-from">From</label>
                                 <input type="date" id="f-from" name="from" class="form-control">
@@ -126,17 +98,14 @@
                                 <label class="form-label" for="f-ip">Source IP</label>
                                 <input type="text" id="f-ip" name="sourceIp" class="form-control mono" placeholder="10.1.2.3">
                             </div>
-                            <div class="col-12 col-md-4">
-                                <label class="form-label" for="f-q">Text</label>
-                                <input type="text" id="f-q" name="q" class="form-control" placeholder="anything in the event's JSON">
-                            </div>
-                            <div class="col-12 col-md-2 d-flex gap-2">
+                            <div class="col-12 col-md-auto d-flex gap-2">
                                 <button type="submit" class="btn btn-primary">
-                                    <svg class="icon me-1"><use href="#icon-filter"></use></svg>Filter
+                                    <svg class="icon me-1" aria-hidden="true"><use href="#icon-filter"></use></svg>Apply filters
                                 </button>
                                 <button type="reset" class="btn">Clear</button>
                             </div>
                         </form>
+                        </div>
                     </div>
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter table-hover audit-table" id="audit-log">
@@ -165,14 +134,73 @@
                     </div>
                 </div>
 
+                <!--/* Integrity, delivery and retention: is the trail whole, and where is it going. */-->
+                <div class="row row-cards mb-3">
+                    <div class="col-12 col-lg-5">
+                        <div class="card h-100" id="audit-verify-card">
+                            <div class="card-header">
+                                <h2 class="card-title">Integrity</h2>
+                            </div>
+                            <div class="card-body">
+                                <p class="text-secondary small">
+                                    Recomputes every retained event's SHA-256 hash in seq order. A record edited or
+                                    deleted in the database breaks the chain at that seq.
+                                </p>
+                                <div class="btn-list align-items-center">
+                                    <button type="button" class="btn" id="audit-verify">
+                                        <svg class="icon me-1" aria-hidden="true"><use href="#icon-shield-check"></use></svg>
+                                        Verify integrity
+                                    </button>
+                                </div>
+                                <div class="mt-3" id="audit-verify-result" role="status"></div>
+                                <p class="text-secondary small mt-3 mb-0">
+                                    <strong>Retention:</strong>
+                                    <span id="audit-retention" th:text="${retention}">Kept forever</span>
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-12 col-lg-7">
+                        <div class="card h-100">
+                            <div class="card-header">
+                                <h2 class="card-title">Delivery</h2>
+                                <div class="card-actions text-secondary small" id="audit-head"></div>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter" id="audit-delivery">
+                                    <thead>
+                                    <tr>
+                                        <th>Output</th>
+                                        <th>Status</th>
+                                        <th>Last delivered</th>
+                                        <th>Backlog</th>
+                                        <th>Last error</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    <tr><td colspan="5" class="text-secondary">Loading&hellip;</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!--/* Pull API tokens, for a SIEM that collects rather than receives. */-->
                 <div class="card mb-3" id="audit-tokens-card">
                     <div class="card-header">
                         <h2 class="card-title">SIEM API tokens</h2>
-                        <div class="card-actions text-secondary small">
-                            <span class="mono">GET /api/audit/events?after=&lt;seq&gt;</span> with
-                            <span class="mono">Authorization: Bearer &lt;token&gt;</span>
+                        <div class="card-actions d-flex align-items-center gap-2" th:if="${isAdmin}">
+                            <span class="text-secondary small" id="audit-token-message" role="status"></span>
+                            <button type="button" class="btn btn-sm" id="audit-token-new" data-bs-toggle="collapse"
+                                    data-bs-target="#audit-token-panel" aria-expanded="false" aria-controls="audit-token-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-plus"></use></svg>New token
+                            </button>
                         </div>
+                    </div>
+                    <div class="card-body py-2 border-bottom text-secondary small">
+                        For a SIEM that collects: <span class="mono">GET /api/audit/events?after=&lt;seq&gt;</span> with
+                        <span class="mono">Authorization: Bearer &lt;token&gt;</span>
                     </div>
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter" id="audit-tokens">
@@ -191,7 +219,8 @@
                             </tbody>
                         </table>
                     </div>
-                    <div class="card-body border-top" th:if="${isAdmin}">
+                    <div class="collapse" id="audit-token-panel" th:if="${isAdmin}">
+                    <div class="card-body border-top">
                         <form id="audit-token-form" class="row g-2 align-items-end">
                             <div class="col-12 col-md-4">
                                 <label class="form-label" for="audit-token-name">Name</label>
@@ -203,16 +232,16 @@
                                     <svg class="icon me-1"><use href="#icon-key"></use></svg>Create token
                                 </button>
                             </div>
-                            <div class="col-12">
-                                <span class="text-secondary small" id="audit-token-message"></span>
-                            </div>
                         </form>
-                        <div class="alert alert-warning mt-3 d-none" id="audit-token-created" role="alert">
-                            <div class="mb-2">Copy this token now. It is not shown again.</div>
-                            <div class="input-group">
-                                <input type="text" class="form-control mono" id="audit-token-secret" readonly>
-                                <button type="button" class="btn" id="audit-token-copy">Copy</button>
-                            </div>
+                    </div>
+                    </div>
+                    <!--/* Outside the folded form, so the token stays on screen once made. */-->
+                    <div class="alert alert-warning m-3 d-none" id="audit-token-created" role="alert" th:if="${isAdmin}">
+                        <div class="mb-2">Copy this token now. It is not shown again.</div>
+                        <div class="input-group">
+                            <label class="visually-hidden" for="audit-token-secret">New SIEM API token</label>
+                            <input type="text" class="form-control mono" id="audit-token-secret" readonly>
+                            <button type="button" class="btn" id="audit-token-copy">Copy</button>
                         </div>
                     </div>
                 </div>
