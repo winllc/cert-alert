@@ -1,0 +1,346 @@
+package com.winllc.certalert.pqc;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.winllc.certalert.audit.AuditQuery;
+import com.winllc.certalert.audit.AuditStore;
+import com.winllc.certalert.domain.CachedCertificate;
+import com.winllc.certalert.domain.DirectoryServer;
+import com.winllc.certalert.domain.PqcReadiness;
+import com.winllc.certalert.repository.CachedCertificateRepository;
+import com.winllc.certalert.repository.DirectoryServerRepository;
+import com.winllc.certalert.service.DirectorySyncService;
+import com.winllc.certalert.support.EmbeddedDirectory;
+import com.winllc.certalert.support.TestCertificates;
+import jakarta.persistence.EntityManager;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.WebApplicationContext;
+
+/**
+ * The module end to end: a directory publishing an ML-DSA certificate and RSA ones is swept,
+ * every certificate comes out classified, and the page, the API, the drill-down table, the
+ * exports, the detail page's section and the policy all answer from that.
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+class PqcModuleTest {
+
+    private static EmbeddedDirectory directory;
+    private static byte[] mlDsa;
+    private static byte[] rsa;
+    private static byte[] weak;
+
+    @Autowired
+    private WebApplicationContext context;
+
+    @Autowired
+    private DirectorySyncService syncService;
+
+    @Autowired
+    private DirectoryServerRepository servers;
+
+    @Autowired
+    private com.winllc.certalert.repository.DirectoryUserRepository users;
+
+    @Autowired
+    private CachedCertificateRepository certificates;
+
+    @Autowired
+    private PqcClassificationService classification;
+
+    @Autowired
+    private PqcPolicyService policies;
+
+    @Autowired
+    private PqcSnapshotRepository snapshots;
+
+    @Autowired
+    private AuditStore audit;
+
+    @Autowired
+    private PqcEndpointTestService endpointTests;
+
+    @Autowired
+    private PqcEndpointTestRepository endpointResults;
+
+    @Autowired
+    private EntityManager entityManager;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    private MockMvc mockMvc;
+
+    @BeforeAll
+    static void startDirectory() throws Exception {
+        java.security.Security.addProvider(new BouncyCastleProvider());
+        KeyPairGenerator mlDsaKeys = KeyPairGenerator.getInstance("ML-DSA-65", BouncyCastleProvider.PROVIDER_NAME);
+        KeyPair mlDsaPair = mlDsaKeys.generateKeyPair();
+        mlDsa = TestCertificates.der("pq01.example.gov", "ML-DSA-65", mlDsaPair);
+        rsa = TestCertificates.der("rsa01.example.gov", "SHA256withRSA", null);
+        weak = TestCertificates.der("weak01.example.gov", "SHA256withRSA", TestCertificates.keyPair("RSA", 1024));
+
+        directory = new EmbeddedDirectory();
+        directory.addServer("pq01", "https://pq01.example.gov", new String[] {"alice@example.gov"}, mlDsa);
+        directory.addServer("rsa01", "https://rsa01.example.gov", new String[] {"alice@example.gov"}, rsa);
+        directory.addServer("weak01", "https://weak01.example.gov", new String[] {"alice@example.gov"}, weak);
+    }
+
+    @AfterAll
+    static void stopDirectory() {
+        directory.close();
+    }
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.ldap.urls", () -> directory.url());
+        registry.add("spring.ldap.base", () -> EmbeddedDirectory.BASE_DN);
+        registry.add("cert-alert.ldap.user.search-base", () -> "ou=people");
+        registry.add("cert-alert.ldap.server.search-base", () -> "ou=servers");
+    }
+
+    @BeforeEach
+    void sweep() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(SecurityMockMvcConfigurers.springSecurity())
+                .build();
+        policies.forget();
+        // Whatever other tests left in the shared database goes, so the counts are these three.
+        servers.deleteAll();
+        users.deleteAll();
+        syncService.syncServers();
+    }
+
+    private CachedCertificate certificateOf(String fingerprint) {
+        return certificates.findByFingerprint(fingerprint).getFirst();
+    }
+
+    private Long serverId(String cn) {
+        return servers.findByDn("cn=" + cn + ",ou=servers," + EmbeddedDirectory.BASE_DN).map(DirectoryServer::getId).orElseThrow();
+    }
+
+    @Test
+    void theSweepClassifiesEveryCertificateItCaches() {
+        syncService.syncServers();
+        CachedCertificate pq = certificateOf(TestCertificates.sha256(mlDsa));
+        assertThat(pq.getKeyAlgorithmOid()).isEqualTo("2.16.840.1.101.3.4.3.18");
+        assertThat(pq.getSignatureAlgorithmOid()).isEqualTo("2.16.840.1.101.3.4.3.18");
+        assertThat(pq.getPqcReadiness()).isEqualTo(PqcReadiness.QUANTUM_SAFE);
+        assertThat(pq.getPqcKey()).isEqualTo("ML-DSA-65");
+
+        CachedCertificate classical = certificateOf(TestCertificates.sha256(rsa));
+        assertThat(classical.getKeyAlgorithmOid()).isEqualTo("1.2.840.113549.1.1.1");
+        assertThat(classical.getPqcReadiness()).isEqualTo(PqcReadiness.VULNERABLE);
+        assertThat(classical.getPqcMigrateBy()).isEqualTo(LocalDate.of(2030, 12, 31));
+        assertThat(classical.getPqcPolicy()).startsWith("nist-ir-8547@");
+
+        assertThat(certificateOf(TestCertificates.sha256(weak)).getPqcReadiness()).isEqualTo(PqcReadiness.NON_COMPLIANT);
+    }
+
+    @Test
+    void aSecondSweepOfAnUnchangedDirectoryWritesNoClassification() {
+        CachedCertificate before = certificateOf(TestCertificates.sha256(rsa));
+        syncService.syncServers();
+        CachedCertificate after = certificateOf(TestCertificates.sha256(rsa));
+        assertThat(after.getPqcClassifiedAt()).isEqualTo(before.getPqcClassifiedAt());
+    }
+
+    @Test
+    void theBackfillClassifiesWhatWasCachedBeforeAndRecordsTheDay() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> entityManager
+                .createQuery("update CachedCertificate c set c.pqcPolicy = null, c.pqcReadiness = null, "
+                        + "c.keyAlgorithmOid = null, c.signatureAlgorithmOid = null")
+                .executeUpdate());
+        assertThat(classification.staleCount()).isEqualTo(3);
+
+        PqcClassificationService.Run run = classification.reclassifyStale();
+        assertThat(run.examined()).isEqualTo(3);
+        assertThat(classification.staleCount()).isZero();
+        // From the cached names alone: the JDK or the provider named the ML-DSA key.
+        assertThat(certificateOf(TestCertificates.sha256(mlDsa)).getPqcReadiness()).isEqualTo(PqcReadiness.QUANTUM_SAFE);
+        assertThat(certificateOf(TestCertificates.sha256(rsa)).getPqcReadiness()).isEqualTo(PqcReadiness.VULNERABLE);
+
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        assertThat(snapshots.since("nist-ir-8547", today))
+                .anySatisfy(snapshot -> {
+                    assertThat(snapshot.getReadiness()).isEqualTo(PqcReadiness.QUANTUM_SAFE);
+                    assertThat(snapshot.getTotal()).isEqualTo(1);
+                });
+        // Nothing left to do: a second walk examines nothing.
+        assertThat(classification.reclassifyStale().examined()).isZero();
+        // The next sweep puts back the identifiers read from the certificates themselves.
+        syncService.syncServers();
+        assertThat(certificateOf(TestCertificates.sha256(mlDsa)).getKeyAlgorithmOid()).isEqualTo("2.16.840.1.101.3.4.3.18");
+    }
+
+    @Test
+    void thePageReportsTheClassesTheMilestonesAndTheSources() throws Exception {
+        String page = mockMvc.perform(get("/pqc").with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page)
+                .contains("<h1 class=\"page-title\">Post-quantum</h1>")
+                .contains("Quantum-safe", "Quantum-vulnerable", "Non-compliant")
+                .contains("Quantum-vulnerable algorithms deprecated (after 2030)", "2030-12-31")
+                .contains("https://doi.org/10.6028/NIST.IR.8547")
+                .contains("ML-DSA-65")
+                .contains("id=\"pqc-table\"")
+                // A reader is not offered the policy form.
+                .doesNotContain("id=\"pqc-policy-form\"");
+    }
+
+    @Test
+    void theSummaryApiCountsByClass() throws Exception {
+        mockMvc.perform(get("/api/v1/pqc/summary").with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.byReadiness.QUANTUM_SAFE").value(1))
+                .andExpect(jsonPath("$.byReadiness.VULNERABLE").value(1))
+                .andExpect(jsonPath("$.byReadiness.NON_COMPLIANT").value(1))
+                .andExpect(jsonPath("$.policy.framework").value("nist-ir-8547"))
+                .andExpect(jsonPath("$.milestones[?(@.id == 'deprecated')].due").value(1))
+                .andExpect(jsonPath("$.entities.servers[0].name").value("weak01"));
+    }
+
+    @Test
+    void theInventoryFiltersByClassAndDueDate() throws Exception {
+        mockMvc.perform(get("/api/v1/certificates").param("pqc", "QUANTUM_SAFE").with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].pqcKey").value("ML-DSA-65"));
+        mockMvc.perform(get("/api/v1/certificates").param("pqcDueBy", "2030-12-31").with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].pqcReadiness").value("VULNERABLE"));
+    }
+
+    @Test
+    void theDrillDownTableIsServedByTheDatabase() throws Exception {
+        String body = "{\"draw\":1,\"start\":0,\"length\":10,\"search\":{\"value\":\"\",\"regex\":false},"
+                + "\"order\":[{\"column\":1,\"dir\":\"asc\"}],\"columns\":["
+                + "{\"data\":\"holder\",\"name\":\"\",\"searchable\":false,\"orderable\":false,\"search\":{\"value\":\"\",\"regex\":false}},"
+                + "{\"data\":\"subjectDn\",\"name\":\"\",\"searchable\":true,\"orderable\":true,\"search\":{\"value\":\"\",\"regex\":false}},"
+                + "{\"data\":\"pqcKey\",\"name\":\"\",\"searchable\":true,\"orderable\":true,\"search\":{\"value\":\"\",\"regex\":false}}]}";
+        mockMvc.perform(post("/api/v1/datatables/pqc/certificates").param("pqc", "VULNERABLE", "NON_COMPLIANT")
+                        .with(user("reader").roles("USER")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recordsFiltered").value(2))
+                .andExpect(jsonPath("$.data[0].holder").value("rsa01"));
+    }
+
+    @Test
+    void theInventoryAndEntityExportsAreFiles() throws Exception {
+        String inventory = mockMvc.perform(post("/api/v1/pqc/export/certificates").param("format", "csv")
+                        .with(user("reader").roles("USER")).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("text/csv;charset=UTF-8"))
+                .andReturn().getResponse().getContentAsString();
+        List<String> lines = inventory.lines().toList();
+        assertThat(inventory).contains("Holder type,Holder,Holder DN", "Post-quantum readiness", "Public key OID");
+        assertThat(lines.stream().filter(line -> line.contains("example.gov")).count()).isEqualTo(3);
+        assertThat(inventory).contains("2.16.840.1.101.3.4.3.18", "Quantum-safe");
+
+        String entities = mockMvc.perform(post("/api/v1/pqc/export/entities").param("format", "xlsx")
+                        .with(user("reader").roles("USER")).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(com.winllc.certalert.export.CertificateExport.XLSX_CONTENT_TYPE))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(entities).isNotEmpty();
+    }
+
+    @Test
+    void theServerPageHasAPostQuantumSection() throws Exception {
+        String page = mockMvc.perform(get("/servers/" + serverId("rsa01")).with(user("admin").roles("USER", "ADMIN")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("id=\"pqc-readiness\"", "id=\"pqc-endpoint\"", "Quantum-vulnerable", "RSA 2048", "2030-12-31")
+                .contains("This server's endpoint has not been tested yet.");
+    }
+
+    @Test
+    void theDemosStatedTlsResultsAreJudgedLikeLiveOnes() throws Exception {
+        endpointResults.deleteAll();
+        new com.winllc.certalert.demo.DemoPqcEndpointTests(servers, endpointTests, endpointResults, policies, transactionManager)
+                .seed();
+        assertThat(endpointResults.findAll())
+                .hasSize(2)
+                .allSatisfy(test -> assertThat(test.getTestedBy()).contains("not a live test"))
+                .anySatisfy(test -> {
+                    // Hybrid key exchange, preferred, and an ML-DSA certificate: a pass.
+                    assertThat(test.getHost()).isEqualTo("pq01.example.gov");
+                    assertThat(test.getOutcome()).isEqualTo(PqcEndpointTest.Outcome.PASS);
+                })
+                .anySatisfy(test -> assertThat(test.getOutcome()).isEqualTo(PqcEndpointTest.Outcome.FAIL));
+        mockMvc.perform(get("/api/v1/servers/" + serverId("pq01") + "/pqc-tests").with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].outcome").value("PASS"))
+                .andExpect(jsonPath("$[0].groupsSupported[0]").exists());
+        String page = mockMvc.perform(get("/pqc").with(user("reader").roles("USER")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("pq01.example.gov:443");
+        endpointResults.deleteAll();
+    }
+
+    @Test
+    void anAdministratorChoosesTheFrameworkAndEveryCertificateIsClassifiedAgain() throws Exception {
+        mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("reader").roles("USER")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"framework\":\"cnsa-2.0-web\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"framework\":\"nowhere\"}"))
+                .andExpect(status().isBadRequest());
+        try {
+            mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"framework\":\"cnsa-2.0-web\",\"overrides\":{\"exclusive\":\"2032-12-31\"}}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.policy.framework").value("cnsa-2.0-web"))
+                    .andExpect(jsonPath("$.policy.milestones[?(@.id == 'exclusive')].date").value("2032-12-31"))
+                    .andExpect(jsonPath("$.reclassification.statusUrl").exists());
+            assertThat(audit.search(new AuditQuery(null, null, null, "settings.changed", null, null, null, null, null, null), 0, 10).getContent())
+                    .anySatisfy(event -> assertThat(event.getLine()).contains("cnsa-2.0-web"));
+
+            // The run started in the background; the walk is the same one, run here to be sure.
+            classification.reclassifyStale();
+            CachedCertificate rsa3072less = certificateOf(TestCertificates.sha256(rsa));
+            assertThat(rsa3072less.getPqcReadiness()).isEqualTo(PqcReadiness.NON_COMPLIANT);
+            CachedCertificate pq = certificateOf(TestCertificates.sha256(mlDsa));
+            assertThat(pq.getPqcReadiness()).isEqualTo(PqcReadiness.HYBRID);
+            assertThat(pq.getPqcMigrateBy()).isEqualTo(LocalDate.of(2032, 12, 31));
+        } finally {
+            mockMvc.perform(delete("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf()))
+                    .andExpect(status().isOk());
+            classification.reclassifyStale();
+        }
+        assertThat(certificateOf(TestCertificates.sha256(mlDsa)).getPqcReadiness()).isEqualTo(PqcReadiness.QUANTUM_SAFE);
+    }
+}

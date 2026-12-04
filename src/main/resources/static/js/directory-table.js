@@ -285,11 +285,20 @@
         return isNaN(parsed.getTime()) ? null : Math.floor((parsed.getTime() - Date.now()) / MS_PER_DAY);
     }
 
+    /**
+     * A certificate state. What needs attention - expiring, expired - is a tinted badge;
+     * what does not - valid, or no certificate at all - is quiet text with a dot, so a table
+     * of mostly healthy entries does not shout on every row. The words say the state either
+     * way; colour only helps.
+     */
     function statusBadge(status) {
         var key = status || 'NONE';
         var label = key.replace('_', ' ').toLowerCase();
-        return '<span class="badge ' + (STATUS_BADGE[key] || 'bg-secondary-lt') + '">'
-            + escapeHtml(label.charAt(0).toUpperCase() + label.slice(1)) + '</span>';
+        var text = escapeHtml(label.charAt(0).toUpperCase() + label.slice(1));
+        if (key === 'VALID' || key === 'NONE') {
+            return '<span class="status-quiet status-' + key.toLowerCase() + '">' + text + '</span>';
+        }
+        return '<span class="badge ' + (STATUS_BADGE[key] || 'bg-secondary-lt') + '">' + text + '</span>';
     }
 
     /** Expiry date plus how long is left, which is what people actually scan the column for. */
@@ -434,20 +443,21 @@
 
     /** Renders the cached details of one certificate as a definition-style block. */
     function certificateBlock(certificate) {
+        // What is read most first - state, names, validity, key and use, revocation - and the
+        // identifiers and algorithms after, as on a details page.
         var rows = [
             ['Status', statusBadge(certificate.status)],
             ['Subject', text(certificate.subjectDn)],
             ['Issuer', text(certificate.issuerDn)],
-            ['Serial', '<span class="mono">' + text(certificate.serialNumber) + '</span>'],
-            ['Valid from', text(formatDate(certificate.notBefore))],
-            ['Valid to', expiryCell(certificate.notAfter)],
+            ['Valid', text(formatDate(certificate.notBefore)) + ' to ' + expiryCell(certificate.notAfter)],
             ['Key', text([certificate.keyAlgorithm, certificate.keySize ? certificate.keySize + ' bit' : null]
                 .filter(Boolean).join(' '))],
             ['Use', useCell(certificate)],
+            ['SANs', sanCell(certificate)],
             ['Revocation', revocationCell(certificate)],
+            ['Serial', '<span class="mono">' + text(certificate.serialNumber) + '</span>'],
             ['Signature', text(certificate.signatureAlgorithm)],
             ['Hash', text(certificate.hashAlgorithm)],
-            ['SANs', sanCell(certificate)],
             ['SHA-256', '<span class="mono">' + text(certificate.sha256Fingerprint) + '</span>']
         ];
         var body = rows.map(function (row) {
@@ -491,11 +501,16 @@
      * @param config.detailPrefix  HTML to put at the top of the expanded row
      * @param config.detailSuffix  HTML to put at the bottom of it
      * @param config.onDetailShown called once that row is in the document, to wire it up
+     * @param config.searchInput   the page's own search box, in its filter bar, in place of
+     *                             the one DataTables would draw above the table
+     * @param config.columnChooser where to put the column chooser; columns with
+     *                             visible: false start hidden and can be switched on
+     * @param config.chooserId     the table's name for the chooser's stored choice
      */
     function initTable(config) {
         var $table = $(config.selector);
 
-        var table = $table.DataTable({
+        var options = {
             serverSide: true,
             processing: true,
             deferRender: true,
@@ -532,7 +547,18 @@
                 searchPlaceholder: 'Search all columns',
                 lengthMenu: '_MENU_ per page'
             }
-        });
+        };
+        // With a search box of the page's own in the filter bar, nothing sits above the
+        // table; the page size goes below it, beside the pages it sizes.
+        if (config.searchInput) {
+            options.layout = {
+                topStart: null,
+                topEnd: null,
+                bottomStart: 'info',
+                bottomEnd: ['pageLength', 'paging']
+            };
+        }
+        var table = $table.DataTable(options);
 
         // ':visIdx' rather than a bare index: a hidden column leaves no footer cell, so
         // the DOM position of an input is its visible index, not its column index.
@@ -596,6 +622,19 @@
                         .show();
                 });
         });
+
+        if (config.searchInput) {
+            config.searchInput.addEventListener('input', debounce(function () {
+                if (table.search() !== config.searchInput.value) {
+                    table.search(config.searchInput.value).draw();
+                }
+            }, 400));
+        }
+
+        if (config.columnChooser && window.CertAlert.ColumnChooser) {
+            window.CertAlert.ColumnChooser.forDataTable(table, config.columns, config.columnChooser,
+                config.chooserId || $table.attr('id'));
+        }
 
         tables.push({table: table, endpoint: config.endpoint, statsUrl: config.statsUrl});
 

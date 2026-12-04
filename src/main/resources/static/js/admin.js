@@ -205,7 +205,8 @@
                 $('#attribute-definitions').html(result.length
                     ? result.map(row).join('')
                     : '<tr><td colspan="6" class="text-secondary">'
-                        + 'Nothing defined yet. What is added here becomes a field on every server.'
+                        + 'Nothing defined yet. What is added here becomes a field on every server'
+                        + ($('#attribute-add').length ? ': press Add an attribute to define one.' : '.')
                         + '</td></tr>');
             })
             .fail(function (xhr) {
@@ -240,7 +241,18 @@
         }
     }
 
+    /**
+     * The form is folded away until wanted; editing an attribute opens it, through its own
+     * button so that the button's aria-expanded says so.
+     */
+    function openForm() {
+        if (!$('#attribute-form-panel').hasClass('show')) {
+            $('#attribute-add').trigger('click');
+        }
+    }
+
     function edit(attribute) {
+        openForm();
         $('#attribute-id').val(attribute.id);
         $('#attribute-ldap').val(attribute.ldapAttribute);
         $('#attribute-name').val(attribute.name);

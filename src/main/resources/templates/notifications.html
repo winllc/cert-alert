@@ -13,32 +13,13 @@
             <div class="container-xl">
                 <div class="row g-2 align-items-center">
                     <div class="col">
-                        <div class="page-pretitle">IC Full Service Directory</div>
                         <h1 class="page-title">Notifications</h1>
                         <div class="text-secondary mt-1">
                             Certificates you are the point of contact for, and what has happened to them
                         </div>
-                        <!--/* Under the description rather than beside the buttons: what a run
-                               reports is a sentence, and a sentence in a button list squeezes
-                               the heading off the page. */-->
-                        <div id="notifications-digest-status" class="text-secondary small mt-1"></div>
                     </div>
                     <div class="col-auto ms-auto">
                         <div class="btn-list align-items-center">
-                            <!--/* What the round-up would do, without doing it: who hears from
-                                   it and what the message says, with nothing sent and nothing
-                                   written down. */-->
-                            <button type="button" id="notifications-dry-run" class="btn"
-                                    th:if="${isAdmin and @licensing.isEnabled('notifications')}">
-                                <svg class="icon"><use href="#icon-certificate"></use></svg>
-                                Dry run
-                            </button>
-                            <!--/* The round-up runs on a schedule; this is for seeing it work. */-->
-                            <button type="button" id="notifications-digest" class="btn"
-                                    th:if="${isAdmin and @licensing.isEnabled('notifications')}">
-                                <svg class="icon"><use href="#icon-refresh"></use></svg>
-                                Run the expiry round-up
-                            </button>
                             <button type="button" id="notifications-read-all" class="btn btn-primary">
                                 Mark all read
                             </button>
@@ -50,47 +31,6 @@
 
         <div class="page-body">
             <div class="container-xl">
-                <!--/*
-                  How far ahead the round-up looks. Everybody sees what it is set to,
-                  because it is what decides whether they hear about a certificate in time;
-                  administrators can change it.
-                */-->
-                <div class="card mb-3" id="notification-settings" th:data-editable="${isAdmin}">
-                    <div class="card-body">
-                        <div class="row g-3 align-items-end">
-                            <div class="col-auto">
-                                <label class="form-label" for="notification-lead-days">
-                                    Email the round-up this many days before expiry
-                                </label>
-                                <div class="input-group" style="max-width: 16rem;">
-                                    <input type="number" class="form-control" id="notification-lead-days"
-                                           min="1" max="365" step="1" th:disabled="${!isAdmin}">
-                                    <span class="input-group-text">days</span>
-                                    <button type="button" class="btn btn-primary" id="notification-lead-save"
-                                            th:if="${isAdmin}">Save</button>
-                                </div>
-                            </div>
-                            <div class="col">
-                                <div class="text-secondary small" id="notification-lead-status"></div>
-                                <div class="text-secondary small">
-                                    A certificate is reported once it comes inside this many days of expiring, and
-                                    every day after until it is renewed. It decides the round-up only; the page
-                                    reports a certificate crossing into a bad state whatever this says.
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!--/* Filled in by a dry run, and empty until one is asked for. */-->
-                <div class="card mb-3 d-none" id="dry-run-card">
-                    <div class="card-header">
-                        <h2 class="card-title">What the round-up would send</h2>
-                        <div class="card-actions text-secondary small" id="dry-run-summary"></div>
-                    </div>
-                    <div class="card-body" id="dry-run-messages"></div>
-                </div>
-
                 <div class="card">
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter">
@@ -115,6 +55,69 @@
                         <button type="button" class="btn btn-sm" id="notifications-next" disabled>Next</button>
                         <span class="text-secondary small" id="notifications-range"></span>
                     </div>
+                </div>
+
+                <!--/*
+                  How far ahead the round-up looks. Everybody sees what it is set to,
+                  because it is what decides whether they hear about a certificate in time;
+                  administrators can change it.
+                */-->
+                <div class="card mb-3 mt-3" id="notification-settings" th:data-editable="${isAdmin}">
+                    <!--/* The round-up in one place: when it looks ahead to, and, for
+                           administrators, the controls that run it now. */-->
+                    <div class="card-header">
+                        <h2 class="card-title">Expiry round-up</h2>
+                        <div class="card-actions btn-list" th:if="${isAdmin and @licensing.isEnabled('notifications')}">
+                            <!--/* What the round-up would do, without doing it: who hears from
+                                   it and what the message says, with nothing sent and nothing
+                                   written down. */-->
+                            <button type="button" id="notifications-dry-run" class="btn btn-sm">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-certificate"></use></svg>
+                                Dry run
+                            </button>
+                            <!--/* The round-up runs on a schedule; this is for seeing it work. */-->
+                            <button type="button" id="notifications-digest" class="btn btn-sm">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+                                Run it now
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3 align-items-end">
+                            <div class="col-auto">
+                                <label class="form-label" for="notification-lead-days">
+                                    Email the round-up this many days before expiry
+                                </label>
+                                <div class="input-group" style="max-width: 16rem;">
+                                    <input type="number" class="form-control" id="notification-lead-days"
+                                           min="1" max="365" step="1" th:disabled="${!isAdmin}">
+                                    <span class="input-group-text">days</span>
+                                    <button type="button" class="btn" id="notification-lead-save"
+                                            th:if="${isAdmin}">Save</button>
+                                </div>
+                            </div>
+                            <div class="col">
+                                <div class="text-secondary small" id="notification-lead-status"></div>
+                                <div class="text-secondary small">
+                                    A certificate is reported once it comes inside this many days of expiring, and
+                                    every day after until it is renewed. It decides the round-up only; the page
+                                    reports a certificate crossing into a bad state whatever this says.
+                                </div>
+                            </div>
+                        </div>
+                        <!--/* What a run of the round-up reports: a sentence, under the
+                               controls that started it rather than squeezed beside them. */-->
+                        <div id="notifications-digest-status" class="text-secondary small mt-2" role="status"></div>
+                    </div>
+                </div>
+
+                <!--/* Filled in by a dry run, and empty until one is asked for. */-->
+                <div class="card mb-3 d-none" id="dry-run-card">
+                    <div class="card-header">
+                        <h2 class="card-title">What the round-up would send</h2>
+                        <div class="card-actions text-secondary small" id="dry-run-summary"></div>
+                    </div>
+                    <div class="card-body" id="dry-run-messages"></div>
                 </div>
 
                 <p class="text-secondary mt-3 small">

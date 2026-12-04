@@ -13,6 +13,7 @@ import com.winllc.certalert.domain.OwnerType;
 import com.winllc.certalert.domain.Severity;
 import com.winllc.certalert.ldap.LdapProperties;
 import com.winllc.certalert.license.Licensing;
+import com.winllc.certalert.pqc.PqcClassificationService;
 import com.winllc.certalert.ldap.LdapServerEntry;
 import com.winllc.certalert.ldap.LdapUserEntry;
 import com.winllc.certalert.ldap.ServerField;
@@ -65,6 +66,9 @@ public class DirectoryPersistenceService {
     @PersistenceContext
     private EntityManager entityManager;
 
+    /** Classifies what a sweep touches, so the post-quantum report never waits for a separate pass. */
+    private final PqcClassificationService pqcClassification;
+
     public DirectoryPersistenceService(
             DirectoryUserRepository userRepository,
             DirectoryServerRepository serverRepository,
@@ -75,7 +79,8 @@ public class DirectoryPersistenceService {
             ServerContactRepository contactRepository,
             UserEmailAliasRepository aliasRepository,
             AuditService auditService,
-            Licensing licensing) {
+            Licensing licensing,
+            PqcClassificationService pqcClassification) {
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
         this.certificateParser = certificateParser;
@@ -86,6 +91,7 @@ public class DirectoryPersistenceService {
         this.aliasRepository = aliasRepository;
         this.auditService = auditService;
         this.licensing = licensing;
+        this.pqcClassification = pqcClassification;
     }
 
     @Transactional
@@ -446,7 +452,13 @@ public class DirectoryPersistenceService {
                 certificate = candidate.getValue();
                 add.accept(certificate);
                 cached++;
+            } else {
+                // Cached before the algorithm identifiers were kept: this parse has them.
+                certificate.adoptAlgorithmIds(candidate.getValue());
             }
+            // Under the policy in force; a certificate already classified under it is not
+            // written to, so an unchanged directory still costs no writes.
+            pqcClassification.classify(certificate);
 
             // A certificate that arrived with an entry nobody had seen before is what the
             // entry is, not something that changed about it; the discovery covers it.

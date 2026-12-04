@@ -238,7 +238,7 @@ class DemoModeTest {
 
     @Test
     void everyOtherPageIsOpenToAnybodySignedIn() throws Exception {
-        for (String page : new String[] {"/users", "/servers", "/projects", "/metrics", "/notifications"}) {
+        for (String page : new String[] {"/users", "/servers", "/projects", "/metrics", "/notifications", "/pqc"}) {
             mockMvc.perform(get(page).session(reader)).andExpect(status().isOk());
         }
     }
@@ -270,6 +270,17 @@ class DemoModeTest {
                         .with(csrf())
                         .param("format", "csv"))
                 .andExpect(status().isOk());
+        // The Post-quantum page's table and exports, the same.
+        mockMvc.perform(post("/api/v1/datatables/pqc/certificates")
+                        .session(reader)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(table("subjectDn")))
+                .andExpect(status().isOk());
+        for (String export : new String[] {"/api/v1/pqc/export/certificates", "/api/v1/pqc/export/entities"}) {
+            mockMvc.perform(post(export).session(reader).with(csrf()).param("format", "csv"))
+                    .andExpect(status().isOk());
+        }
     }
 
     // --- nothing changeable, for anybody --------------------------------------------------
@@ -288,6 +299,11 @@ class DemoModeTest {
                     .andExpect(status().isForbidden());
             mockMvc.perform(post("/api/v1/revocation/check").session(session).with(csrf()))
                     .andExpect(status().isForbidden());
+            // A post-quantum TLS test connects out, and choosing the policy is a write.
+            mockMvc.perform(post("/api/v1/servers/1/pqc-test").session(session).with(csrf()))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(delete("/api/v1/admin/pqc/policy").session(session).with(csrf()))
+                    .andExpect(status().isForbidden());
             mockMvc.perform(post("/api/v1/notifications/digest").session(session).with(csrf()))
                     .andExpect(status().isForbidden());
             mockMvc.perform(post("/api/v1/projects")
@@ -305,6 +321,46 @@ class DemoModeTest {
             mockMvc.perform(delete("/api/v1/projects/1").session(session).with(csrf()))
                     .andExpect(status().isForbidden());
         }
+    }
+
+    /**
+     * The email templates in a demo: read and previewed - a preview renders a draft and keeps
+     * nothing - and never saved, reverted, reset or sent, by anybody. A reader does not see
+     * them at all, as outside a demo.
+     */
+    @Test
+    void theEmailTemplatesAreReadAndPreviewedAndNeverChanged() throws Exception {
+        String api = "/api/v1/admin/email-templates";
+        mockMvc.perform(get("/admin/email-templates").session(admin))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("read-only demo")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("id=\"template-save\""))));
+        mockMvc.perform(get(api).session(admin)).andExpect(status().isOk());
+        mockMvc.perform(post(api + "/expiring-user/preview").session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"text\": \"Hello [(${digest.recipientName})]\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value("Hello Alice Archer"));
+
+        mockMvc.perform(put(api + "/expiring-user").session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"html\": \"<p>x</p>\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.detail").value(DemoSecurityConfig.REFUSAL));
+        mockMvc.perform(delete(api + "/expiring-user").session(admin).with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(api + "/expiring-user/versions/1/revert").session(admin).with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(api + "/expiring-user/test").session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/admin/email-templates").session(reader)).andExpect(status().isForbidden());
+        mockMvc.perform(get(api).session(reader)).andExpect(status().isForbidden());
+        mockMvc.perform(post(api + "/expiring-user/preview").session(reader).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
     }
 
     /**

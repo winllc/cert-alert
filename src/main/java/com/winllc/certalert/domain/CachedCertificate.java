@@ -45,7 +45,8 @@ import java.util.stream.Collectors;
             // For reporting on what the directory is signing with: which entries are still
             // on a weak digest, and which on an undersized key.
             @Index(name = "idx_cached_certificate_hash_algorithm", columnList = "hash_algorithm"),
-            @Index(name = "idx_cached_certificate_key", columnList = "key_algorithm, key_size")
+            @Index(name = "idx_cached_certificate_key", columnList = "key_algorithm, key_size"),
+            @Index(name = "idx_cached_certificate_pqc_readiness", columnList = "pqc_readiness")
         })
 public class CachedCertificate {
 
@@ -200,6 +201,56 @@ public class CachedCertificate {
 
     @Column(name = "cached_at", nullable = false)
     private Instant cachedAt;
+
+    /**
+     * The subjectPublicKeyInfo algorithm's OID and the signature algorithm's, as the
+     * certificate carries them: what the post-quantum classification is decided from. The
+     * names above are the provider's, which for an algorithm it does not know is the OID
+     * anyway. Null for what was cached before they were kept, until a sweep sees it again.
+     */
+    @Column(name = "key_algorithm_oid", length = 64)
+    private String keyAlgorithmOid;
+
+    @Column(name = "signature_algorithm_oid", length = 64)
+    private String signatureAlgorithmOid;
+
+    /**
+     * Its post-quantum standing under the policy named in {@link #pqcPolicy}, and why. Stored
+     * rather than worked out on the way to a page, because the tables filter and count by it.
+     * Null until it has been classified.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "pqc_readiness", length = 16)
+    private PqcReadiness pqcReadiness;
+
+    /** The key as reports group it: {@code RSA 2048}, {@code ML-DSA-65}. */
+    @Column(name = "pqc_key", length = 100)
+    private String pqcKey;
+
+    /** The signature's family or parameter set: {@code RSA}, {@code ML-DSA-87}. */
+    @Column(name = "pqc_signature", length = 100)
+    private String pqcSignature;
+
+    @Column(name = "pqc_reason", length = 500)
+    private String pqcReason;
+
+    /** The next date the policy sets for moving off what it is on; null when none is due. */
+    @Column(name = "pqc_migrate_by")
+    private java.time.LocalDate pqcMigrateBy;
+
+    /** Which of the policy's milestones that date, or its non-compliance, comes from. */
+    @Column(name = "pqc_milestone", length = 64)
+    private String pqcMilestone;
+
+    /**
+     * The policy it was classified under, down to the dates that have passed (see
+     * {@code PqcPolicy.key}): one that differs from the current policy's is out of date.
+     */
+    @Column(name = "pqc_policy", length = 80)
+    private String pqcPolicy;
+
+    @Column(name = "pqc_classified_at")
+    private Instant pqcClassifiedAt;
 
     protected CachedCertificate() {
         // for JPA
@@ -501,6 +552,105 @@ public class CachedCertificate {
 
     public CertificateStatus getStatus() {
         return status;
+    }
+
+    /** Records the algorithm identifiers, read from the certificate. */
+    public void describeAlgorithmIds(String keyAlgorithmOid, String signatureAlgorithmOid) {
+        this.keyAlgorithmOid = truncate(keyAlgorithmOid, 64);
+        this.signatureAlgorithmOid = truncate(signatureAlgorithmOid, 64);
+    }
+
+    /**
+     * Takes the identifiers from a fresh parse of the same certificate, where this row was
+     * cached before they were kept. Nothing else is taken: the row is the same certificate.
+     */
+    public void adoptAlgorithmIds(CachedCertificate parsed) {
+        if (keyAlgorithmOid == null && parsed.keyAlgorithmOid != null) {
+            this.keyAlgorithmOid = parsed.keyAlgorithmOid;
+        }
+        if (signatureAlgorithmOid == null && parsed.signatureAlgorithmOid != null) {
+            this.signatureAlgorithmOid = parsed.signatureAlgorithmOid;
+        }
+    }
+
+    public String getKeyAlgorithmOid() {
+        return keyAlgorithmOid;
+    }
+
+    public String getSignatureAlgorithmOid() {
+        return signatureAlgorithmOid;
+    }
+
+    /**
+     * Records its post-quantum standing.
+     *
+     * @return whether anything changed - so a sweep over an unchanged directory, under an
+     *     unchanged policy, still writes nothing
+     */
+    public boolean classifyPostQuantum(
+            PqcReadiness readiness,
+            String key,
+            String signature,
+            String reason,
+            java.time.LocalDate migrateBy,
+            String milestone,
+            String policy,
+            Instant now) {
+        String keyLabel = truncate(key, 100);
+        String signatureLabel = truncate(signature, 100);
+        String why = truncate(reason, 500);
+        String milestoneId = truncate(milestone, 64);
+        String policyKey = truncate(policy, 80);
+        boolean changed = readiness != pqcReadiness
+                || !java.util.Objects.equals(keyLabel, pqcKey)
+                || !java.util.Objects.equals(signatureLabel, pqcSignature)
+                || !java.util.Objects.equals(why, pqcReason)
+                || !java.util.Objects.equals(migrateBy, pqcMigrateBy)
+                || !java.util.Objects.equals(milestoneId, pqcMilestone)
+                || !java.util.Objects.equals(policyKey, pqcPolicy);
+        if (changed) {
+            this.pqcReadiness = readiness;
+            this.pqcKey = keyLabel;
+            this.pqcSignature = signatureLabel;
+            this.pqcReason = why;
+            this.pqcMigrateBy = migrateBy;
+            this.pqcMilestone = milestoneId;
+            this.pqcPolicy = policyKey;
+            this.pqcClassifiedAt = now;
+        }
+        return changed;
+    }
+
+    public PqcReadiness getPqcReadiness() {
+        return pqcReadiness;
+    }
+
+    public String getPqcKey() {
+        return pqcKey;
+    }
+
+    public String getPqcSignature() {
+        return pqcSignature;
+    }
+
+    public String getPqcReason() {
+        return pqcReason;
+    }
+
+    public java.time.LocalDate getPqcMigrateBy() {
+        return pqcMigrateBy;
+    }
+
+    public String getPqcMilestone() {
+        return pqcMilestone;
+    }
+
+    public String getPqcPolicy() {
+        return pqcPolicy;
+    }
+
+    public Instant getPqcClassifiedAt() {
+        return pqcClassifiedAt;
     }
 
     public Instant getCachedAt() {

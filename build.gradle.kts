@@ -71,8 +71,11 @@ dependencies {
     // OpenSAML 5.2.3 and the Shibboleth libraries under it reference Bouncy Castle and bring
     // 1.84, which has CVE-2026-8763 (critical) and CVE-2026-13506 (high). Pinned here, and named
     // outright so all three are in the boot jar whatever the transitive metadata says.
-    runtimeOnly("org.bouncycastle:bcprov-jdk18on:$bouncyCastle")
-    runtimeOnly("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
+    // The post-quantum module reads them directly as well: bcprov names the ML-DSA, SLH-DSA,
+    // ML-KEM and composite OIDs a certificate's classification is decided by, and generates the
+    // ML-KEM key shares the endpoint test offers; bcpkix mints the demo's ML-DSA certificates.
+    implementation("org.bouncycastle:bcprov-jdk18on:$bouncyCastle")
+    implementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
     runtimeOnly("org.bouncycastle:bcutil-jdk18on:$bouncyCastle")
     constraints {
         listOf("bcprov", "bcpkix", "bcutil").forEach { module ->
@@ -136,8 +139,13 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform {
-        // The accessibility scan needs Node and a browser; it has a task of its own, below.
-        if (name == "a11yTest") includeTags("a11y") else excludeTags("a11y")
+        // The accessibility scan needs Node and a browser, and the benchmark seeds an estate
+        // of fifty thousand certificates; each has a task of its own, below.
+        when (name) {
+            "a11yTest" -> includeTags("a11y")
+            "benchmark" -> includeTags("benchmark")
+            else -> excludeTags("a11y", "benchmark")
+        }
     }
     // Gradle's default for a test JVM is 512MB. The run keeps up to eight application
     // contexts (src/test/resources/spring.properties), about 300MB live at the most, and G1
@@ -157,5 +165,20 @@ val a11yTest by tasks.registering(Test::class) {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     outputs.dir(layout.buildDirectory.dir("reports/a11y"))
+    outputs.upToDateWhen { false }
+}
+
+// How long the expiry round-up takes over a large estate, and how many queries it asks
+// (DigestBenchmarkTest). Not part of `check`. Results in build/benchmark/digest.txt;
+// -Pprofile adds a flight recording, build/benchmark/digest.jfr.
+val benchmark by tasks.registering(Test::class) {
+    description = "Times the expiry round-up over a large estate"
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    maxHeapSize = "2g"
+    if (project.hasProperty("profile")) {
+        jvmArgs("-XX:StartFlightRecording=filename=build/benchmark/digest.jfr,settings=profile")
+    }
     outputs.upToDateWhen { false }
 }

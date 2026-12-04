@@ -22,10 +22,6 @@
                     </div>
                     <div class="col-auto ms-auto">
                         <div class="btn-list align-items-center">
-                            <span class="badge"
-                                  th:with="badges=${ {'VALID':'bg-green-lt','EXPIRING_SOON':'bg-yellow-lt','EXPIRED':'bg-red-lt','NONE':'bg-secondary-lt'} }"
-                                  th:classappend="${badges.get(server.certificateStatus.name())}"
-                                  th:text="${#strings.capitalize(#strings.replace(#strings.toLowerCase(server.certificateStatus.name()), '_', ' '))}">Valid</span>
                             <!--/* Only an http or https address is a link: the value is the directory's free text,
                                  and any other scheme must not become one. It is shown as text below. */-->
                             <th:block th:with="openUrl=${server.serverUrl == null ? '' : #strings.trim(server.serverUrl)},
@@ -42,13 +38,101 @@
             </div>
         </div>
 
+        <!--/*
+          What the page is about first - the state of the certificates, then the
+          certificates - then who answers for them and what the server is serving, and the
+          directory's record of it last. A section added here takes a card of its own
+          (class "card mb-3") in that order.
+        */-->
         <div class="page-body">
             <div class="container-xl">
-                <div class="row row-cards">
-                    <div class="col-12 col-lg-6">
-                        <div class="card">
-                            <div class="card-header"><h2 class="card-title">IC Non-Person Entity</h2></div>
-                            <div class="card-body cert-detail p-3">
+                <div th:replace="~{fragments/detail :: summary(${server})}"></div>
+
+                <div th:replace="~{fragments/detail :: certificates(${certificates})}"></div>
+                <div th:replace="~{fragments/pqc :: serverReadiness(${server.id})}"></div>
+
+                <div class="row row-cards mb-3"
+                     th:with="withProjects=${!#lists.isEmpty(projects) and @licensing.shows('projects')}">
+                    <!--/* The same editor as the expanded row on the servers table: the
+                           directory's serverPOC read-only beside the contacts managed here. */-->
+                    <div class="col-12" th:classappend="${withProjects} ? 'col-lg-8'">
+                        <div class="card h-100">
+                            <div class="card-header"><h2 class="card-title">Points of contact</h2></div>
+                            <div class="card-body">
+                                <div class="contacts contacts-standalone" th:attr="data-server-id=${server.id}">
+                                    <div class="text-secondary">Loading contacts…</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <!--/* What this entry is for, which the directory has no way to say. */-->
+                    <div class="col-12 col-lg-4" th:if="${withProjects}">
+                        <div class="card h-100">
+                            <div class="card-header"><h2 class="card-title">Projects</h2></div>
+                            <div class="card-body">
+                                <a class="badge bg-green-lt me-1" th:each="project : ${projects}"
+                                   th:href="@{/projects/{id}(id=${project.id})}" th:text="${project.name}">Project</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!--/* What the server is actually serving, as against what the directory
+                       says it has. The two drift apart in one direction: a renewal recorded
+                       and never installed reads as healthy everywhere else on this page.
+                       Only shown to somebody who may run it - it opens a connection from
+                       here to there - and only where the entry says where "there" is. */-->
+                <div class="card mb-3" id="endpoint-probe" th:if="${mayProbe}"
+                     th:attr="data-server-id=${server.id},data-port=${probePort}">
+                    <div class="card-header">
+                        <h2 class="card-title">Endpoint</h2>
+                        <div class="card-actions">
+                            <div class="input-group input-group-flat input-group-sm w-auto">
+                                <label class="input-group-text" for="probe-port">Port</label>
+                                <input type="number" class="form-control probe-port" id="probe-port" min="1" max="65535"
+                                       th:value="${probePort}" style="width: 6rem">
+                                <button class="btn btn-sm ms-2 probe-run" type="button">
+                                    <svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+                                    Check
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="probe-idle text-secondary">
+                            Opens a TLS connection and reads the certificate the server presents, then compares
+                            it with the most recently issued one the directory publishes.
+                        </div>
+                        <div class="probe-result"></div>
+                    </div>
+                </div>
+
+                <div th:replace="~{fragments/pqc :: serverEndpointTest(${server.id}, ${probePort}, ${mayProbe})}"></div>
+
+                <!--/* Attributes of the directory entry that an administrator made editable
+                       here. The values are read from the entry and written back to it.
+                       Nothing is defined until somebody defines it, so the card hides
+                       itself rather than sitting there saying nothing. */-->
+                <div class="card mb-3 d-none" id="server-attributes" th:attr="data-server-id=${server.id}">
+                    <div class="card-header">
+                        <h2 class="card-title">Directory attributes</h2>
+                        <div class="card-actions text-secondary small">
+                            Read from this entry; changes are written to the directory
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="attribute-message-top"></div>
+                        <div class="attribute-list"></div>
+                    </div>
+                </div>
+
+                <!--/* The directory's record, as it was read: one card, two columns. */-->
+                <div class="card mb-3" id="directory-entry">
+                    <div class="card-header"><h2 class="card-title">Directory entry</h2></div>
+                    <div class="card-body cert-detail p-3">
+                        <div class="row g-3">
+                            <div class="col-12 col-lg-6">
+                                <h3 class="entry-heading">IC Non-Person Entity</h3>
                                 <table>
                                     <tr th:replace="~{fragments/detail :: attribute('Common name', ${server.commonName})}"></tr>
                                     <tr th:replace="~{fragments/detail :: attribute('uid', ${server.uid})}"></tr>
@@ -61,13 +145,8 @@
                                     <tr th:replace="~{fragments/detail :: attribute('Employee type', ${server.employeeType})}"></tr>
                                 </table>
                             </div>
-                        </div>
-                    </div>
-
-                    <div class="col-12 col-lg-6">
-                        <div class="card">
-                            <div class="card-header"><h2 class="card-title">Organization</h2></div>
-                            <div class="card-body cert-detail p-3">
+                            <div class="col-12 col-lg-6">
+                                <h3 class="entry-heading">Organization</h3>
                                 <table>
                                     <tr th:replace="~{fragments/detail :: attribute('Duty organization', ${server.dutyOrganization})}"></tr>
                                     <tr th:replace="~{fragments/detail :: attribute('Duty sub-organization', ${server.dutySubOrganization})}"></tr>
@@ -92,74 +171,6 @@
                     </div>
                 </div>
 
-                <!--/* The same editor as the expanded row on the servers table: the
-                       directory's serverPOC read-only beside the contacts managed here. */-->
-                <div class="card mt-3">
-                    <div class="card-header"><h2 class="card-title">Points of contact</h2></div>
-                    <div class="card-body">
-                        <div class="contacts contacts-standalone" th:attr="data-server-id=${server.id}">
-                            <div class="text-secondary">Loading contacts…</div>
-                        </div>
-                    </div>
-                </div>
-
-
-                <!--/* Attributes of the directory entry that an administrator made editable
-                       here. The values are read from the entry and written back to it.
-                       Nothing is defined until somebody defines it, so the card hides
-                       itself rather than sitting there saying nothing. */-->
-                <div class="card mt-3 d-none" id="server-attributes" th:attr="data-server-id=${server.id}">
-                    <div class="card-header">
-                        <h2 class="card-title">Directory attributes</h2>
-                        <div class="card-actions text-secondary small">
-                            Read from this entry; changes are written to the directory
-                        </div>
-                    </div>
-                    <div class="card-body">
-                        <div class="attribute-message-top"></div>
-                        <div class="attribute-list"></div>
-                    </div>
-                </div>
-
-                <!--/* What this entry is for, which the directory has no way to say. */-->
-                <div class="card mt-3" th:if="${!#lists.isEmpty(projects) and @licensing.shows('projects')}">
-                    <div class="card-header"><h2 class="card-title">Projects</h2></div>
-                    <div class="card-body">
-                        <a class="badge bg-green-lt me-1" th:each="project : ${projects}"
-                           th:href="@{/projects/{id}(id=${project.id})}" th:text="${project.name}">Project</a>
-                    </div>
-                </div>
-                <!--/* What the server is actually serving, as against what the directory
-                       says it has. The two drift apart in one direction: a renewal recorded
-                       and never installed reads as healthy everywhere else on this page.
-                       Only shown to somebody who may run it - it opens a connection from
-                       here to there - and only where the entry says where "there" is. */-->
-                <div class="card mt-3" id="endpoint-probe" th:if="${mayProbe}"
-                     th:attr="data-server-id=${server.id},data-port=${probePort}">
-                    <div class="card-header">
-                        <h2 class="card-title">Endpoint</h2>
-                        <div class="card-actions">
-                            <div class="input-group input-group-flat w-auto">
-                                <label class="input-group-text" for="probe-port">Port</label>
-                                <input type="number" class="form-control probe-port" id="probe-port" min="1" max="65535"
-                                       th:value="${probePort}" style="width: 7rem">
-                                <button class="btn btn-primary ms-2 probe-run" type="button">
-                                    <svg class="icon"><use href="#icon-refresh"></use></svg>
-                                    Check
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="card-body">
-                        <div class="probe-idle text-secondary">
-                            Opens a TLS connection and reads the certificate the server presents, then compares
-                            it with the most recently issued one the directory publishes.
-                        </div>
-                        <div class="probe-result"></div>
-                    </div>
-                </div>
-
-                <div th:replace="~{fragments/detail :: certificates(${certificates})}"></div>
                 <div th:replace="~{fragments/detail :: audit('SERVER', ${server.id})}"></div>
             </div>
         </div>

@@ -127,6 +127,17 @@ final class CertificateSpecifications {
                     parts.add(builder.like(root.get("riskFlags"), "%" + risk.name() + "%"));
                 }
             }
+            // Post-quantum readiness is part of risk analysis, and goes with its license.
+            if (risksShown && filter.pqc() != null && !filter.pqc().isEmpty()) {
+                parts.add(root.get("pqcReadiness").in(filter.pqc()));
+            }
+            List<String> pqcKeys = lowered(filter.pqcKey());
+            if (risksShown && !pqcKeys.isEmpty()) {
+                parts.add(builder.lower(root.get("pqcKey")).in(pqcKeys));
+            }
+            if (risksShown && filter.pqcDueBy() != null) {
+                parts.add(builder.lessThanOrEqualTo(root.get("pqcMigrateBy"), filter.pqcDueBy()));
+            }
             if (filter.serverId() != null) {
                 parts.add(builder.equal(root.get("server").get("id"), filter.serverId()));
             }

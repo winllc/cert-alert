@@ -76,7 +76,9 @@
                         + esc(token.lastUsedFrom) + '</span>' : '<span class="text-secondary">never</span>') + '</td>'
                     + '<td><span class="badge ' + badge + '">' + esc(token.state) + '</span></td>'
                     + '<td class="text-end">' + revoke + '</td></tr>';
-            }).join('') : '<tr><td colspan="8" class="text-secondary">No API tokens yet</td></tr>');
+            }).join('') : '<tr><td colspan="8" class="text-secondary">No API tokens yet.'
+                + ($('#api-token-new').length ? ' Press New API token to let another system read CertAlert.' : '')
+                + '</td></tr>');
         }).fail(function (xhr) {
             say('#api-token-message', xhr);
         });
@@ -117,7 +119,9 @@
                     + '<td class="mono">' + esc(endpoint.secretPrefix) + '&hellip;</td>'
                     + '<td><span class="badge ' + (endpoint.enabled ? 'bg-green-lt">enabled' : 'bg-secondary-lt">disabled')
                     + '</span></td><td class="text-end text-nowrap">' + actions + '</td></tr>';
-            }).join('') : '<tr><td colspan="7" class="text-secondary">No webhooks yet</td></tr>');
+            }).join('') : '<tr><td colspan="7" class="text-secondary">No webhooks yet.'
+                + ($('#webhook-new').length ? ' Press New webhook to have CertAlert tell another system when something happens.' : '')
+                + '</td></tr>');
         }).fail(function (xhr) {
             say('#webhook-message', xhr);
         });

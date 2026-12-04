@@ -89,7 +89,7 @@
                         + '</tr>';
                 });
                 $('#audit-log tbody').html(rows.length ? rows.join('')
-                    : '<tr><td colspan="7" class="text-secondary">No events match</td></tr>');
+                    : '<tr><td colspan="7" class="text-secondary">No events match. Take a filter off above, or press Clear in Filters.</td></tr>');
                 var first = result.totalElements === 0 ? 0 : page * PAGE_SIZE + 1;
                 var last = page * PAGE_SIZE + result.content.length;
                 $('#audit-page-info').text(first.toLocaleString() + '–' + last.toLocaleString() + ' of '
@@ -192,7 +192,9 @@
                         + '<td>' + when(token.createdAt) + ' <span class="text-secondary small">' + esc(token.createdBy) + '</span></td>'
                         + '<td>' + (token.lastUsedAt ? when(token.lastUsedAt) : '<span class="text-secondary">never</span>') + '</td>'
                         + '<td>' + status + '</td><td class="text-end">' + revoke + '</td></tr>';
-                }).join('') : '<tr><td colspan="6" class="text-secondary">No tokens yet</td></tr>');
+                }).join('') : '<tr><td colspan="6" class="text-secondary">No tokens yet.'
+                    + ($('#audit-token-new').length ? ' Press New token to make one for a SIEM to collect with.' : '')
+                    + '</td></tr>');
             })
             .fail(function (xhr) {
                 CertAlert.handleUnauthorized(xhr);
@@ -210,15 +212,43 @@
         if (!document.getElementById('audit-log')) {
             return;
         }
+        var form = document.getElementById('audit-filters');
+        // What is applied, as chips, drawn when the filters are applied. The text search
+        // sits in the bar outside the panel (form="audit-filters") and is its own box.
+        var chips = CertAlert.FilterPanel.attach({
+            panel: document.getElementById('filter-panel'),
+            chips: document.getElementById('applied-filters'),
+            count: document.getElementById('filter-count'),
+            toggle: document.getElementById('filters-toggle'),
+            controls: function () {
+                return Array.prototype.filter.call(form.elements, function (element) {
+                    return element.tagName === 'INPUT' || element.tagName === 'SELECT';
+                });
+            },
+            live: false,
+            apply: function () {
+                $(form).trigger('submit');
+            }
+        });
         $('#audit-filters').on('submit', function (event) {
             event.preventDefault();
             page = 0;
+            chips.render();
             load();
         }).on('reset', function () {
             window.setTimeout(function () {
                 page = 0;
+                chips.render();
                 load();
             }, 0);
+        });
+        var searchTimer = null;
+        $('#f-q').on('input', function () {
+            window.clearTimeout(searchTimer);
+            searchTimer = window.setTimeout(function () {
+                page = 0;
+                load();
+            }, 400);
         });
         $('#audit-prev').on('click', function (event) {
             event.preventDefault();

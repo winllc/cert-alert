@@ -37,10 +37,12 @@ const PAGES = [
   ['Certificates', '/certificates'],
   ['Projects', '/projects'],
   ['Metrics', '/metrics'],
+  ['Post-quantum', '/pqc'],
   ['Notifications', '/notifications'],
   ['Administration', '/admin'],
   ['Audit log', '/admin/audit'],
   ['Integrations', '/admin/integrations'],
+  ['Email templates', '/admin/email-templates'],
   ['License', '/admin/license'],
   ['Not found', '/no-such-page'],
 ];
@@ -54,13 +56,17 @@ async function settle(page) {
   await page.waitForTimeout(300);
 }
 
-async function scan(page, name, path) {
+async function scan(page, name, path, exclude = []) {
   try {
     if (path) {
       await page.goto(base + path, { waitUntil: 'domcontentloaded' });
     }
     await settle(page);
-    const analysis = await new AxeBuilder({ page }).withTags([...TAGS, ADVISORY]).analyze();
+    const builder = new AxeBuilder({ page }).withTags([...TAGS, ADVISORY]);
+    for (const selector of exclude) {
+      builder.exclude(selector);
+    }
+    const analysis = await builder.analyze();
     const violations = analysis.violations.map((v) => ({
       id: v.id,
       impact: v.impact,
@@ -114,6 +120,8 @@ try {
     ['Person', '/users', /\/users\/\d+$/],
     ['Server', '/servers', /\/servers\/\d+$/],
     ['Project', '/projects', /\/projects\/\d+$/],
+    // A server with a post-quantum TLS result on it: the Post-quantum page links them.
+    ['Server, post-quantum TLS result', '/pqc', /\/servers\/\d+#pqc-endpoint$/],
   ]) {
     await page.goto(base + list, { waitUntil: 'domcontentloaded' });
     await settle(page);
@@ -124,6 +132,48 @@ try {
     } else {
       console.log(`skip ${name}: no link found on ${list}`);
     }
+  }
+
+  // The Post-quantum page with what it folds away opened: the filters, the sources and the
+  // policy form, which axe cannot see while they are collapsed.
+  await page.goto(base + '/pqc', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  for (const selector of ['#pqc-filters-toggle', 'button[aria-controls="pqc-sources"]', 'button[aria-controls="pqc-policy-panel"]']) {
+    const toggle = await page.$(selector);
+    if (toggle) {
+      await toggle.click();
+    }
+  }
+  await page.waitForTimeout(400);
+  await scan(page, 'Post-quantum, folded parts opened', null);
+
+  // The email templates with a message previewed: the editor, the preview's facts, the
+  // rendered message in its frame and the plain text, which are hidden until asked for.
+  await page.goto(base + '/admin/email-templates', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  const openButton = page.locator('button.template-open').first();
+  await openButton.waitFor({ timeout: 10000 }).catch(() => {});
+  if (await openButton.count()) {
+    await openButton.click();
+    await page.waitForSelector('#template-editor:not(.d-none)', { timeout: 10000 }).catch(() => {});
+    await page.click('#template-preview');
+    await page.waitForSelector('#template-preview-card:not(.d-none)', { timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    // The message's frame is sandboxed with nothing allowed, scripts included, so axe cannot
+    // run inside it (and waits on it for ever): the page is scanned without it, and the
+    // message on a page of its own.
+    await scan(page, 'Email templates, a message previewed', null, ['#preview-html']);
+    const message = await page.$eval('#preview-html', (frame) => frame.srcdoc).catch(() => '');
+    if (message) {
+      const messagePage = await context.newPage();
+      await messagePage.setContent(message, { waitUntil: 'domcontentloaded' });
+      await scan(messagePage, 'Email templates, the previewed message itself', null);
+      await messagePage.close();
+    } else {
+      console.log('skip Email templates, the previewed message itself: nothing was previewed');
+    }
+  } else {
+    console.log('skip Email templates, a message previewed: no template to open');
   }
 
   // Keyboard: a search table's row opens with Enter on its button, says so, and the certificate

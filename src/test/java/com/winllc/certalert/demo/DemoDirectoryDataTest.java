@@ -207,6 +207,29 @@ class DemoDirectoryDataTest {
         assertThat(names).anyMatch(name -> name.startsWith("*."));
     }
 
+    /**
+     * Three servers already publish post-quantum certificates - ML-DSA-65 under an ML-DSA
+     * authority, ML-DSA-44 under the RSA one, and a composite - so the Post-quantum page has
+     * every class to show. Read by OID, which is what the classification reads.
+     */
+    @Test
+    void threeServersPublishPostQuantumCertificates() {
+        List<String[]> found = new ArrayList<>();
+        for (X509Certificate certificate : certificatesOf(servers())) {
+            String key = org.bouncycastle.asn1.x509.SubjectPublicKeyInfo.getInstance(certificate.getPublicKey().getEncoded())
+                    .getAlgorithm().getAlgorithm().getId();
+            found.add(new String[] {key, certificate.getSigAlgOID()});
+        }
+        assertThat(found)
+                // ML-DSA-65, self-consistent: signed by ML-DSA-65.
+                .anySatisfy(pair -> assertThat(pair).containsExactly("2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.18"))
+                // ML-DSA-44 under sha256WithRSAEncryption.
+                .anySatisfy(pair -> assertThat(pair).containsExactly("2.16.840.1.101.3.4.3.17", "1.2.840.113549.1.1.11"))
+                // id-MLDSA65-ECDSA-P256-SHA512 (RFC 10073), signed by ML-DSA-65.
+                .anySatisfy(pair -> assertThat(pair).containsExactly("1.3.6.1.5.5.7.6.45", "2.16.840.1.101.3.4.3.18"));
+        assertThat(found).filteredOn(pair -> pair[0].equals("1.2.840.113549.1.1.1")).hasSizeGreaterThan(found.size() / 2);
+    }
+
     /** The same seed is the same demo, so a restart is not a different directory. */
     @Test
     void theSameSeedGeneratesTheSameDirectory() {

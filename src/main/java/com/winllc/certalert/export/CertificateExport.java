@@ -67,7 +67,8 @@ public class CertificateExport {
             "Owner type", "Owner", "Owner DN", "Owner email", "Points of contact", "Subject DN", "Issuer DN",
             "Serial number", "SHA-256 fingerprint", "Not before (UTC)", "Not after (UTC)", "Days until expiry",
             "Status", "Key algorithm", "Key size", "Signature algorithm", "Hash algorithm",
-            "Subject alternative names", "Use", "Revocation", "Revoked at (UTC)", "Risks");
+            "Subject alternative names", "Use", "Revocation", "Revoked at (UTC)", "Risks",
+            "Post-quantum readiness", "Post-quantum migrate by");
 
     private static final DateTimeFormatter FILE_STAMP =
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
@@ -149,6 +150,8 @@ public class CertificateExport {
                 TableWriter.text(row.use()),
                 TableWriter.text(row.revocationStatus()),
                 TableWriter.time(row.revokedAt()),
-                TableWriter.text(row.risks().isEmpty() ? null : String.join(" ", row.risks())));
+                TableWriter.text(row.risks().isEmpty() ? null : String.join(" ", row.risks())),
+                TableWriter.text(row.pqcReadiness()),
+                TableWriter.text(row.pqcMigrateBy() == null ? null : row.pqcMigrateBy().toString()));
     }
 }

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<!--/* A certificate's post-quantum class, drawn as every status here is: what needs attention
+       (non-compliant, quantum-vulnerable, unknown) a tinted badge, what does not (quantum-safe,
+       hybrid) quiet text with a dot. The label is always written, so colour is never the only
+       thing that says it. */-->
+<span th:fragment="badge(readiness)"
+      th:class="${readiness != null} ? ${readiness.style()} : 'badge bg-secondary-lt'"
+      th:title="${readiness != null} ? ${readiness.description()} : 'Not yet classified under the policy in force'"
+      th:text="${readiness != null} ? ${readiness.label()} : 'Not classified'">Quantum-vulnerable</span>
+
+<!--/* The same, from the class's name. */-->
+<th:block th:fragment="badgeNamed(name)" th:with="readiness=${@pqcViews.readiness(name)}">
+    <span th:class="${readiness != null} ? ${readiness.style()} : 'badge bg-secondary-lt'"
+          th:text="${readiness != null} ? ${readiness.label()} : 'Not classified'">Quantum-vulnerable</span>
+</th:block>
+
+<!--/* A value's verification status, where it is anything but verified. */-->
+<span th:fragment="status(label)" th:if="${label != null and label != 'Verified'}" class="badge ms-1"
+      th:classappend="${label == 'Draft'} ? 'bg-azure-lt' : 'bg-orange-lt'"
+      th:title="${label == 'Draft'} ? 'Read in a draft: it can still change' : 'Could not be confirmed against its authoritative source'"
+      th:text="${#strings.toLowerCase(label)}">unverified</span>
+
+<!--/* A value's verification status, verified included: verified is quiet. */-->
+<span th:fragment="statusAlways(label)"
+      th:class="${label == 'Verified'} ? 'status-quiet status-valid' : (${label == 'Draft'} ? 'badge bg-azure-lt' : 'badge bg-orange-lt')"
+      th:text="${label}">Verified</span>
+
+<!--/* One check of an endpoint test: a pass is quiet, a note quieter, the rest badges. */-->
+<span th:fragment="check(outcome)"
+      th:class="${outcome.name() == 'PASS'} ? 'status-quiet status-valid' : (${outcome.name() == 'INFO'} ? 'status-quiet'
+                : (${outcome.name() == 'FAIL'} ? 'badge bg-red-lt' : 'badge bg-yellow-lt'))"
+      th:text="${outcome.label()}">Pass</span>
+
+<!--/* The classes an entry's certificates fall into, worst first, only the ones it has. */-->
+<div th:fragment="counts(section)" class="d-flex flex-wrap gap-3 align-items-center">
+    <th:block th:each="readiness : ${@pqcViews.classes()}"
+              th:with="count=${section.byReadiness().get(readiness.name())}">
+        <span th:if="${count != null and count > 0}" th:class="${readiness.style()}"
+              th:text="${readiness.label()} + ': ' + ${count}">Quantum-vulnerable: 2</span>
+    </th:block>
+    <span th:if="${section.byReadiness().get('UNCLASSIFIED') != null and section.byReadiness().get('UNCLASSIFIED') > 0}"
+          class="status-quiet" th:text="'Not yet classified: ' + ${section.byReadiness().get('UNCLASSIFIED')}">Not yet classified: 1</span>
+    <span th:if="${section.total() == 0}" class="text-secondary">No certificates.</span>
+</div>
+
+<!--/* The certificates' classes, one row each, with the reason. */-->
+<div th:fragment="certificateTable(section)" class="table-responsive" th:unless="${#lists.isEmpty(section.certificates())}">
+    <table class="table card-table table-vcenter">
+        <caption class="visually-hidden">Each certificate's post-quantum class and why</caption>
+        <thead>
+        <tr>
+            <th scope="col">Certificate</th>
+            <th scope="col">Class</th>
+            <th scope="col">Key</th>
+            <th scope="col">Signature</th>
+            <th scope="col">Migrate by</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="certificate : ${section.certificates()}">
+            <th scope="row" class="fw-normal small">
+                <span class="text-break" th:text="${certificate.subjectDn()}">CN=web01</span>
+                <div class="text-secondary" th:if="${certificate.reason() != null}" th:text="${certificate.reason()}">Why</div>
+            </th>
+            <td><span th:class="${certificate.readinessStyle()}" th:text="${certificate.readinessLabel()}">Class</span></td>
+            <td class="mono small" th:text="${certificate.key()}">RSA 2048</td>
+            <td class="mono small" th:text="${certificate.signature()}">RSA</td>
+            <td class="text-nowrap small" th:text="${certificate.migrateBy()}">2030-12-31</td>
+        </tr>
+        </tbody>
+    </table>
+</div>
+
+<!--/* One endpoint test: what it came to, then each check with its outcome written out and why,
+       and the groups and the chain behind a button. */-->
+<div th:fragment="endpointTest(test)">
+    <div class="card-body">
+        <p class="mb-2 d-flex flex-wrap align-items-center gap-2">
+            <span th:class="${test.outcomeStyle()}" th:text="${test.outcomeLabel()}">Partial</span>
+            <span class="mono" th:text="${test.host()} + ':' + ${test.port()}">host:443</span>
+            <span class="text-secondary small"
+                  th:text="'tested ' + ${#strings.substring(test.testedAt(), 0, 16).replace('T', ' ')} + ' UTC'
+                           + (${test.testedBy() != null} ? ' by ' + ${test.testedBy()} : '')">tested</span>
+        </p>
+        <p class="small mb-0" th:text="${test.summary()}">Summary</p>
+    </div>
+    <div class="table-responsive" th:unless="${#lists.isEmpty(test.checks())}">
+        <table class="table card-table table-vcenter">
+            <caption class="visually-hidden">Each check of the endpoint test, its outcome and why</caption>
+            <thead>
+            <tr><th scope="col">Check</th><th scope="col">Outcome</th><th scope="col">Why</th></tr>
+            </thead>
+            <tbody>
+            <tr th:each="check : ${test.checks()}">
+                <th scope="row" class="fw-normal text-nowrap" th:text="${check.label()}">TLS 1.3</th>
+                <td><span th:replace="~{fragments/pqc :: check(${check.outcome()})}"></span></td>
+                <td class="small" th:text="${check.explanation()}">Why</td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+    <th:block th:if="${!#lists.isEmpty(test.groupsSupported()) or !#lists.isEmpty(test.groupsRefused()) or !#lists.isEmpty(test.chain())}">
+        <div class="card-body border-top py-2">
+            <button type="button" class="btn btn-link cert-more-toggle" data-bs-toggle="collapse"
+                    data-bs-target="#pqc-test-details" aria-expanded="false" aria-controls="pqc-test-details">
+                Groups and served chain
+            </button>
+            <div class="collapse small" id="pqc-test-details">
+                <div class="mt-2" th:if="${!#lists.isEmpty(test.groupsSupported()) or !#lists.isEmpty(test.groupsRefused())}">
+                    <span class="fw-bold">Groups offered alone:</span>
+                    <span th:each="group : ${test.groupsSupported()}" class="me-2 status-quiet status-valid" th:text="${group} + ' accepted'">X25519MLKEM768</span>
+                    <span th:each="group : ${test.groupsRefused()}" class="me-2 status-quiet" th:text="${group} + ' refused'">MLKEM1024</span>
+                </div>
+                <div class="mt-2" th:if="${!#lists.isEmpty(test.chain())}">
+                    <span class="fw-bold">Served chain</span> (subject | key | signature | class):
+                    <ol class="mb-0">
+                        <li class="mono text-break" th:each="entry : ${test.chain()}" th:text="${entry}">CN=web01 | RSA 2048 | RSA | VULNERABLE</li>
+                    </ol>
+                </div>
+            </div>
+        </div>
+    </th:block>
+</div>
+
+<!--/* A server's post-quantum readiness: its certificates, by class, and why. Its own card,
+       after the certificates. */-->
+<th:block th:fragment="serverReadiness(serverId)" th:with="pqc=${@pqcViews.server(serverId)}">
+    <div th:if="${pqc != null}" class="card mb-3" id="pqc-readiness" aria-labelledby="pqc-readiness-title" role="region">
+        <div class="card-header">
+            <h2 class="card-title" id="pqc-readiness-title">Post-quantum readiness</h2>
+            <div class="card-actions">
+                <a class="btn btn-sm" th:href="@{/pqc} + '?' + ${pqc.filter()} + '#pqc-certificates'">On the Post-quantum page</a>
+            </div>
+        </div>
+        <div class="card-body" th:classappend="${#lists.isEmpty(pqc.certificates())} ? '' : 'border-bottom'">
+            <div th:replace="~{fragments/pqc :: counts(${pqc})}"></div>
+        </div>
+        <div th:replace="~{fragments/pqc :: certificateTable(${pqc})}"></div>
+    </div>
+</th:block>
+
+<!--/* A server's post-quantum TLS test: run from here, by whoever may run the endpoint
+       probe, and the latest result with the earlier ones behind a button. Its own card,
+       after the endpoint card. */-->
+<th:block th:fragment="serverEndpointTest(serverId, port, mayProbe)"
+          th:with="pqc=${@pqcViews.server(serverId)}, tests=${pqc != null} ? ${pqc.endpointTests()} : null">
+    <div th:if="${pqc != null and @pqcViews.showsTests() and (mayProbe or !#lists.isEmpty(tests))}"
+         class="card mb-3 pqc-test" id="pqc-endpoint" role="region" aria-labelledby="pqc-endpoint-title"
+         th:attr="data-server-id=${serverId}">
+        <div class="card-header">
+            <h2 class="card-title" id="pqc-endpoint-title">Post-quantum TLS</h2>
+            <!--/* Running one opens connections from here to the server, so it is offered to
+                   the people the endpoint probe is offered to. */-->
+            <div class="card-actions" th:if="${mayProbe}">
+                <div class="input-group input-group-flat input-group-sm w-auto">
+                    <label class="input-group-text" for="pqc-test-port">Port</label>
+                    <input type="number" class="form-control pqc-test-port" id="pqc-test-port" min="1" max="65535"
+                           th:value="${port}" style="width: 6rem">
+                    <button class="btn btn-sm ms-2 pqc-test-run" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+                        Test
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div class="card-body border-bottom pqc-test-status-row" th:if="${mayProbe}">
+            <div class="text-secondary small">
+                Sends a few TLS ClientHellos - classical, each ML-KEM group on its own, post-quantum first - and reads
+                only the server's first reply to each; then reads the certificate chain it serves.
+            </div>
+            <div class="pqc-test-status mt-2" role="status" aria-live="polite"></div>
+        </div>
+        <div class="card-body" th:if="${#lists.isEmpty(tests)}">
+            <p class="text-secondary mb-0">This server's endpoint has not been tested yet.</p>
+        </div>
+        <th:block th:unless="${#lists.isEmpty(tests)}">
+            <div th:replace="~{fragments/pqc :: endpointTest(${tests[0]})}"></div>
+            <div class="card-body border-top py-2" th:if="${#lists.size(tests) > 1}">
+                <button type="button" class="btn btn-link cert-more-toggle" data-bs-toggle="collapse"
+                        data-bs-target="#pqc-earlier-tests" aria-expanded="false" aria-controls="pqc-earlier-tests"
+                        th:text="'Earlier tests (' + ${#lists.size(tests) - 1} + ')'">Earlier tests</button>
+                <div class="collapse" id="pqc-earlier-tests">
+                    <div class="table-responsive mt-2">
+                        <table class="table table-sm table-vcenter mb-0">
+                            <caption class="visually-hidden">Earlier post-quantum TLS tests of this server</caption>
+                            <thead>
+                            <tr><th scope="col">Tested (UTC)</th><th scope="col">Result</th><th scope="col">Summary</th></tr>
+                            </thead>
+                            <tbody>
+                            <tr th:each="test, row : ${tests}" th:if="${row.index > 0}">
+                                <th scope="row" class="fw-normal text-nowrap small"
+                                    th:text="${#strings.substring(test.testedAt(), 0, 16).replace('T', ' ')}">2026-12-01</th>
+                                <td><span th:class="${test.outcomeStyle()}" th:text="${test.outcomeLabel()}">Pass</span></td>
+                                <td class="small" th:text="${test.summary()}">Summary</td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </th:block>
+        <script th:if="${mayProbe}" th:src="@{/js/pqc-section.js}" defer></script>
+    </div>
+</th:block>
+
+<!--/* A person's post-quantum readiness. */-->
+<th:block th:fragment="userSection(userId)" th:with="pqc=${@pqcViews.user(userId)}">
+    <div th:if="${pqc != null}" class="card mb-3" id="pqc-readiness" role="region" aria-labelledby="pqc-readiness-title">
+        <div class="card-header">
+            <h2 class="card-title" id="pqc-readiness-title">Post-quantum readiness</h2>
+            <div class="card-actions">
+                <a class="btn btn-sm" th:href="@{/pqc} + '?' + ${pqc.filter()} + '#pqc-certificates'">On the Post-quantum page</a>
+            </div>
+        </div>
+        <div class="card-body" th:classappend="${#lists.isEmpty(pqc.certificates())} ? '' : 'border-bottom'">
+            <div th:replace="~{fragments/pqc :: counts(${pqc})}"></div>
+        </div>
+        <div th:replace="~{fragments/pqc :: certificateTable(${pqc})}"></div>
+    </div>
+</th:block>
+
+<!--/* A project's: its servers' certificates and its members', by class. */-->
+<th:block th:fragment="projectSection(projectId)" th:with="pqc=${@pqcViews.project(projectId)}">
+    <div th:if="${pqc != null}" class="card mb-3" id="pqc-readiness" role="region" aria-labelledby="pqc-readiness-title">
+        <div class="card-header">
+            <h2 class="card-title" id="pqc-readiness-title">Post-quantum readiness</h2>
+            <span class="card-subtitle text-secondary ms-2 d-none d-lg-inline">Its servers' certificates and its members'</span>
+            <div class="card-actions">
+                <a class="btn btn-sm" th:href="@{/pqc} + '?' + ${pqc.filter()} + '#pqc-certificates'">On the Post-quantum page</a>
+            </div>
+        </div>
+        <div class="card-body">
+            <div th:replace="~{fragments/pqc :: counts(${pqc})}"></div>
+        </div>
+    </div>
+</th:block>
+
+</body>
+</html>

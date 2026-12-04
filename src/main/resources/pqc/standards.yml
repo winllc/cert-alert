@@ -1,0 +1,386 @@
+# The post-quantum standards CertAlert judges certificates and TLS endpoints against.
+#
+# Data, not code: every date, algorithm name, OID and TLS codepoint here was read from the
+# document named next to it, on the date given as `checked`. `status` says how far it can be
+# relied on:
+#
+#   verified    read in the authoritative source itself (NIST CSRC, the IANA registry, an
+#               RFC or the IETF datatracker), as published on the checked date
+#   draft       read in the source, but the source is a draft: the value can still change
+#   unverified  the authoritative source could not be read from where this file was written;
+#               the value is the one secondary sources consistently report, and must be
+#               confirmed against the source before it is relied on
+#
+# The application shows the status beside every value it uses. A deployment can replace this
+# file (cert-alert.pqc.standards-file) when guidance changes, without a new release; the
+# frameworks' dates can also be overridden from the Post-quantum page by an administrator.
+
+revision: "2026-12-03"
+
+sources:
+  nist-ir-8547:
+    title: "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, October 2026)"
+    url: "https://doi.org/10.6028/NIST.IR.8547"
+    document: "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
+    checked: "2026-12-03"
+    status: verified
+    note: "Final version, published 27 October 2026; supersedes the November 2024 initial public draft, whose dates differed (112-bit algorithms deprecated after 2030, all disallowed after 2035)."
+  nist-sp-800-57-1:
+    title: "NIST SP 800-57 Part 1 Rev. 5, Recommendation for Key Management, Table 2"
+    url: "https://doi.org/10.6028/NIST.SP.800-57pt1r5"
+    document: "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf"
+    checked: "2026-12-03"
+    status: verified
+  nist-csor:
+    title: "NIST Computer Security Objects Register, algorithm registration (last updated 9 September 2026)"
+    url: "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration"
+    checked: "2026-12-03"
+    status: verified
+  rfc9881:
+    title: "RFC 9881, Algorithm Identifiers for ML-DSA in X.509 (October 2025, Proposed Standard)"
+    url: "https://www.rfc-editor.org/rfc/rfc9881"
+    checked: "2026-12-03"
+    status: verified
+  rfc9909:
+    title: "RFC 9909, Algorithm Identifiers for SLH-DSA in X.509 (December 2025, Proposed Standard)"
+    url: "https://www.rfc-editor.org/rfc/rfc9909"
+    checked: "2026-12-03"
+    status: verified
+  rfc9935:
+    title: "RFC 9935, Algorithm Identifiers for ML-KEM in X.509 (March 2026, Proposed Standard)"
+    url: "https://www.rfc-editor.org/rfc/rfc9935"
+    checked: "2026-12-03"
+    status: verified
+  rfc10073:
+    title: "RFC 10073, Composite ML-DSA for Use in X.509 PKI (November 2026, Proposed Standard; was draft-ietf-lamps-pq-composite-sigs-19)"
+    url: "https://www.rfc-editor.org/rfc/rfc10073"
+    checked: "2026-12-03"
+    status: verified
+  iana-tls-groups:
+    title: "IANA TLS Supported Groups registry (last updated 5 November 2026)"
+    url: "https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-parameters-8"
+    checked: "2026-12-03"
+    status: verified
+  iana-tls-signature-schemes:
+    title: "IANA TLS SignatureScheme registry"
+    url: "https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-signaturescheme"
+    checked: "2026-12-03"
+    status: verified
+  rfc10024:
+    title: "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026, Proposed Standard; was draft-ietf-tls-ecdhe-mlkem-05)"
+    url: "https://www.rfc-editor.org/rfc/rfc10024"
+    checked: "2026-12-03"
+    status: verified
+  draft-ietf-tls-mlkem:
+    title: "draft-ietf-tls-mlkem-11, ML-KEM Post-Quantum Key Agreement for TLS 1.3 (in the RFC Editor queue, no RFC number yet)"
+    url: "https://datatracker.ietf.org/doc/draft-ietf-tls-mlkem/"
+    checked: "2026-12-03"
+    status: draft
+  draft-ietf-tls-mldsa:
+    title: "draft-ietf-tls-mldsa-06, ML-DSA in TLS 1.3 (codepoints registered, specification a draft)"
+    url: "https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/"
+    checked: "2026-12-03"
+    status: draft
+  rfc8446:
+    title: "RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3"
+    url: "https://www.rfc-editor.org/rfc/rfc8446"
+    checked: "2026-12-03"
+    status: verified
+  nsa-cnsa-2.0:
+    title: "NSA, Announcing the Commercial National Security Algorithm Suite 2.0 (CSA, updated May 2025) and the CNSA 2.0 FAQ (v2.2)"
+    url: "https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF"
+    also: "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF"
+    checked: "2026-12-03"
+    status: unverified
+    note: "media.defense.gov and nsa.gov refused every request from the environment this file was written in (HTTP 403), so the NSA documents could not be read. The dates and algorithms below are the ones search-engine extracts of those documents and secondary sources (Entrust, Wikipedia) consistently give. Confirm them against the NSA documents before relying on them."
+  draft-becker-cnsa2-tls-profile:
+    title: "draft-becker-cnsa2-tls-profile-06, CNSA 2.0 profile for TLS 1.3 (Independent Submission, not IETF-endorsed; sent to the RFC Editor)"
+    url: "https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/"
+    checked: "2026-12-03"
+    status: draft
+
+# Classical security strength of the quantum-vulnerable algorithms, by key size: what decides
+# whether a key is in IR 8547's tables at all (they list only >= 112 bits).
+classical-strength:
+  source: nist-sp-800-57-1
+  checked: "2026-12-03"
+  status: verified
+  # RSA modulus / DSA and DH prime size (k, L) in bits -> security strength
+  ifc-ffc: { 1024: 80, 2048: 112, 3072: 128, 7680: 192, 15360: 256 }
+  # ECC: size of the base point order (f) -> security strength; f = 160-223: 80, 224-255: 112, 256-383: 128, 384-511: 192, 512+: 256
+  ecc: { 160: 80, 224: 112, 256: 128, 384: 192, 512: 256 }
+  # EdDSA: IR 8547 Table 2 lists EdDSA as >= 128 bits, Ed25519 being the smaller instance.
+  eddsa: { Ed25519: 128, Ed448: 224 }
+  eddsa-source: nist-ir-8547
+
+# Post-quantum and composite algorithm identifiers, as they appear in a certificate's
+# subjectPublicKeyInfo and signatureAlgorithm. Bouncy Castle 1.86 carries the same OIDs
+# (NISTObjectIdentifiers, IANAObjectIdentifiers); a test holds the two together.
+algorithms:
+  # ML-DSA, FIPS 204. Security category per IR 8547 Table 3.
+  - { oid: 2.16.840.1.101.3.4.3.17, name: ML-DSA-44, family: ML-DSA, kind: SIGNATURE, category: 2, strength: 128, source: nist-csor, also: rfc9881, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.18, name: ML-DSA-65, family: ML-DSA, kind: SIGNATURE, category: 3, strength: 192, source: nist-csor, also: rfc9881, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.19, name: ML-DSA-87, family: ML-DSA, kind: SIGNATURE, category: 5, strength: 256, source: nist-csor, also: rfc9881, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.32, name: HashML-DSA-44 with SHA-512, family: ML-DSA, kind: SIGNATURE, category: 2, strength: 128, source: nist-csor, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.33, name: HashML-DSA-65 with SHA-512, family: ML-DSA, kind: SIGNATURE, category: 3, strength: 192, source: nist-csor, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.34, name: HashML-DSA-87 with SHA-512, family: ML-DSA, kind: SIGNATURE, category: 5, strength: 256, source: nist-csor, checked: "2026-12-03", status: verified }
+  # SLH-DSA, FIPS 205.
+  - { oid: 2.16.840.1.101.3.4.3.20, name: SLH-DSA-SHA2-128s, family: SLH-DSA, kind: SIGNATURE, category: 1, strength: 128, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.21, name: SLH-DSA-SHA2-128f, family: SLH-DSA, kind: SIGNATURE, category: 1, strength: 128, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.22, name: SLH-DSA-SHA2-192s, family: SLH-DSA, kind: SIGNATURE, category: 3, strength: 192, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.23, name: SLH-DSA-SHA2-192f, family: SLH-DSA, kind: SIGNATURE, category: 3, strength: 192, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.24, name: SLH-DSA-SHA2-256s, family: SLH-DSA, kind: SIGNATURE, category: 5, strength: 256, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.25, name: SLH-DSA-SHA2-256f, family: SLH-DSA, kind: SIGNATURE, category: 5, strength: 256, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.26, name: SLH-DSA-SHAKE-128s, family: SLH-DSA, kind: SIGNATURE, category: 1, strength: 128, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.27, name: SLH-DSA-SHAKE-128f, family: SLH-DSA, kind: SIGNATURE, category: 1, strength: 128, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.28, name: SLH-DSA-SHAKE-192s, family: SLH-DSA, kind: SIGNATURE, category: 3, strength: 192, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.29, name: SLH-DSA-SHAKE-192f, family: SLH-DSA, kind: SIGNATURE, category: 3, strength: 192, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.30, name: SLH-DSA-SHAKE-256s, family: SLH-DSA, kind: SIGNATURE, category: 5, strength: 256, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.3.31, name: SLH-DSA-SHAKE-256f, family: SLH-DSA, kind: SIGNATURE, category: 5, strength: 256, source: nist-csor, also: rfc9909, checked: "2026-12-03", status: verified }
+  # ML-KEM, FIPS 203: a key a certificate can carry for key establishment.
+  - { oid: 2.16.840.1.101.3.4.4.1, name: ML-KEM-512, family: ML-KEM, kind: KEM, category: 1, strength: 128, source: nist-csor, also: rfc9935, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.4.2, name: ML-KEM-768, family: ML-KEM, kind: KEM, category: 3, strength: 192, source: nist-csor, also: rfc9935, checked: "2026-12-03", status: verified }
+  - { oid: 2.16.840.1.101.3.4.4.3, name: ML-KEM-1024, family: ML-KEM, kind: KEM, category: 5, strength: 256, source: nist-csor, also: rfc9935, checked: "2026-12-03", status: verified }
+  # Composite ML-DSA (a post-quantum and a traditional signature, both required), RFC 10073.
+  # The same OID names the public key and the signature algorithm.
+  - { oid: 1.3.6.1.5.5.7.6.37, name: ML-DSA-44 + RSA-2048-PSS, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-44, traditional: RSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.38, name: ML-DSA-44 + RSA-2048-PKCS1, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-44, traditional: RSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.39, name: ML-DSA-44 + Ed25519, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-44, traditional: EdDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.40, name: ML-DSA-44 + ECDSA-P256, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-44, traditional: ECDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.41, name: ML-DSA-65 + RSA-3072-PSS, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-65, traditional: RSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.42, name: ML-DSA-65 + RSA-3072-PKCS1, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-65, traditional: RSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.43, name: ML-DSA-65 + RSA-4096-PSS, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-65, traditional: RSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.44, name: ML-DSA-65 + RSA-4096-PKCS1, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-65, traditional: RSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.45, name: ML-DSA-65 + ECDSA-P256, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-65, traditional: ECDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.46, name: ML-DSA-65 + ECDSA-P384, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-65, traditional: ECDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.47, name: ML-DSA-65 + ECDSA-brainpoolP256r1, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-65, traditional: ECDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.48, name: ML-DSA-65 + Ed25519, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-65, traditional: EdDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.49, name: ML-DSA-87 + ECDSA-P384, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-87, traditional: ECDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.50, name: ML-DSA-87 + ECDSA-brainpoolP384r1, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-87, traditional: ECDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.51, name: ML-DSA-87 + Ed448, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-87, traditional: EdDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.52, name: ML-DSA-87 + RSA-3072-PSS, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-87, traditional: RSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.53, name: ML-DSA-87 + RSA-4096-PSS, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-87, traditional: RSA, source: rfc10073, checked: "2026-12-03", status: verified }
+  - { oid: 1.3.6.1.5.5.7.6.54, name: ML-DSA-87 + ECDSA-P521, family: Composite ML-DSA, kind: COMPOSITE_SIGNATURE, pq: ML-DSA-87, traditional: ECDSA, source: rfc10073, checked: "2026-12-03", status: verified }
+
+# TLS key exchange groups (IANA TLS Supported Groups). `kind`: HYBRID (ML-KEM with an
+# elliptic-curve exchange), PQ (ML-KEM alone), CLASSICAL, or OBSOLETE (pre-standard Kyber).
+# `test: true` marks the groups the endpoint test asks about one by one.
+tls-groups:
+  - { code: 4588, name: X25519MLKEM768, kind: HYBRID, pq: ML-KEM-768, classical: x25519, recommended: true, test: true, source: iana-tls-groups, also: rfc10024, checked: "2026-12-03", status: verified }
+  - { code: 4587, name: SecP256r1MLKEM768, kind: HYBRID, pq: ML-KEM-768, classical: secp256r1, recommended: false, test: true, source: iana-tls-groups, also: rfc10024, checked: "2026-12-03", status: verified }
+  - { code: 4589, name: SecP384r1MLKEM1024, kind: HYBRID, pq: ML-KEM-1024, classical: secp384r1, recommended: false, test: true, source: iana-tls-groups, also: rfc10024, checked: "2026-12-03", status: verified }
+  - { code: 513, name: MLKEM768, kind: PQ, pq: ML-KEM-768, recommended: false, test: true, source: iana-tls-groups, also: draft-ietf-tls-mlkem, checked: "2026-12-03", status: verified, note: "Codepoint registered; its specification is a draft in the RFC Editor queue." }
+  - { code: 514, name: MLKEM1024, kind: PQ, pq: ML-KEM-1024, recommended: false, test: true, source: iana-tls-groups, also: draft-ietf-tls-mlkem, checked: "2026-12-03", status: verified, note: "Codepoint registered; its specification is a draft in the RFC Editor queue." }
+  - { code: 512, name: MLKEM512, kind: PQ, pq: ML-KEM-512, recommended: false, test: false, source: iana-tls-groups, also: draft-ietf-tls-mlkem, checked: "2026-12-03", status: verified }
+  - { code: 25497, name: X25519Kyber768Draft00, kind: OBSOLETE, recommended: false, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified, note: "Marked OBSOLETE in the registry; pre-standard Kyber, superseded by X25519MLKEM768." }
+  - { code: 25498, name: SecP256r1Kyber768Draft00, kind: OBSOLETE, recommended: false, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified, note: "Marked OBSOLETE in the registry." }
+  - { code: 29, name: x25519, kind: CLASSICAL, recommended: true, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified }
+  - { code: 23, name: secp256r1, kind: CLASSICAL, recommended: true, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified }
+  - { code: 24, name: secp384r1, kind: CLASSICAL, recommended: true, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified }
+  - { code: 25, name: secp521r1, kind: CLASSICAL, recommended: false, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified }
+  - { code: 30, name: x448, kind: CLASSICAL, recommended: true, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified }
+  - { code: 256, name: ffdhe2048, kind: CLASSICAL, recommended: false, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified }
+  - { code: 257, name: ffdhe3072, kind: CLASSICAL, recommended: false, test: false, source: iana-tls-groups, checked: "2026-12-03", status: verified }
+
+# TLS signature schemes the test's ClientHello offers, so that a server whose only certificate
+# is an ML-DSA one does not refuse the hello for want of a scheme it can sign with.
+tls-signature-schemes:
+  - { code: 0x0904, name: mldsa44, source: iana-tls-signature-schemes, also: draft-ietf-tls-mldsa, checked: "2026-12-03", status: draft }
+  - { code: 0x0905, name: mldsa65, source: iana-tls-signature-schemes, also: draft-ietf-tls-mldsa, checked: "2026-12-03", status: draft }
+  - { code: 0x0906, name: mldsa87, source: iana-tls-signature-schemes, also: draft-ietf-tls-mldsa, checked: "2026-12-03", status: draft }
+  - { code: 0x0403, name: ecdsa_secp256r1_sha256, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0503, name: ecdsa_secp384r1_sha384, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0603, name: ecdsa_secp521r1_sha512, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0804, name: rsa_pss_rsae_sha256, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0805, name: rsa_pss_rsae_sha384, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0806, name: rsa_pss_rsae_sha512, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0807, name: ed25519, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0808, name: ed448, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0809, name: rsa_pss_pss_sha256, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x080A, name: rsa_pss_pss_sha384, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x080B, name: rsa_pss_pss_sha512, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0401, name: rsa_pkcs1_sha256, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0501, name: rsa_pkcs1_sha384, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+  - { code: 0x0601, name: rsa_pkcs1_sha512, source: iana-tls-signature-schemes, checked: "2026-12-03", status: verified }
+
+# The compliance frameworks an administrator chooses between. A milestone's `date` is the last
+# day of the period the guidance gives ("after 2030" is read as from 1 January 2031, so the
+# deadline is 2030-12-31). `action`:
+#   DEPRECATED    may still be used, at the data owner's risk, after the date
+#   DISALLOWED    may not be used after the date: a certificate still on it is non-compliant
+#   REQUIRED      something must be supported by the date (TLS milestones)
+#   INFORMATIONAL a date worth showing that changes no certificate's standing
+# `applies-to`: CLASSICAL (quantum-vulnerable only), TRANSITIONAL (hybrid or composite, or a
+# post-quantum key under a classical signature), PQ_UNAPPROVED (post-quantum, but not a
+# parameter set the framework accepts). `use`: SIGNATURE, KEY_ESTABLISHMENT, or ANY.
+# `scope`: CERTIFICATES, TLS, or BOTH.
+frameworks:
+  - id: nist-ir-8547
+    name: "NIST IR 8547"
+    description: "NIST's transition schedule for all users of NIST standards: quantum-vulnerable public-key algorithms are deprecated after 2030 and disallowed after 2035."
+    source: nist-ir-8547
+    checked: "2026-12-03"
+    status: verified
+    minimum-classical-strength: 112
+    minimum-classical-strength-source: nist-sp-800-57-1
+    approved-pq: ALL
+    tls:
+      accepted-groups: [X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768, MLKEM1024]
+      preferred-groups: [X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768, MLKEM1024]
+      note: "IR 8547 section 4.2: TLS 1.3 is the near-term path to quantum-resistant key establishment, including hybrid key exchange combining ML-KEM with classical algorithms; detailed TLS guidance is left to the next revision of SP 800-52."
+    milestones:
+      - id: tls13
+        label: "Support TLS 1.3"
+        date: "2030-01-02"
+        action: REQUIRED
+        applies-to: []
+        use: ANY
+        scope: TLS
+        source: nist-ir-8547
+        checked: "2026-12-03"
+        status: verified
+        quote: "agencies are also required by Executive Order 14306 and OMB Memorandum M-26-15 to support TLS version 1.3 no later than January 2, 2030 (IR 8547 section 4)"
+      - id: deprecated
+        label: "Quantum-vulnerable algorithms deprecated (after 2030)"
+        date: "2030-12-31"
+        action: DEPRECATED
+        applies-to: [CLASSICAL]
+        use: ANY
+        scope: BOTH
+        source: nist-ir-8547
+        checked: "2026-12-03"
+        status: verified
+        quote: "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 (IR 8547 section 4, Tables 2 and 4: ECDSA, EdDSA, RSA, finite-field and elliptic-curve DH and MQV)"
+      - id: disallowed
+        label: "Quantum-vulnerable algorithms disallowed (after 2035)"
+        date: "2035-12-31"
+        action: DISALLOWED
+        applies-to: [CLASSICAL]
+        use: ANY
+        scope: BOTH
+        source: nist-ir-8547
+        checked: "2026-12-03"
+        status: verified
+        quote: "and disallow its use under NIST standards and guidelines after 2035 (IR 8547 section 4, Tables 2 and 4)"
+
+  - id: nist-ir-8547-high-impact
+    name: "NIST IR 8547 for high value assets and high-impact systems"
+    description: "The earlier federal deadlines IR 8547 records from EO 14412 and OMB M-26-15 for high value assets, high-impact systems and other high-sensitivity systems: post-quantum key establishment by 31 December 2030, post-quantum signatures by 31 December 2031."
+    source: nist-ir-8547
+    checked: "2026-12-03"
+    status: verified
+    note: "The dates are as IR 8547 states them; OMB M-26-15 itself was not read."
+    minimum-classical-strength: 112
+    minimum-classical-strength-source: nist-sp-800-57-1
+    approved-pq: ALL
+    tls:
+      accepted-groups: [X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768, MLKEM1024]
+      preferred-groups: [X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768, MLKEM1024]
+    milestones:
+      - id: tls13
+        label: "Support TLS 1.3"
+        date: "2030-01-02"
+        action: REQUIRED
+        applies-to: []
+        use: ANY
+        scope: TLS
+        source: nist-ir-8547
+        checked: "2026-12-03"
+        status: verified
+        quote: "required by Executive Order 14306 and OMB Memorandum M-26-15 to support TLS version 1.3 no later than January 2, 2030 (IR 8547 section 4)"
+      - id: pq-key-establishment
+        label: "Post-quantum key establishment (by 31 December 2030)"
+        date: "2030-12-31"
+        action: DISALLOWED
+        applies-to: [CLASSICAL]
+        use: KEY_ESTABLISHMENT
+        scope: BOTH
+        source: nist-ir-8547
+        checked: "2026-12-03"
+        status: verified
+        quote: "These systems must adopt post-quantum cryptography for key establishment by December 31, 2030 (IR 8547 section 4)"
+      - id: pq-signatures
+        label: "Post-quantum signatures (by 31 December 2031)"
+        date: "2031-12-31"
+        action: DISALLOWED
+        applies-to: [CLASSICAL]
+        use: SIGNATURE
+        scope: CERTIFICATES
+        source: nist-ir-8547
+        checked: "2026-12-03"
+        status: verified
+        quote: "and for digital signatures by December 31, 2031 (IR 8547 section 4)"
+      - id: disallowed
+        label: "Quantum-vulnerable algorithms disallowed (after 2035)"
+        date: "2035-12-31"
+        action: DISALLOWED
+        applies-to: [CLASSICAL]
+        use: ANY
+        scope: BOTH
+        source: nist-ir-8547
+        checked: "2026-12-03"
+        status: verified
+        quote: "disallow its use under NIST standards and guidelines after 2035 (IR 8547 section 4)"
+
+  - id: cnsa-2.0-web
+    name: "NSA CNSA 2.0: web browsers, servers and cloud services"
+    description: "CNSA 2.0's timeline for the category that covers TLS servers and their certificates: support and prefer CNSA 2.0 by 2025, use it exclusively by 2033. CNSA 2.0 signatures are ML-DSA-87 and its key establishment ML-KEM-1024."
+    source: nsa-cnsa-2.0
+    checked: "2026-12-03"
+    status: unverified
+    note: "Not confirmed against the NSA documents, which could not be read from here (see the source's note). Treat every date and parameter set in this framework as unverified."
+    minimum-classical: { RSA: 3072, EC: 384, DH: 3072 }
+    minimum-classical-note: "CNSA 1.0, which CNSA 2.0 replaces during the transition: RSA 3072, ECDSA and ECDH on P-384, DH 3072. Unverified, as above."
+    approved-pq: [ML-DSA-87, ML-KEM-1024]
+    tls:
+      accepted-groups: [MLKEM1024]
+      transitional-groups: [SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768, MLKEM768]
+      preferred-groups: [MLKEM1024]
+      source: draft-becker-cnsa2-tls-profile
+      status: draft
+      note: "The CNSA 2.0 TLS profile (a draft) has a CNSA 2.0 server select ML-KEM-1024 alone; a hybrid group is counted as transitional, not compliant."
+    milestones:
+      - id: prefer
+        label: "Support and prefer CNSA 2.0 (by 2025)"
+        date: "2025-12-31"
+        action: INFORMATIONAL
+        applies-to: [CLASSICAL, TRANSITIONAL, PQ_UNAPPROVED]
+        use: ANY
+        scope: BOTH
+        source: nsa-cnsa-2.0
+        checked: "2026-12-03"
+        status: unverified
+        quote: "Web browsers/servers and cloud services: support and prefer CNSA 2.0 by 2025"
+      - id: acquisitions
+        label: "New NSS acquisitions CNSA 2.0 compliant (from 1 January 2027)"
+        date: "2027-01-01"
+        action: INFORMATIONAL
+        applies-to: [CLASSICAL, TRANSITIONAL, PQ_UNAPPROVED]
+        use: ANY
+        scope: BOTH
+        source: nsa-cnsa-2.0
+        checked: "2026-12-03"
+        status: unverified
+        quote: "new products and services acquired for national security systems are expected to be CNSA 2.0 compliant from January 1, 2027"
+      - id: exclusive
+        label: "Exclusively use CNSA 2.0 (by 2033)"
+        date: "2033-12-31"
+        action: DISALLOWED
+        applies-to: [CLASSICAL, TRANSITIONAL, PQ_UNAPPROVED]
+        use: ANY
+        scope: BOTH
+        source: nsa-cnsa-2.0
+        checked: "2026-12-03"
+        status: unverified
+        quote: "Web browsers/servers and cloud services: exclusively use CNSA 2.0 by 2033"
+      - id: nss-2035
+        label: "All national security systems quantum-resistant (by 2035)"
+        date: "2035-12-31"
+        action: INFORMATIONAL
+        applies-to: [CLASSICAL, TRANSITIONAL, PQ_UNAPPROVED]
+        use: ANY
+        scope: BOTH
+        source: nsa-cnsa-2.0
+        checked: "2026-12-03"
+        status: unverified
+        quote: "NSA intends that all NSS will be quantum-resistant by 2035 (CNSA 2.0 FAQ, after NSM-10)"

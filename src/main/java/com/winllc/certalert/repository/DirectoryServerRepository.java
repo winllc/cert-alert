@@ -33,6 +33,13 @@ public interface DirectoryServerRepository extends DataTablesRepository<Director
     Optional<DirectoryServer> findWithPocsById(Long id);
 
     /**
+     * The {@code serverPOC} values of these servers, as {@code [serverId, value]}, without
+     * loading the servers: what the round-up needs to work out who to tell.
+     */
+    @Query("select s.id, p from DirectoryServer s join s.serverPocs p where s.id in :ids")
+    List<Object[]> findPocsByServerIdIn(@Param("ids") Collection<Long> ids);
+
+    /**
      * What the next prune would delete, named well enough to audit. Read before the bulk
      * delete, because afterwards there is nothing left to name.
      */

@@ -29,36 +29,33 @@
                 <!--/* Per certificate rather than per entry: an entry's badge takes the worst
                        of its certificates, which is the right answer for a table and the
                        wrong one for a count of certificates. */-->
-                <div class="row row-deck row-cards">
-                    <div class="col-6 col-sm-3">
-                        <div class="card card-sm"><div class="card-body">
-                            <div class="h3 mb-0" data-metric="certificates">—</div>
-                            <div class="text-secondary">Certificates cached</div>
-                        </div></div>
-                    </div>
-                    <div class="col-6 col-sm-3">
-                        <div class="card card-sm"><div class="card-body">
-                            <div class="h3 mb-0 text-green" data-metric="valid">—</div>
-                            <div class="text-secondary">Valid</div>
-                        </div></div>
-                    </div>
-                    <div class="col-6 col-sm-3">
-                        <div class="card card-sm"><div class="card-body">
-                            <div class="h3 mb-0 text-yellow" data-metric="expiring">—</div>
-                            <div class="text-secondary">Expiring soon</div>
-                        </div></div>
-                    </div>
-                    <div class="col-6 col-sm-3">
-                        <div class="card card-sm"><div class="card-body">
-                            <div class="h3 mb-0 text-red" data-metric="expired">—</div>
-                            <div class="text-secondary">Expired</div>
-                        </div></div>
+                <div class="card mb-3 stat-strip">
+                    <div class="row g-0">
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" data-metric="certificates">—</div>
+                            <div class="stat-label"><span class="stat-dot bg-blue" aria-hidden="true"></span>Certificates cached</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" data-metric="valid">—</div>
+                            <div class="stat-label"><span class="stat-dot bg-green" aria-hidden="true"></span>Valid</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" data-metric="expiring">—</div>
+                            <div class="stat-label"><span class="stat-dot bg-yellow" aria-hidden="true"></span>Expiring soon</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" data-metric="expired">—</div>
+                            <div class="stat-label"><span class="stat-dot bg-red" aria-hidden="true"></span>Expired</div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="card mt-3">
+                <!--/* What is falling due, and who has been told. */-->
+                <section aria-labelledby="metrics-expiry">
+                <h2 class="section-title" id="metrics-expiry">Expiry</h2>
+                <div class="card mb-3">
                     <div class="card-header">
-                        <h2 class="card-title">Issued against expiring</h2>
+                        <h3 class="card-title">Issued against expiring</h3>
                         <div class="card-actions">
                             <span class="metric-legend">
                                 <span class="metric-swatch" style="background: var(--tblr-primary)"></span>
@@ -78,47 +75,10 @@
                             happened yet.
                         </p>
                     </div>
-                </div>
-
-                <div class="row row-cards mt-3">
+                </div>                <div class="row row-cards mb-3">
                     <div class="col-12 col-lg-6">
                         <div class="card">
-                            <div class="card-header">
-                                <h2 class="card-title">Key algorithms and sizes</h2>
-                            </div>
-                            <div class="table-responsive">
-                                <table class="table card-table table-vcenter">
-                                    <thead><tr><th>Key</th><th class="text-end">Certificates</th><th><span class="visually-hidden">Share</span></th></tr></thead>
-                                    <tbody id="metrics-keys">
-                                    <tr><td colspan="3" class="text-secondary">Loading…</td></tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="col-12 col-lg-6">
-                        <div class="card">
-                            <div class="card-header">
-                                <h2 class="card-title">Signature digests</h2>
-                                <span class="card-subtitle text-secondary ms-2">what a weak-hash report reads</span>
-                            </div>
-                            <div class="table-responsive">
-                                <table class="table card-table table-vcenter">
-                                    <thead><tr><th>Hash</th><th class="text-end">Certificates</th><th><span class="visually-hidden">Share</span></th></tr></thead>
-                                    <tbody id="metrics-hashes">
-                                    <tr><td colspan="3" class="text-secondary">Loading…</td></tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="row row-cards mt-3">
-                    <div class="col-12 col-lg-6">
-                        <div class="card">
-                            <div class="card-header"><h2 class="card-title">Falling due</h2></div>
+                            <div class="card-header"><h3 class="card-title">Falling due</h3></div>
                             <div class="table-responsive">
                                 <table class="table card-table table-vcenter">
                                     <tbody>
@@ -132,11 +92,10 @@
                             </div>
                         </div>
                     </div>
-
                     <div class="col-12 col-lg-6">
                         <div class="card">
                             <div class="card-header">
-                                <h2 class="card-title">Notifications</h2>
+                                <h3 class="card-title">Notifications</h3>
                             </div>
                             <div class="table-responsive">
                                 <table class="table card-table table-vcenter">
@@ -156,60 +115,74 @@
                     </div>
                 </div>
 
-                <div class="row row-cards mt-3">
+                </section>
+
+                <!--/* What the certificates are: keys, algorithms, issuers, revocation and risky names. */-->
+                <section aria-labelledby="metrics-certificates">
+                <h2 class="section-title" id="metrics-certificates">Certificates</h2>
+                <div class="row row-cards mb-3">
                     <div class="col-12 col-lg-6">
                         <div class="card">
-                            <div class="card-header"><h2 class="card-title">The directory</h2></div>
+                            <div class="card-header">
+                                <h3 class="card-title">Key algorithms and sizes</h3>
+                            </div>
                             <div class="table-responsive">
                                 <table class="table card-table table-vcenter">
-                                    <tbody>
-                                    <tr><td>IC Persons</td><td class="mono text-end" data-metric="users">—</td></tr>
-                                    <tr><td>…publishing no certificate</td>
-                                        <td class="mono text-end" data-metric="usersWithout">—</td></tr>
-                                    <tr><td>IC Non-Person Entities</td><td class="mono text-end" data-metric="servers">—</td></tr>
-                                    <tr><td>…publishing no certificate</td>
-                                        <td class="mono text-end" data-metric="serversWithout">—</td></tr>
-                                    <tr><td>Projects</td><td class="mono text-end" data-metric="projects">—</td></tr>
+                                    <thead><tr><th>Key</th><th class="text-end">Certificates</th><th><span class="visually-hidden">Share</span></th></tr></thead>
+                                    <tbody id="metrics-keys">
+                                    <tr><td colspan="3" class="text-secondary">Loading…</td></tr>
                                     </tbody>
                                 </table>
                             </div>
                         </div>
                     </div>
-
-                    <!--/* What certificates are good for, where that is worth a second
-                           look. A certificate can be more than one kind of risky, so these
-                           do not add up to the first row and are not meant to. Risk
-                           analysis is licensed: without it the card is left off. */-->
-                    <div class="col-12 col-lg-6" th:if="${@licensing.shows('risky-names')}">
+                    <div class="col-12 col-lg-6">
                         <div class="card">
                             <div class="card-header">
-                                <h2 class="card-title">Risky names</h2>
-                                <span class="card-subtitle text-secondary ms-2">what a stolen key would cover</span>
+                                <h3 class="card-title">Signature digests</h3>
+                                <span class="card-subtitle text-secondary ms-2">what a weak-hash report reads</span>
                             </div>
                             <div class="table-responsive">
                                 <table class="table card-table table-vcenter">
-                                    <tbody>
-                                    <tr><td>Certificates flagged</td>
-                                        <td class="mono text-end" data-metric="riskAny">—</td></tr>
-                                    <tr><td>Wildcard</td>
-                                        <td class="mono text-end" data-metric="riskWildcard">—</td></tr>
-                                    <tr><td>Broad wildcard</td>
-                                        <td class="mono text-end" data-metric="riskBroadWildcard">—</td></tr>
-                                    <tr><td>Many names</td>
-                                        <td class="mono text-end" data-metric="riskManyNames">—</td></tr>
-                                    <tr><td>Many domains</td>
-                                        <td class="mono text-end" data-metric="riskManyDomains">—</td></tr>
-                                    <tr><td>Bare hostname</td>
-                                        <td class="mono text-end" data-metric="riskBareHostname">—</td></tr>
+                                    <thead><tr><th>Hash</th><th class="text-end">Certificates</th><th><span class="visually-hidden">Share</span></th></tr></thead>
+                                    <tbody id="metrics-hashes">
+                                    <tr><td colspan="3" class="text-secondary">Loading…</td></tr>
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="card-footer text-secondary small">
-                                <a href="/servers?risk=any&amp;certState=">The servers holding them</a>
+                        </div>
+                    </div>
+                    <div class="col-12 col-lg-6">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3 class="card-title">Signature algorithms</h3>
+                                <span class="card-subtitle text-secondary ms-2">as the provider names them</span>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter">
+                                    <thead><tr><th>Algorithm</th><th class="text-end">Certificates</th><th><span class="visually-hidden">Share</span></th></tr></thead>
+                                    <tbody id="metrics-signatures">
+                                    <tr><td colspan="3" class="text-secondary">Loading…</td></tr>
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
                     </div>
-
+                    <div class="col-12 col-lg-6">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3 class="card-title">Issuing authorities</h3>
+                                <span class="card-subtitle text-secondary ms-2">who stands behind them</span>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter">
+                                    <tbody id="metrics-issuers">
+                                    <tr><td class="text-secondary">Loading&hellip;</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
                     <!--/* What has been issued, which is a different question from what is
                            expiring: expiry says what falls due, issuance says what the
                            estate is doing. A renewal programme that has started, or a
@@ -218,7 +191,7 @@
                     <div class="col-12 col-lg-6">
                         <div class="card">
                             <div class="card-header">
-                                <h2 class="card-title">Issuance</h2>
+                                <h3 class="card-title">Issuance</h3>
                                 <span class="card-subtitle text-secondary ms-2">what has been issued lately</span>
                             </div>
                             <div class="table-responsive">
@@ -241,23 +214,6 @@
                             </div>
                         </div>
                     </div>
-
-                    <div class="col-12 col-lg-6">
-                        <div class="card">
-                            <div class="card-header">
-                                <h2 class="card-title">Issuing authorities</h2>
-                                <span class="card-subtitle text-secondary ms-2">who stands behind them</span>
-                            </div>
-                            <div class="table-responsive">
-                                <table class="table card-table table-vcenter">
-                                    <tbody id="metrics-issuers">
-                                    <tr><td class="text-secondary">Loading&hellip;</td></tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-
                     <!--/* What the issuing authorities say, which is the one thing about a
                            certificate that the certificate cannot tell you. "Not checked"
                            leads because it is the number that decides what the others are
@@ -265,7 +221,7 @@
                     <div class="col-12 col-lg-6">
                         <div class="card">
                             <div class="card-header">
-                                <h2 class="card-title">Revocation</h2>
+                                <h3 class="card-title">Revocation</h3>
                                 <span class="card-subtitle text-secondary ms-2">what the authorities say</span>
                             </div>
                             <div class="table-responsive">
@@ -294,7 +250,65 @@
                             </div>
                         </div>
                     </div>
+                    <!--/* What certificates are good for, where that is worth a second
+                           look. A certificate can be more than one kind of risky, so these
+                           do not add up to the first row and are not meant to. Risk
+                           analysis is licensed: without it the card is left off. */-->
+                    <div class="col-12 col-lg-6" th:if="${@licensing.shows('risky-names')}">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3 class="card-title">Risky names</h3>
+                                <span class="card-subtitle text-secondary ms-2">what a stolen key would cover</span>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter">
+                                    <tbody>
+                                    <tr><td>Certificates flagged</td>
+                                        <td class="mono text-end" data-metric="riskAny">—</td></tr>
+                                    <tr><td>Wildcard</td>
+                                        <td class="mono text-end" data-metric="riskWildcard">—</td></tr>
+                                    <tr><td>Broad wildcard</td>
+                                        <td class="mono text-end" data-metric="riskBroadWildcard">—</td></tr>
+                                    <tr><td>Many names</td>
+                                        <td class="mono text-end" data-metric="riskManyNames">—</td></tr>
+                                    <tr><td>Many domains</td>
+                                        <td class="mono text-end" data-metric="riskManyDomains">—</td></tr>
+                                    <tr><td>Bare hostname</td>
+                                        <td class="mono text-end" data-metric="riskBareHostname">—</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="card-footer text-secondary small">
+                                <a href="/servers?risk=any&amp;certState=">The servers holding them</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
+                </section>
+
+                <!--/* Where the estate is: the directory, and its people and servers by organization. */-->
+                <section aria-labelledby="metrics-directory">
+                <h2 class="section-title" id="metrics-directory">Directory</h2>
+                <div class="row row-cards mb-3">
+                    <div class="col-12 col-lg-6">
+                        <div class="card">
+                            <div class="card-header"><h3 class="card-title">The directory</h3></div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter">
+                                    <tbody>
+                                    <tr><td>IC Persons</td><td class="mono text-end" data-metric="users">—</td></tr>
+                                    <tr><td>…publishing no certificate</td>
+                                        <td class="mono text-end" data-metric="usersWithout">—</td></tr>
+                                    <tr><td>IC Non-Person Entities</td><td class="mono text-end" data-metric="servers">—</td></tr>
+                                    <tr><td>…publishing no certificate</td>
+                                        <td class="mono text-end" data-metric="serversWithout">—</td></tr>
+                                    <tr><td>Projects</td><td class="mono text-end" data-metric="projects">—</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
                     <!--/* Where the estate actually is. An agency-level count says
                            "Example Agency holds forty thousand certificates", which is
                            true and of no use; the office inside it is the level at which
@@ -304,7 +318,7 @@
                     <div class="col-12 col-lg-6">
                         <div class="card">
                             <div class="card-header">
-                                <h2 class="card-title">People by organization</h2>
+                                <h3 class="card-title">People by organization</h3>
                                 <span class="card-subtitle text-secondary ms-2">as the directory has it</span>
                             </div>
                             <div class="table-responsive">
@@ -316,11 +330,10 @@
                             </div>
                         </div>
                     </div>
-
                     <div class="col-12 col-lg-6">
                         <div class="card">
                             <div class="card-header">
-                                <h2 class="card-title">Servers by organization</h2>
+                                <h3 class="card-title">Servers by organization</h3>
                                 <span class="card-subtitle text-secondary ms-2">as the directory has it</span>
                             </div>
                             <div class="table-responsive">
@@ -332,25 +345,9 @@
                             </div>
                         </div>
                     </div>
-
-                    <div class="col-12 col-lg-6">
-                        <div class="card">
-                            <div class="card-header">
-                                <h2 class="card-title">Signature algorithms</h2>
-                                <span class="card-subtitle text-secondary ms-2">as the provider names them</span>
-                            </div>
-                            <div class="table-responsive">
-                                <table class="table card-table table-vcenter">
-                                    <thead><tr><th>Algorithm</th><th class="text-end">Certificates</th><th><span class="visually-hidden">Share</span></th></tr></thead>
-                                    <tbody id="metrics-signatures">
-                                    <tr><td colspan="3" class="text-secondary">Loading…</td></tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
                 </div>
 
+                </section>
             </div>
         </div>
     </main>

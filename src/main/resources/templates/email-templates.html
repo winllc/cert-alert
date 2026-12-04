@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Email templates')}"></head>
+<body>
+<div th:replace="~{fragments/layout :: classificationBanner('top')}"></div>
+<svg th:replace="~{fragments/icons :: sprite}"></svg>
+
+<div class="page">
+    <header th:replace="~{fragments/layout :: navbar('email-templates')}"></header>
+
+    <main class="page-wrapper" id="main-content" tabindex="-1"
+          th:attr="data-can-edit=${isAdmin and !demo}, data-can-send-test=${isAdmin and !demo and canSendTest},
+                   data-max-chars=${maxTemplateChars}">
+        <div th:replace="~{fragments/layout :: pagehead('Administration', 'Email templates',
+             'What the daily round-up says, and where each of its templates comes from', false)}"></div>
+
+        <div class="page-body">
+            <div class="container-xl">
+
+                <!--/* Every template, and which of the three places its text comes from. */-->
+                <section class="card mb-3" aria-labelledby="templates-title">
+                    <div class="card-header">
+                        <h2 class="card-title" id="templates-title">Templates</h2>
+                    </div>
+                    <div class="card-body py-2 border-bottom text-secondary small">
+                        An edit made here wins over the template directory, which wins over the template packaged
+                        with CertAlert; resetting an edit hands the template back. Whichever it is, it is rendered
+                        in a sandbox that reads the round-up and nothing else.
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table card-table table-vcenter" id="email-templates">
+                            <caption class="visually-hidden">Email templates and where each comes from</caption>
+                            <thead>
+                            <tr>
+                                <th scope="col">Template</th>
+                                <th scope="col">HTML</th>
+                                <th scope="col">Plain text</th>
+                                <th scope="col">Last edited here</th>
+                                <th scope="col"><span class="visually-hidden">Actions</span></th>
+                            </tr>
+                            </thead>
+                            <tbody aria-live="polite">
+                            <tr><td colspan="5" class="text-secondary">Loading&hellip;</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <!--/* The one being edited: its text, the check, and what to do with it. */-->
+                <section class="card mb-3 d-none" id="template-editor" aria-labelledby="editor-title">
+                    <div class="card-header">
+                        <h2 class="card-title" id="editor-title">Template</h2>
+                        <div class="card-actions d-flex align-items-center gap-2">
+                            <span class="text-secondary small" id="editor-source"></span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <p class="text-secondary small mb-3" id="editor-description"></p>
+                        <p class="small mb-3" id="editor-subject-row">
+                            <span class="fw-medium">Subject:</span>
+                            <span id="editor-subject"></span>
+                            <span class="text-secondary">&middot; not a template: it is set in the configuration
+                                (<span class="mono">subject-prefix</span>) and written from the round-up's headline.</span>
+                        </p>
+                        <p class="small mb-3" th:if="${demo}">
+                            This is a read-only demo: you can change the text below and preview it, but not save it.
+                        </p>
+                        <p class="small mb-3" th:if="${isAuditor}">
+                            You can change the text below and preview it; saving is an administrator's.
+                        </p>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="template-html">HTML</label>
+                            <textarea id="template-html" class="form-control mono" rows="18" spellcheck="false"
+                                      autocomplete="off" aria-describedby="template-html-help"
+                                      th:attr="maxlength=${maxTemplateChars}"></textarea>
+                            <div class="form-hint" id="template-html-help" th:inline="none">
+                                Thymeleaf HTML. The round-up is <span class="mono">${digest}</span>: its
+                                <span class="mono">headline</span>, <span class="mono">recipientName</span>,
+                                <span class="mono">total</span>, <span class="mono">expired</span> and
+                                <span class="mono">entries</span>, each with <span class="mono">ownerName</span>,
+                                <span class="mono">subjectDn</span>, <span class="mono">days</span>,
+                                <span class="mono">day</span>, <span class="mono">expired</span> and the rest.
+                                <span class="mono">#strings</span> offers listJoin, abbreviate, isEmpty, toUpperCase and
+                                toLowerCase; nothing else can be called, and nothing is written out unescaped.
+                            </div>
+                        </div>
+                        <div class="mb-3" id="template-text-group">
+                            <label class="form-label" for="template-text">Plain text</label>
+                            <textarea id="template-text" class="form-control mono" rows="14" spellcheck="false"
+                                      autocomplete="off" aria-describedby="template-text-help"
+                                      th:attr="maxlength=${maxTemplateChars}"></textarea>
+                            <div class="form-hint" id="template-text-help" th:inline="none">
+                                Thymeleaf text: <span class="mono">[(${...})]</span> writes a value, and
+                                <span class="mono">[# th:if="${...}"]...[/]</span> a condition.
+                            </div>
+                        </div>
+                        <div class="mb-3" th:if="${isAdmin and !demo}">
+                            <label class="form-label" for="template-note">Note for the history <span class="text-secondary">(optional)</span></label>
+                            <input type="text" id="template-note" class="form-control" maxlength="500"
+                                   placeholder="Renewal desk's new reference">
+                        </div>
+
+                        <div class="alert alert-danger d-none" id="template-problems" role="alert" tabindex="-1">
+                            <div class="fw-medium mb-1">The sandbox will not take this:</div>
+                            <ul class="mb-0" id="template-problems-list"></ul>
+                        </div>
+
+                        <div class="btn-list align-items-center">
+                            <button type="button" class="btn" id="template-preview">Preview</button>
+                            <button type="button" class="btn btn-primary" id="template-save" th:if="${isAdmin and !demo}">Save</button>
+                            <button type="button" class="btn" id="template-test" th:if="${isAdmin and !demo and canSendTest}">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-mail"></use></svg>Send a test to me
+                            </button>
+                            <button type="button" class="btn btn-outline-danger" id="template-reset" th:if="${isAdmin and !demo}">
+                                Reset to default
+                            </button>
+                            <button type="button" class="btn btn-link" id="template-discard">Discard changes</button>
+                            <span class="text-secondary small" id="template-message" role="status"></span>
+                        </div>
+                    </div>
+                </section>
+
+                <!--/* What it would send: a sample, or a real entry's round-up. Nothing goes out. */-->
+                <section class="card mb-3 d-none" id="template-preview-card" aria-labelledby="preview-title">
+                    <div class="card-header">
+                        <h2 class="card-title" id="preview-title">Preview</h2>
+                    </div>
+                    <div class="card-body border-bottom">
+                        <div class="row g-3 align-items-end">
+                            <div class="col-12 col-md-3" id="preview-message-group">
+                                <label class="form-label" for="preview-message">Show the shared parts in</label>
+                                <select id="preview-message" class="form-select">
+                                    <option value="expiring-user">Your certificates</option>
+                                    <option value="expiring-server">Servers you are a contact for</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-md-3">
+                                <label class="form-label" for="preview-against">Against</label>
+                                <select id="preview-against" class="form-select">
+                                    <option value="named">The sample, greeted by name</option>
+                                    <option value="unnamed">The sample, without a name</option>
+                                    <option value="entry">Somebody in the directory</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-md-3 d-none" id="preview-search-group">
+                                <label class="form-label" for="preview-search" id="preview-search-label">Find a person</label>
+                                <input type="search" id="preview-search" class="form-control" autocomplete="off"
+                                       placeholder="Name, uid or address" aria-describedby="preview-search-help">
+                                <div class="form-hint" id="preview-search-help">Two characters or more, then pick below.</div>
+                            </div>
+                            <div class="col-12 col-md-3 d-none" id="preview-entry-group">
+                                <label class="form-label" for="preview-entry">Who</label>
+                                <select id="preview-entry" class="form-select"></select>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <dl class="row small mb-3" id="preview-facts">
+                            <dt class="col-sm-2">To</dt><dd class="col-sm-10" id="preview-to"></dd>
+                            <dt class="col-sm-2">About</dt><dd class="col-sm-10" id="preview-about"></dd>
+                            <dt class="col-sm-2">Subject</dt><dd class="col-sm-10" id="preview-subject"></dd>
+                        </dl>
+                        <div class="alert alert-info d-none" id="preview-note" role="status"></div>
+                        <h3 class="h4">HTML</h3>
+                        <!--/* No scripts, no forms, no navigation: sandbox with nothing allowed. */-->
+                        <iframe id="preview-html" class="email-preview-frame w-100 border rounded mb-3"
+                                sandbox="" title="Preview of the HTML message"></iframe>
+                        <div id="preview-text-group">
+                            <h3 class="h4">Plain text</h3>
+                            <pre class="mono border rounded p-3 mb-0" id="preview-text" tabindex="0"
+                                 aria-label="Preview of the plain-text message"></pre>
+                        </div>
+                    </div>
+                </section>
+
+                <!--/* Every save, revert and reset, newest first. */-->
+                <section class="card mb-3 d-none" id="template-history" aria-labelledby="history-title">
+                    <div class="card-header">
+                        <h2 class="card-title" id="history-title">History</h2>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table card-table table-vcenter" id="template-versions">
+                            <caption class="visually-hidden">Versions of the template being edited, newest first</caption>
+                            <thead>
+                            <tr>
+                                <th scope="col">Version</th>
+                                <th scope="col">What</th>
+                                <th scope="col">Who</th>
+                                <th scope="col">When</th>
+                                <th scope="col">Note</th>
+                                <th scope="col"><span class="visually-hidden">Actions</span></th>
+                            </tr>
+                            </thead>
+                            <tbody aria-live="polite"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </main>
+</div>
+
+<div th:replace="~{fragments/layout :: scripts}"></div>
+<script th:src="@{/js/email-templates.js}"></script>
+<div th:replace="~{fragments/layout :: classificationBanner('bottom')}"></div>
+</body>
+</html>

@@ -16,7 +16,9 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
             "com.winllc.certalert.api",
             "com.winllc.certalert.webhook",
             "com.winllc.certalert.inventory",
-            "com.winllc.certalert.export"
+            "com.winllc.certalert.export",
+            "com.winllc.certalert.pqc",
+            "com.winllc.certalert.mailtemplate"
         },
         repositoryFactoryBeanClass = DataTablesRepositoryFactoryBean.class)
 public class DataTablesConfig {}

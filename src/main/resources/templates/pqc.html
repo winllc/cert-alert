@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Post-quantum')}"></head>
+<body>
+<div th:replace="~{fragments/layout :: classificationBanner('top')}"></div>
+<svg th:replace="~{fragments/icons :: sprite}"></svg>
+<link rel="stylesheet" th:href="@{/css/pqc.css}">
+
+<div class="page">
+    <header th:replace="~{fragments/layout :: navbar('pqc')}"></header>
+
+    <main class="page-wrapper" id="main-content" tabindex="-1"
+          th:with="policy=${report.policy()}, counts=${report.byReadiness()}">
+        <div th:replace="~{fragments/layout :: pagehead('IC Full Service Directory', 'Post-quantum',
+             ${'How ready every certificate is for a quantum computer, judged by ' + policy.name()}, false)}"></div>
+
+        <div class="page-body" id="pqc-page">
+            <div class="container-xl">
+
+                <!--/* The framework's own warning, where its values could not all be verified. */-->
+                <div class="alert alert-warning" role="note" th:if="${policy.weakestStatus() != 'Verified'}">
+                    <strong th:text="${policy.name()}">CNSA 2.0</strong>:
+                    some of this framework's dates or algorithms are marked
+                    <strong th:text="${#strings.toLowerCase(policy.weakestStatus())}">unverified</strong> in the standards file.
+                    <span th:if="${policy.note() != null}" th:text="${policy.note()}">Note</span>
+                    Each value's status is shown beside it under <a href="#pqc-policy">Policy</a>.
+                </div>
+                <p class="text-secondary small" role="status" th:if="${report.notYetClassified() > 0}">
+                    <th:block th:text="${report.notYetClassified()}">12</th:block>
+                    certificate(s) have not yet been classified under the policy in force. They are being classified in
+                    the background; until then they count as they were last classified.
+                </p>
+
+                <!--/* Overall readiness: one strip, the number first and what it counts under it,
+                       a coloured dot beside each label and never the colour alone. */-->
+                <div class="card mb-3 stat-strip" id="pqc-overall">
+                    <div class="row g-0">
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" th:text="${report.total()}">0</div>
+                            <div class="stat-label"><span class="stat-dot bg-blue" aria-hidden="true"></span>Certificates</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" th:text="${#numbers.formatDecimal(report.quantumSafeShare() * 100, 1, 1)} + '%'">0%</div>
+                            <div class="stat-label"><span class="stat-dot bg-green" aria-hidden="true"></span>Quantum-safe</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" th:text="${#numbers.formatDecimal(report.needsActionShare() * 100, 1, 1)} + '%'">0%</div>
+                            <div class="stat-label"><span class="stat-dot bg-orange" aria-hidden="true"></span>Need migrating</div>
+                        </div>
+                        <div class="col-6 col-md-3 stat">
+                            <div class="stat-value" th:text="${counts.get('NON_COMPLIANT')}">0</div>
+                            <div class="stat-label"><span class="stat-dot bg-red" aria-hidden="true"></span>Non-compliant now</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row row-cards mb-3">
+                    <!--/* By class */-->
+                    <div class="col-12 col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header"><h2 class="card-title" id="pqc-classes-title">By readiness</h2></div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter">
+                                    <caption class="visually-hidden">Certificates in each post-quantum class</caption>
+                                    <thead>
+                                    <tr>
+                                        <th scope="col">Class</th>
+                                        <th scope="col" class="text-end">People</th>
+                                        <th scope="col" class="text-end">Servers</th>
+                                        <th scope="col" class="text-end">All</th>
+                                        <th scope="col"><span class="visually-hidden">Show</span></th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    <tr th:each="readiness : ${classes}">
+                                        <th scope="row">
+                                            <span th:replace="~{fragments/pqc :: badge(${readiness})}"></span>
+                                            <div class="text-secondary small fw-normal mt-1" th:text="${readiness.description()}">Why</div>
+                                        </th>
+                                        <td class="text-end" th:text="${report.peopleByReadiness().get(readiness.name())}">0</td>
+                                        <td class="text-end" th:text="${report.serversByReadiness().get(readiness.name())}">0</td>
+                                        <td class="text-end fw-bold" th:text="${counts.get(readiness.name())}">0</td>
+                                        <td><a th:href="@{/pqc(pqc=${readiness.name()})} + '#pqc-certificates'"
+                                               th:attr="aria-label='Show the ' + ${readiness.label()} + ' certificates'">Show</a></td>
+                                    </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!--/* What is due by each milestone */-->
+                    <div class="col-12 col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header"><h2 class="card-title" id="pqc-milestones-title">Due by milestone</h2></div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter">
+                                    <caption class="visually-hidden">What must move by each of the policy's dates</caption>
+                                    <thead>
+                                    <tr>
+                                        <th scope="col">Milestone</th>
+                                        <th scope="col">Date</th>
+                                        <th scope="col" class="text-end">Must migrate</th>
+                                        <th scope="col" class="text-end">Still valid after</th>
+                                        <th scope="col"><span class="visually-hidden">Show</span></th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    <tr th:each="milestone : ${report.milestones()}">
+                                        <th scope="row" class="fw-normal">
+                                            <span th:text="${milestone.label()}">Deprecated after 2030</span>
+                                            <span th:replace="~{fragments/pqc :: status(${milestone.status()})}"></span>
+                                            <span class="text-secondary small ms-1" th:if="${milestone.passed()}">(passed)</span>
+                                        </th>
+                                        <td class="text-nowrap" th:text="${milestone.date()}">2030-12-31</td>
+                                        <td class="text-end">
+                                            <span th:if="${milestone.counted()}" th:text="${milestone.due()}">0</span>
+                                            <span th:unless="${milestone.counted()}" class="text-secondary"
+                                                  th:text="${milestone.action() == 'REQUIRED'} ? 'TLS' : 'Note'">Note</span>
+                                        </td>
+                                        <td class="text-end">
+                                            <span th:if="${milestone.counted()}" th:text="${milestone.validAfter()}">0</span>
+                                        </td>
+                                        <td>
+                                            <a th:if="${milestone.counted()}"
+                                               th:href="@{/pqc(pqcDueBy=${milestone.date()})} + '#pqc-certificates'"
+                                               th:attr="aria-label='Show the certificates due by ' + ${milestone.date()}">Show</a>
+                                        </td>
+                                    </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="card-footer text-secondary small">
+                                <strong>Must migrate</strong>: certificates whose next deadline falls on or before the date.
+                                <strong>Still valid after</strong>: those of them that will not have expired by then, so must
+                                be replaced early rather than at renewal.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!--/* By algorithm */-->
+                <div class="row row-cards mb-3">
+                    <div class="col-12 col-lg-7">
+                        <div class="card h-100">
+                            <div class="card-header"><h2 class="card-title" id="pqc-keys-title">By key</h2></div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter">
+                                    <caption class="visually-hidden">Certificates by public key algorithm and class</caption>
+                                    <thead>
+                                    <tr>
+                                        <th scope="col">Key</th>
+                                        <th scope="col">Class</th>
+                                        <th scope="col" class="text-end">Certificates</th>
+                                        <th scope="col"><span class="visually-hidden">Show</span></th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    <tr th:if="${#lists.isEmpty(report.byKey())}">
+                                        <td colspan="4" class="text-secondary">Nothing has been classified yet.</td>
+                                    </tr>
+                                    <tr th:each="key : ${report.byKey()}">
+                                        <th scope="row" class="fw-normal mono" th:text="${key.name()}">RSA 2048</th>
+                                        <td><span th:replace="~{fragments/pqc :: badgeNamed(${key.readiness()})}"></span></td>
+                                        <td class="text-end" th:text="${key.total()}">0</td>
+                                        <td><a th:href="@{/pqc(pqcKey=${key.name()})} + '#pqc-certificates'"
+                                               th:attr="aria-label='Show the ' + ${key.name()} + ' certificates'">Show</a></td>
+                                    </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-12 col-lg-5">
+                        <div class="card h-100">
+                            <div class="card-header"><h2 class="card-title" id="pqc-signatures-title">By issuer's signature</h2></div>
+                            <div class="table-responsive">
+                                <table class="table card-table table-vcenter">
+                                    <caption class="visually-hidden">Certificates by the signature algorithm their issuer used</caption>
+                                    <thead>
+                                    <tr><th scope="col">Signature</th><th scope="col" class="text-end">Certificates</th></tr>
+                                    </thead>
+                                    <tbody>
+                                    <tr th:each="signature : ${report.bySignature()}">
+                                        <th scope="row" class="fw-normal mono" th:text="${signature.name()}">RSA</th>
+                                        <td class="text-end" th:text="${signature.total()}">0</td>
+                                    </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!--/* The trend, from the daily counts the refresh records. */-->
+                <div class="card mb-3">
+                    <div class="card-header"><h2 class="card-title" id="pqc-trend-title">Trend</h2></div>
+                    <div class="card-body" th:if="${#lists.isEmpty(report.trend())}">
+                        <p class="text-secondary mb-0">
+                            Counts are recorded once a day, by the hourly refresh; the trend appears once there are some.
+                        </p>
+                    </div>
+                    <div class="table-responsive" th:unless="${#lists.isEmpty(report.trend())}">
+                        <table class="table card-table table-vcenter pqc-trend">
+                            <caption class="visually-hidden">Certificates in each class, day by day, under this framework</caption>
+                            <thead>
+                            <tr>
+                                <th scope="col">Day</th>
+                                <th scope="col" class="text-end" th:each="readiness : ${classes}" th:text="${readiness.label()}">Class</th>
+                                <th scope="col">Share needing migration</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            <tr th:each="point : ${report.trend()}" th:with="share=${point.needingShare()}">
+                                <th scope="row" class="fw-normal text-nowrap" th:text="${point.day()}">2026-12-01</th>
+                                <td class="text-end" th:each="readiness : ${classes}" th:text="${point.counts().get(readiness.name())}">0</td>
+                                <td>
+                                    <div class="pqc-bar" aria-hidden="true"><span th:style="'width:' + ${#numbers.formatDecimal(share, 1, 1)} + '%'"></span></div>
+                                    <span class="small" th:text="${#numbers.formatDecimal(share, 1, 1)} + '%'">0%</span>
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!--/* Worst first, by entity */-->
+                <div class="card mb-3">
+                    <div class="card-header">
+                        <h2 class="card-title" id="pqc-entities-title">Worst first</h2>
+                        <span class="card-subtitle text-secondary ms-2 d-none d-lg-inline">The ten with the most to do of each kind; every one is in the export</span>
+                        <!--/* Downloads are POSTs, audited as inventory.exported, carrying the CSRF token. */-->
+                        <div class="card-actions">
+                            <div class="dropdown">
+                                <button type="button" class="btn btn-sm dropdown-toggle" id="pqc-entities-export-toggle"
+                                        data-bs-toggle="dropdown" aria-expanded="false">
+                                    <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>Export
+                                </button>
+                                <div class="dropdown-menu dropdown-menu-end" aria-labelledby="pqc-entities-export-toggle">
+                                    <button type="submit" class="dropdown-item" form="pqc-entities-export" name="format" value="csv">CSV</button>
+                                    <button type="submit" class="dropdown-item" form="pqc-entities-export" name="format" value="xlsx">Excel</button>
+                                </div>
+                            </div>
+                            <form method="post" th:action="@{/api/v1/pqc/export/entities}" id="pqc-entities-export" class="d-none"></form>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <th:block th:each="entry : ${report.entities()}">
+                            <h3 class="h4 mt-2" th:text="${entry.key == 'servers'} ? 'Servers'
+                                : (${entry.key == 'people'} ? 'People'
+                                : (${entry.key == 'projects'} ? 'Projects'
+                                : (${entry.key == 'organizations'} ? 'Organizations (dutyOrganization)'
+                                : 'Sub-organizations (dutySubOrganization)')))">Servers</h3>
+                            <p class="text-secondary" th:if="${#lists.isEmpty(entry.value)}">None with certificates.</p>
+                            <div class="table-responsive" th:unless="${#lists.isEmpty(entry.value)}">
+                                <table class="table table-sm table-vcenter pqc-entities">
+                                    <thead>
+                                    <tr>
+                                        <th scope="col">Name</th>
+                                        <th scope="col">Worst</th>
+                                        <th scope="col" class="text-end">Non-compliant</th>
+                                        <th scope="col" class="text-end">Vulnerable</th>
+                                        <th scope="col" class="text-end">Unknown</th>
+                                        <th scope="col" class="text-end">Hybrid</th>
+                                        <th scope="col" class="text-end">Quantum-safe</th>
+                                        <th scope="col" class="text-end">All</th>
+                                        <th scope="col">Migrate by</th>
+                                        <th scope="col"><span class="visually-hidden">Show</span></th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    <tr th:each="row : ${entry.value}">
+                                        <th scope="row" class="fw-normal">
+                                            <a th:if="${row.href() != null}" th:href="@{${row.href()}}" th:text="${row.name()}">Name</a>
+                                            <span th:unless="${row.href() != null}" th:text="${row.name()}">Name</span>
+                                        </th>
+                                        <td><span th:replace="~{fragments/pqc :: badge(${row.worst()})}"></span></td>
+                                        <td class="text-end" th:text="${row.nonCompliant()}">0</td>
+                                        <td class="text-end" th:text="${row.vulnerable()}">0</td>
+                                        <td class="text-end" th:text="${row.unknown()}">0</td>
+                                        <td class="text-end" th:text="${row.hybrid()}">0</td>
+                                        <td class="text-end" th:text="${row.quantumSafe()}">0</td>
+                                        <td class="text-end" th:text="${row.total()}">0</td>
+                                        <td class="text-nowrap" th:text="${row.migrateBy()}">2030-12-31</td>
+                                        <td>
+                                            <a th:if="${row.filter() != null}" th:href="@{/pqc} + '?' + ${row.filter()} + '#pqc-certificates'"
+                                               th:attr="aria-label='Show the certificates of ' + ${row.name()}">Show</a>
+                                        </td>
+                                    </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </th:block>
+                    </div>
+                </div>
+
+                <!--/* The endpoint tests: what servers actually negotiate. */-->
+                <div class="card mb-3" th:if="${@licensing.shows('endpoint-checks')}">
+                    <div class="card-header">
+                        <h2 class="card-title" id="pqc-endpoints-title">TLS endpoint tests</h2>
+                        <span class="card-subtitle text-secondary ms-2 d-none d-lg-inline">Run from a server's page; the latest of each server</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <div class="d-flex flex-wrap gap-3">
+                                <span th:each="outcome : ${report.endpoints().byOutcome()}"
+                                      th:class="${outcome.key == 'PASS'} ? 'status-quiet status-valid' : (${outcome.key == 'PARTIAL'} ? 'badge bg-yellow-lt'
+                                              : (${outcome.key == 'FAIL'} ? 'badge bg-red-lt' : 'badge bg-secondary-lt'))"
+                                      th:text="${outcome.key == 'ERROR' ? 'Not tested' : #strings.capitalize(#strings.toLowerCase(outcome.key))} + ': ' + ${outcome.value}">Pass: 0</span>
+                            </div>
+                        </div>
+                        <p class="text-secondary mb-0" th:if="${#lists.isEmpty(report.endpoints().recent())}">
+                            No server has been tested yet.
+                        </p>
+                    </div>
+                    <div class="table-responsive" th:unless="${#lists.isEmpty(report.endpoints().recent())}">
+                        <table class="table card-table table-vcenter">
+                            <caption class="visually-hidden">The latest post-quantum TLS test of each server</caption>
+                            <thead>
+                            <tr>
+                                <th scope="col">Server</th>
+                                <th scope="col">Endpoint</th>
+                                <th scope="col">Tested</th>
+                                <th scope="col">Result</th>
+                                <th scope="col">Summary</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            <tr th:each="test : ${report.endpoints().recent()}">
+                                <th scope="row" class="fw-normal">
+                                    <a th:href="@{/servers/{id}(id=${test.serverId()})} + '#pqc-endpoint'" th:text="${test.serverName()}">web01</a>
+                                </th>
+                                <td class="mono" th:text="${test.host()} + ':' + ${test.port()}">host:443</td>
+                                <td class="text-nowrap" th:text="${#strings.substring(test.testedAt(), 0, 10)}">2026-12-01</td>
+                                <td><span th:class="${test.outcomeStyle()}" th:text="${test.outcomeLabel()}">Pass</span></td>
+                                <td class="small" th:text="${test.summary()}">Summary</td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!--/* The drill-down: the certificates behind any number above. */-->
+                <div class="card mb-3" id="pqc-certificates">
+                    <div class="card-header"><h2 class="card-title" id="pqc-certificates-title">Certificates</h2></div>
+                    <!--/* The filter bar: the filters behind a button, what is applied as chips, and
+                           the export, which exports exactly what the table shows. */-->
+                    <div class="card-body border-bottom py-2">
+                        <div class="filter-bar">
+                            <button type="button" class="btn btn-sm" id="pqc-filters-toggle" data-bs-toggle="collapse"
+                                    data-bs-target="#pqc-filter-panel" aria-expanded="false" aria-controls="pqc-filter-panel">
+                                <svg class="icon me-1" aria-hidden="true"><use href="#icon-filter"></use></svg>Filters
+                                <span class="badge bg-blue-lt ms-1" id="pqc-filter-count" hidden>0</span>
+                            </button>
+                            <div id="pqc-applied-filters" class="filter-chips" role="group" aria-label="Filters applied"></div>
+                            <div class="ms-auto dropdown">
+                                <button type="button" class="btn btn-sm dropdown-toggle" id="pqc-export-toggle"
+                                        data-bs-toggle="dropdown" aria-expanded="false">
+                                    <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>Export inventory
+                                </button>
+                                <div class="dropdown-menu dropdown-menu-end" aria-labelledby="pqc-export-toggle">
+                                    <button type="submit" class="dropdown-item" form="pqc-inventory-export" name="format" value="csv">CSV</button>
+                                    <button type="submit" class="dropdown-item" form="pqc-inventory-export" name="format" value="xlsx">Excel</button>
+                                </div>
+                                <form method="post" th:action="@{/api/v1/pqc/export/certificates}" id="pqc-inventory-export"
+                                      class="d-none pqc-export-form"></form>
+                            </div>
+                        </div>
+                        <div class="collapse" id="pqc-filter-panel">
+                            <form id="pqc-filters" class="row g-3 align-items-end filter-panel"
+                                  aria-label="Post-quantum certificate filters">
+                                <div class="col-12 col-md-3">
+                                    <label class="form-label" for="pqc-filter-class">Class</label>
+                                    <select class="form-select" id="pqc-filter-class" name="pqc">
+                                        <option value="">Any</option>
+                                        <option th:each="readiness : ${classes}" th:value="${readiness.name()}" th:text="${readiness.label()}">Class</option>
+                                    </select>
+                                </div>
+                                <div class="col-12 col-md-3">
+                                    <label class="form-label" for="pqc-filter-key">Key</label>
+                                    <input class="form-control" id="pqc-filter-key" name="pqcKey" list="pqc-keys" placeholder="RSA 2048">
+                                    <datalist id="pqc-keys">
+                                        <option th:each="key : ${report.byKey()}" th:value="${key.name()}"></option>
+                                    </datalist>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <label class="form-label" for="pqc-filter-due">Due by</label>
+                                    <input class="form-control" type="date" id="pqc-filter-due" name="pqcDueBy">
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <label class="form-label" for="pqc-filter-owner">Held by</label>
+                                    <select class="form-select" id="pqc-filter-owner" name="ownerType">
+                                        <option value="">Anyone</option>
+                                        <option value="USER">People</option>
+                                        <option value="SERVER">Servers</option>
+                                    </select>
+                                </div>
+                                <div class="col-12 col-md-2">
+                                    <button type="button" class="btn btn-outline-secondary w-100" id="pqc-filter-clear">Clear</button>
+                                </div>
+                                <!--/* An entity chosen from a breakdown, carried along unseen and shown as a chip. */-->
+                                <input type="hidden" name="serverId" id="pqc-filter-server">
+                                <input type="hidden" name="userId" id="pqc-filter-user">
+                                <input type="hidden" name="projectId" id="pqc-filter-project">
+                            </form>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table card-table table-vcenter" id="pqc-table">
+                            <caption class="visually-hidden">Certificates matching the filters, with their post-quantum class</caption>
+                            <thead>
+                            <tr>
+                                <th scope="col">Holder</th>
+                                <th scope="col">Subject</th>
+                                <th scope="col">Class</th>
+                                <th scope="col">Key</th>
+                                <th scope="col">Signature</th>
+                                <th scope="col">Migrate by</th>
+                                <th scope="col">Expires</th>
+                                <th scope="col">Why</th>
+                            </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!--/* The policy, every value with where it came from. */-->
+                <div class="card mb-3" id="pqc-policy">
+                    <div class="card-header">
+                        <h2 class="card-title" id="pqc-policy-title">Policy</h2>
+                        <span class="card-subtitle text-secondary ms-2 d-none d-lg-inline">
+                            Standards file revision <span th:text="${policy.standardsRevision()}">2026-12-03</span>
+                        </span>
+                        <div class="card-actions btn-list">
+                            <button type="button" class="btn btn-sm" data-bs-toggle="collapse" data-bs-target="#pqc-sources"
+                                    aria-expanded="false" aria-controls="pqc-sources">Sources</button>
+                            <!--/* An administrator chooses the framework and may move its dates; an auditor reads. */-->
+                            <button type="button" class="btn btn-sm" th:if="${isAdmin}" data-bs-toggle="collapse"
+                                    data-bs-target="#pqc-policy-panel" aria-expanded="false" aria-controls="pqc-policy-panel">Change the policy</button>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <p>
+                            <strong th:text="${policy.name()}">NIST IR 8547</strong>
+                            <span th:replace="~{fragments/pqc :: status(${policy.status()})}"></span>
+                            &mdash; <span th:text="${policy.description()}">Description</span>
+                        </p>
+                        <p class="small">
+                            Source:
+                            <a th:if="${policy.sourceUrl() != null}" th:href="${policy.sourceUrl()}" th:text="${policy.source()}"
+                               rel="noopener noreferrer">NIST IR 8547</a>,
+                            checked <span th:text="${policy.checked()}">2026-12-03</span>.
+                            <th:block th:if="${policy.fromConfiguration()}">Chosen in the configuration (<span class="mono">cert-alert.pqc.framework</span>).</th:block>
+                            <th:block th:unless="${policy.fromConfiguration()}">Chosen here by
+                                <span th:text="${policy.updatedBy()}">admin</span> on
+                                <span th:text="${#strings.substring(policy.updatedAt(), 0, 10)}">2026-12-01</span>.</th:block>
+                        </p>
+                        <p class="small mb-1" th:if="${policy.minimumClassicalStrength() != null}">
+                            Below <span th:text="${policy.minimumClassicalStrength()}">112</span> bits of classical security strength
+                            a key is non-compliant now, whatever the quantum dates.
+                        </p>
+                        <p class="small mb-1" th:if="${!policy.minimumClassical().isEmpty()}">
+                            Smallest classical keys accepted:
+                            <span th:text="${policy.minimumClassical()}">RSA 3072</span>; other classical algorithms are not accepted.
+                        </p>
+                        <p class="small mb-1">
+                            Post-quantum parameter sets accepted:
+                            <span th:text="${#lists.isEmpty(policy.approvedPq())} ? 'every ML-DSA, SLH-DSA and ML-KEM parameter set'
+                                    : ${#strings.listJoin(policy.approvedPq(), ', ')}">all</span>.
+                            TLS key exchange accepted:
+                            <span class="mono" th:text="${#strings.listJoin(policy.tlsAccepted(), ', ')}">X25519MLKEM768</span>
+                            <span th:replace="~{fragments/pqc :: status(${policy.tlsStatus()})}"></span>.
+                        </p>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table card-table table-vcenter">
+                            <caption class="visually-hidden">The framework's milestones and their sources</caption>
+                            <thead>
+                            <tr>
+                                <th scope="col">Milestone</th>
+                                <th scope="col">Date</th>
+                                <th scope="col">Effect</th>
+                                <th scope="col">Source</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            <tr th:each="milestone : ${policy.milestones()}">
+                                <th scope="row" class="fw-normal">
+                                    <span th:text="${milestone.label()}">Label</span>
+                                    <span th:replace="~{fragments/pqc :: status(${milestone.status()})}"></span>
+                                    <div class="text-secondary small" th:if="${milestone.quote() != null}" th:text="'“' + ${milestone.quote()} + '”'">quote</div>
+                                </th>
+                                <td class="text-nowrap">
+                                    <span th:text="${milestone.date()}">2030-12-31</span>
+                                    <div class="small" th:if="${milestone.overridden()}">
+                                        <span class="badge bg-purple-lt">Set here</span>
+                                        published <span th:text="${milestone.publishedDate()}">2030-12-31</span>
+                                    </div>
+                                </td>
+                                <td class="small" th:text="${milestone.action() == 'DISALLOWED'} ? 'Non-compliant after it'
+                                        : (${milestone.action() == 'DEPRECATED'} ? 'Deprecated after it'
+                                        : (${milestone.action() == 'REQUIRED'} ? 'Required by it' : 'For information'))
+                                        + (${milestone.scope() == 'TLS'} ? ' (TLS)' : (${milestone.scope() == 'CERTIFICATES'} ? ' (certificates)' : ''))
+                                        + (${milestone.use() == 'SIGNATURE'} ? ', signing keys' : (${milestone.use() == 'KEY_ESTABLISHMENT'} ? ', key establishment' : ''))">Effect</td>
+                                <td class="small">
+                                    <a th:if="${milestone.sourceUrl() != null}" th:href="${milestone.sourceUrl()}" th:text="${milestone.source()}"
+                                       rel="noopener noreferrer">Source</a>
+                                    <div class="text-secondary">checked <span th:text="${milestone.checked()}">2026-12-03</span></div>
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!--/* Every document the standards file cites, so a reader can check a value for themselves. */-->
+                    <div class="collapse" id="pqc-sources">
+                    <div class="card-body border-top">
+                        <h3 class="h4">Sources</h3>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-vcenter mb-0">
+                                <caption class="visually-hidden">The documents the post-quantum standards were read from</caption>
+                                <thead>
+                                <tr><th scope="col">Document</th><th scope="col">Checked</th><th scope="col">Status</th></tr>
+                                </thead>
+                                <tbody>
+                                <tr th:each="source : ${policy.sources()}">
+                                    <th scope="row" class="fw-normal small">
+                                        <a th:href="${source.url()}" th:text="${source.title()}" rel="noopener noreferrer">Title</a>
+                                        <div class="text-secondary" th:if="${source.note() != null}" th:text="${source.note()}">Note</div>
+                                    </th>
+                                    <td class="small text-nowrap" th:text="${source.checked()}">2026-12-03</td>
+                                    <td><span th:replace="~{fragments/pqc :: statusAlways(${source.status()})}"></span></td>
+                                </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    </div>
+
+                    <div class="collapse" id="pqc-policy-panel" th:if="${isAdmin}">
+                    <div class="card-body border-top">
+                        <h3 class="h4">Change the policy</h3>
+                        <form id="pqc-policy-form" th:attr="data-framework=${policy.framework()}">
+                            <div class="row g-3">
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label" for="pqc-policy-framework">Framework</label>
+                                    <select class="form-select" id="pqc-policy-framework" name="framework">
+                                        <option th:each="option : ${policy.frameworks()}" th:value="${option.id()}"
+                                                th:selected="${option.id() == policy.framework()}"
+                                                th:text="${option.name()} + (${option.status() != 'Verified'} ? ' (' + ${#strings.toLowerCase(option.status())} + ')' : '')">Framework</option>
+                                    </select>
+                                    <div class="form-hint">Every certificate is classified again under the new policy, in the background.</div>
+                                </div>
+                            </div>
+                            <fieldset class="mt-3" id="pqc-policy-dates">
+                                <legend class="form-label">
+                                    Dates in <span th:text="${policy.name()}">framework</span>
+                                    <span class="text-secondary fw-normal small">&mdash; move one only where your organisation has committed to another date; clear it to go back to the published one</span>
+                                </legend>
+                                <div class="row g-2">
+                                    <div class="col-12 col-md-6 col-xl-4" th:each="milestone : ${policy.milestones()}">
+                                        <label class="form-label small" th:for="'pqc-date-' + ${milestone.id()}" th:text="${milestone.label()}">Label</label>
+                                        <input type="date" class="form-control pqc-date" th:id="'pqc-date-' + ${milestone.id()}"
+                                               th:attr="data-milestone=${milestone.id()},data-published=${milestone.publishedDate()}"
+                                               th:value="${milestone.date()}">
+                                        <div class="form-hint" th:text="'Published: ' + ${milestone.publishedDate()}">Published</div>
+                                    </div>
+                                </div>
+                            </fieldset>
+                            <div class="mt-3 d-flex gap-2 align-items-center">
+                                <button type="submit" class="btn btn-primary">Save the policy</button>
+                                <button type="button" class="btn btn-outline-secondary" id="pqc-policy-reset">Back to the configured policy</button>
+                                <span id="pqc-policy-status" class="text-secondary small" role="status" aria-live="polite"></span>
+                            </div>
+                        </form>
+                    </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<div th:replace="~{fragments/layout :: scripts}"></div>
+<script th:src="@{/js/pqc.js}"></script>
+<div th:replace="~{fragments/layout :: classificationBanner('bottom')}"></div>
+</body>
+</html>

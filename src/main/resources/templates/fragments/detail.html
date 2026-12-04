@@ -10,45 +10,70 @@
     <td th:unless="${value != null and !#strings.isEmpty(value)}" class="text-secondary">&mdash;</td>
 </tr>
 
+<!--/* A certificate state, as the tables show it: what needs attention is a tinted badge,
+       what does not (valid, or nothing published) is quiet text with a dot. */-->
+<th:block th:fragment="status(state)"
+          th:with="name=${state.name()},
+                   label=${#strings.capitalize(#strings.replace(#strings.toLowerCase(state.name()), '_', ' '))}">
+    <span th:if="${name == 'VALID' or name == 'NONE'}" class="status-quiet"
+          th:classappend="'status-' + ${#strings.toLowerCase(name)}" th:text="${label}">Valid</span>
+    <span th:unless="${name == 'VALID' or name == 'NONE'}" class="badge"
+          th:classappend="${name == 'EXPIRED'} ? 'bg-red-lt' : 'bg-yellow-lt'" th:text="${label}">Expired</span>
+</th:block>
+
+<!--/* What a details page leads with: the state of the entry's certificates, how many there
+       are, and when the first and the last of them run out. The directory's attributes
+       follow further down. */-->
+<div th:fragment="summary(entry)" class="card mb-3 stat-strip" id="entry-summary">
+    <div class="row g-0">
+        <div class="col-6 col-md-3 stat">
+            <div class="stat-value"><th:block th:replace="~{fragments/detail :: status(${entry.certificateStatus})}"></th:block></div>
+            <div class="stat-label">Certificate status</div>
+        </div>
+        <div class="col-6 col-md-3 stat">
+            <div class="stat-value" th:text="${entry.certificateCount}">1</div>
+            <div class="stat-label">Certificates published</div>
+        </div>
+        <!--/* An Instant prints as ISO-8601 in UTC, so the first ten characters are its day. */-->
+        <div class="col-6 col-md-3 stat">
+            <div class="stat-value" th:text="${entry.earliestExpiry != null} ? ${#strings.substring(entry.earliestExpiry, 0, 10)} : '—'">2026-12-08</div>
+            <div class="stat-label">First to expire</div>
+        </div>
+        <div class="col-6 col-md-3 stat">
+            <div class="stat-value" th:text="${entry.latestExpiry != null} ? ${#strings.substring(entry.latestExpiry, 0, 10)} : '—'">2027-12-08</div>
+            <div class="stat-label">Last to expire</div>
+        </div>
+    </div>
+</div>
+
 <!--/* The certificates the directory publishes for this entry, soonest to expire first.
        Rendered with the page: they are what the page is about, and they do not change
-       while it is open. */-->
-<div th:fragment="certificates(certificates)" class="card mt-3">
+       while it is open. Each shows what is read most - state, names, validity, key, use,
+       revocation - and keeps the fingerprints and algorithms behind a button. */-->
+<div th:fragment="certificates(certificates)" class="card mb-3">
     <div class="card-header">
-        <h3 class="card-title">Certificates</h3>
+        <h2 class="card-title">Certificates</h2>
         <span class="card-subtitle text-secondary ms-2"
               th:text="${#lists.size(certificates)} + ' cached from the directory'">0 cached</span>
     </div>
     <div class="card-body" th:if="${#lists.isEmpty(certificates)}">
-        <span class="text-secondary">This entry publishes no certificate.</span>
+        <span class="text-secondary">This entry publishes no certificate. One appears here after the next
+            sweep finds one in the directory.</span>
     </div>
-    <div class="card-body cert-detail p-0" th:unless="${#lists.isEmpty(certificates)}"
-         th:with="badges=${ {'VALID':'bg-green-lt','EXPIRING_SOON':'bg-yellow-lt','EXPIRED':'bg-red-lt','NONE':'bg-secondary-lt'} }">
-        <div class="cert p-3" th:each="certificate : ${certificates}">
+    <div class="card-body cert-detail p-0" th:unless="${#lists.isEmpty(certificates)}">
+        <div class="cert p-3" th:each="certificate, iteration : ${certificates}">
             <table>
                 <tr>
                     <th>Status</th>
-                    <td>
-                        <span class="badge"
-                              th:classappend="${badges.get(certificate.status.name())}"
-                              th:text="${#strings.capitalize(#strings.replace(#strings.toLowerCase(certificate.status.name()), '_', ' '))}">Valid</span>
-                    </td>
+                    <td><th:block th:replace="~{fragments/detail :: status(${certificate.status})}"></th:block></td>
                 </tr>
                 <tr th:replace="~{fragments/detail :: attribute('Subject', ${certificate.subjectDn})}"></tr>
                 <tr th:replace="~{fragments/detail :: attribute('Issuer', ${certificate.issuerDn})}"></tr>
-                <tr>
-                    <th>Serial</th>
-                    <td class="mono" th:text="${certificate.serialNumber}">01</td>
-                </tr>
                 <!--/* An Instant prints as ISO-8601 in UTC, so the first ten characters are
                        its day - the same thing the tables show. */-->
                 <tr>
-                    <th>Valid from</th>
-                    <td th:text="${#strings.substring(certificate.notBefore, 0, 10)}">2026-01-01</td>
-                </tr>
-                <tr>
-                    <th>Valid to</th>
-                    <td th:text="${#strings.substring(certificate.notAfter, 0, 10)}">2027-01-01</td>
+                    <th>Valid</th>
+                    <td th:text="${#strings.substring(certificate.notBefore, 0, 10)} + ' to ' + ${#strings.substring(certificate.notAfter, 0, 10)}">2026-01-01 to 2027-01-01</td>
                 </tr>
                 <tr>
                     <th>Key</th>
@@ -65,8 +90,6 @@
                              th:text="${#strings.listJoin(certificate.keyUsages.![label()], ', ')}">Digital signature</div>
                     </td>
                 </tr>
-                <tr th:replace="~{fragments/detail :: attribute('Signature', ${certificate.signatureAlgorithm})}"></tr>
-                <tr th:replace="~{fragments/detail :: attribute('Hash', ${certificate.hashAlgorithm})}"></tr>
                 <!--/* The names, how many there are, and what is worrying about them. */-->
                 <tr>
                     <th>SANs</th>
@@ -100,11 +123,24 @@
                              th:text="${certificate.revocationDetail}">CRL from ...</div>
                     </td>
                 </tr>
+                <!--/* The identifiers and algorithms: needed to match a certificate up with
+                       another system, not to read the page. One press away. */-->
+                <tbody class="collapse" th:id="'cert-more-' + ${iteration.index}">
+                <tr>
+                    <th>Serial</th>
+                    <td class="mono" th:text="${certificate.serialNumber}">01</td>
+                </tr>
+                <tr th:replace="~{fragments/detail :: attribute('Signature', ${certificate.signatureAlgorithm})}"></tr>
+                <tr th:replace="~{fragments/detail :: attribute('Hash', ${certificate.hashAlgorithm})}"></tr>
                 <tr>
                     <th>SHA-256</th>
                     <td class="mono" th:text="${certificate.sha256Fingerprint}">abc</td>
                 </tr>
+                </tbody>
             </table>
+            <button type="button" class="btn btn-link cert-more-toggle mt-1" data-bs-toggle="collapse"
+                    th:attr="data-bs-target='#cert-more-' + ${iteration.index},aria-controls='cert-more-' + ${iteration.index}"
+                    aria-expanded="false">Serial, algorithms and fingerprint</button>
         </div>
     </div>
 </div>
@@ -114,9 +150,9 @@
        and a CA issues both at once. Shown together because the interesting failures are
        only visible together - half a renewal leaves somebody able to sign and impossible
        to write to, and neither certificate on its own looks wrong. */-->
-<div th:fragment="credentials(credentials)" class="card mt-3" th:unless="${credentials.isEmpty()}">
+<div th:fragment="credentials(credentials)" class="card mb-3" th:unless="${credentials.isEmpty()}">
     <div class="card-header">
-        <h3 class="card-title">Current credentials</h3>
+        <h2 class="card-title">Current credentials</h2>
         <span class="card-subtitle text-secondary ms-2"
               th:text="${#lists.size(credentials.current())} == 1
                        ? 'the certificate in use' : 'the pair issued together'">the pair issued together</span>
@@ -157,27 +193,19 @@
 <!--/* Everything that has happened to this entry. Its own search table rather than a list:
        an entry watched for a year has more history than a page can show at once, and the
        question is usually about one kind of event. */-->
-<div th:fragment="audit(subjectType, subjectId)" class="card mt-3">
+<div th:fragment="audit(subjectType, subjectId)" class="card mb-3">
     <div class="card-header">
-        <h3 class="card-title">Audit records</h3>
-    </div>
-    <div class="card-body border-bottom py-3">
-        <div class="row g-3 align-items-end">
-            <div class="col-12 col-md-auto">
-                <label class="form-label" for="audit-kind">Kind</label>
-                <!--/* From the enum, so a kind of event added to it appears here the day
-                       it is added rather than whenever somebody remembers this list. */-->
-                <select id="audit-kind" class="form-select">
-                    <option value="">Anything</option>
-                    <option th:each="action : ${actions}" th:value="${action.name()}"
-                            th:text="${action.label()}">Discovered</option>
-                </select>
-            </div>
-            <div class="col d-flex justify-content-md-end align-items-center">
-                <span class="text-secondary small">
-                    What happened to this entry, and who did it.
-                </span>
-            </div>
+        <h2 class="card-title">Audit records</h2>
+        <span class="card-subtitle text-secondary ms-2 d-none d-md-inline">what happened to this entry, and who did it</span>
+        <div class="card-actions d-flex align-items-center gap-2">
+            <label class="form-label mb-0 small" for="audit-kind">Kind</label>
+            <!--/* From the enum, so a kind of event added to it appears here the day
+                   it is added rather than whenever somebody remembers this list. */-->
+            <select id="audit-kind" class="form-select form-select-sm w-auto">
+                <option value="">Anything</option>
+                <option th:each="action : ${actions}" th:value="${action.name()}"
+                        th:text="${action.label()}">Discovered</option>
+            </select>
         </div>
     </div>
     <div class="table-responsive">

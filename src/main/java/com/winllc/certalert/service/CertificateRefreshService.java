@@ -2,6 +2,7 @@ package com.winllc.certalert.service;
 
 import com.winllc.certalert.config.CertAlertProperties;
 import com.winllc.certalert.domain.SyncJob;
+import com.winllc.certalert.pqc.PqcClassificationService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -32,16 +33,19 @@ public class CertificateRefreshService {
     private final CertificateRefreshPageProcessor pageProcessor;
     private final CertAlertProperties properties;
     private final SyncRunRecorder runRecorder;
+    private final PqcClassificationService pqcClassification;
     private final Clock clock;
 
     public CertificateRefreshService(
             CertificateRefreshPageProcessor pageProcessor,
             CertAlertProperties properties,
             SyncRunRecorder runRecorder,
+            PqcClassificationService pqcClassification,
             Clock clock) {
         this.pageProcessor = pageProcessor;
         this.properties = properties;
         this.runRecorder = runRecorder;
+        this.pqcClassification = pqcClassification;
         this.clock = clock;
     }
 
@@ -69,6 +73,16 @@ public class CertificateRefreshService {
             runRecorder.failed(runId, Instant.now(clock), e.toString());
             log.error("Certificate refresh failed", e);
             throw e;
+        }
+
+        // A milestone's date passing moves certificates between post-quantum classes just as
+        // time moves them towards expiry, and the policy may have changed: whatever was
+        // classified under another policy is classified again, and today's counts recorded.
+        // Its own transactions; a failure here does not undo the expiry refresh.
+        try {
+            pqcClassification.reclassifyWhenFree();
+        } catch (RuntimeException e) {
+            log.error("Post-quantum reclassification failed; the next refresh tries again", e);
         }
 
         DirectorySyncResult result = new DirectorySyncResult(

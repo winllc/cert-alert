@@ -54,11 +54,9 @@ spring:
     default-property-inclusion: non_null
 
   thymeleaf:
-    # The pages, and the packaged HTML emails. Last of four resolvers: ahead of it sit a
-    # deployment's own email templates, where one is configured, and then the packaged
-    # plain-text ones - which carry a resolver of their own because a resolver carries one
-    # template mode. See EmailTemplateConfig, where the order is spelled out.
-    template-resolver-order: 4
+    # The pages only. The emails are rendered by an engine of their own, in a sandbox, from
+    # whichever of an edit, a template directory and the jar has them: see EmailTemplateConfig.
+    template-resolver-order: 1
 
   # Directory connection. Credentials belong in the environment, not in source control.
   ldap:
@@ -529,6 +527,32 @@ cert-alert:
     connect-timeout: 5s
     read-timeout: 5s
 
+  # Post-quantum compliance (licensed as risk analysis, risky-names; the TLS test as
+  # endpoint-checks). The dates and algorithms are not here: they are in the standards file,
+  # pqc/standards.yml in the jar, each beside the document it was read from, the date it was
+  # checked and whether it could be verified. README, "Post-quantum compliance".
+  pqc:
+    # The framework certificates and endpoints are judged by until an administrator chooses
+    # another on the Post-quantum page: nist-ir-8547, nist-ir-8547-high-impact or
+    # cnsa-2.0-web (whose dates could not be verified against the NSA's documents).
+    framework: ${CERT_ALERT_PQC_FRAMEWORK:nist-ir-8547}
+    # A standards file to read in place of the bundled one, when guidance has moved since
+    # this release. Empty for the bundled one.
+    standards-file: ${CERT_ALERT_PQC_STANDARDS_FILE:}
+    # Classify what is already cached once the application has started, in pages. The hourly
+    # refresh does the same, so off only delays it.
+    backfill-on-startup: true
+    page-size: 500
+    endpoint-test:
+      # Never connected to, whatever a directory entry says: loopback, link-local (cloud
+      # metadata), unspecified, multicast, broadcast. The probe's switch and timeouts
+      # (cert-alert.probe) apply as well.
+      refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
+      # The same server is not tested again sooner than this.
+      cooldown: 30s
+      # Results kept per server.
+      history: 50
+
   # A person is issued two certificates at once - one to sign with, one to be encrypted to -
   # and a CA signs them minutes apart. This is how close together they have to be to count
   # as one renewal; wider apart means one was renewed and the other was not.
@@ -593,13 +617,21 @@ cert-alert:
       #   <template-directory>/email/expiring-user.html   .txt
       #   <template-directory>/email/expiring-server.html .txt
       #
+      #   <template-directory>/email/fragments.html
+      #
       # Only what is there is used; anything missing falls back to the packaged template,
-      # so overriding one message does not mean maintaining all four. Read once and cached,
-      # so an edit to a mounted file takes effect on the next restart.
+      # so overriding one message does not mean maintaining all four. Read again as each
+      # round-up starts, so an edit to a mounted file takes effect on the next run.
+      #
+      # An edit made in the browser (Administration > Email templates) wins over a file
+      # here, and resetting it hands the template back to the file. Either way the template
+      # is rendered in the email sandbox, which allows the round-up's own properties and a
+      # few #strings methods and refuses anything more: see "Templates of your own" in the
+      # README.
       #
       # Deliberately not given an empty default here: the setting has to be absent to be
-      # off, and an empty one would build a resolver pointing at whatever directory the
-      # process started in. Set it in your own configuration, or in the environment as
+      # off, and an empty one would read templates from whatever directory the process
+      # started in. Set it in your own configuration, or in the environment as
       # CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY.
       # template-directory: /etc/cert-alert/templates
     retention:

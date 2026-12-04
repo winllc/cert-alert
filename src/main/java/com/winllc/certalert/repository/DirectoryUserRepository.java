@@ -61,6 +61,14 @@ public interface DirectoryUserRepository extends DataTablesRepository<DirectoryU
     List<DirectoryUser> findByIdentifier(@Param("identifier") String identifier);
 
     /**
+     * {@link #findByIdentifier} for many values at once: each value with a person it names,
+     * as {@code [identifier, DirectoryUser]}, in id order. For the round-up, which resolves
+     * the points of contact of a thousand servers in the queries one server used to take.
+     */
+    @Query("select i, u from DirectoryUser u join u.identifiers i where i in :identifiers order by u.id")
+    List<Object[]> findByIdentifierIn(@Param("identifiers") Collection<String> identifiers);
+
+    /**
      * People whose name, uid or any of their addresses contains this text, for the contact
      * picker. Identifiers are already lowercased, so the caller lowercases the term and the
      * match needs no function on the column.

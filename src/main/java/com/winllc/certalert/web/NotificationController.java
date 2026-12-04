@@ -45,6 +45,18 @@ public class NotificationController {
 
     private final JobRuns runs;
 
+    /** What a background rehearsal is called on the run, and the lock that keeps it to one at a time. */
+    static final String DRY_RUN_JOB = "expiry digest dry run";
+
+    private static final String DRY_RUN_LOCK = "expiry-digest-dry-run";
+
+    /**
+     * How much message text a background rehearsal's answer carries: it is kept on the run
+     * ({@code job_run.result}, a million characters), and a round-up to somebody with a
+     * hundred servers is a long message.
+     */
+    private static final int DRY_RUN_RESULT_CHARS = 600_000;
+
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
 
@@ -134,10 +146,20 @@ public class NotificationController {
     @RequiresFeature("notifications")
     @PostMapping("/digest")
     public ResponseEntity<?> digest(
-            @RequestParam(defaultValue = "false") boolean dryRun) {
-        // A rehearsal writes nothing and sends nothing, so it is not a run of the job, and
-        // answers straight away. A real one runs in the background under the scheduled
-        // round-up's lock: 202, and a run to ask after whose result is a DigestResult.
+            @RequestParam(defaultValue = "false") boolean dryRun,
+            @RequestParam(defaultValue = "false") boolean background) {
+        // A rehearsal writes nothing and sends nothing, so it is not a run of the job. Asked
+        // for plainly it answers straight away; with background=true - which the page asks,
+        // since over a large directory it takes longer than a request should be held - it
+        // runs like a job started by hand, 202 and a run to ask after, under a lock of its
+        // own so it never holds up the real round-up, and without being recorded as a run of
+        // it. A real one runs in the background under the scheduled round-up's lock: 202,
+        // and a run to ask after whose result is a DigestResult.
+        if (dryRun && background) {
+            return JobRunController.accepted(runs, DRY_RUN_JOB, step -> step.alone(
+                    DRY_RUN_LOCK, DRY_RUN_JOB,
+                    () -> notificationService.digest(true).withPreviewsWithin(DRY_RUN_RESULT_CHARS)));
+        }
         if (dryRun) {
             return ResponseEntity.ok(notificationService.digest(true));
         }

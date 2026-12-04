@@ -22,10 +22,6 @@
                     </div>
                     <div class="col-auto ms-auto">
                         <div class="btn-list align-items-center">
-                            <span class="badge"
-                                  th:with="badges=${ {'VALID':'bg-green-lt','EXPIRING_SOON':'bg-yellow-lt','EXPIRED':'bg-red-lt','NONE':'bg-secondary-lt'} }"
-                                  th:classappend="${badges.get(user.certificateStatus.name())}"
-                                  th:text="${#strings.capitalize(#strings.replace(#strings.toLowerCase(user.certificateStatus.name()), '_', ' '))}">Valid</span>
                             <!-- The other half of the join: the servers this person is named on. -->
                             <a class="btn" th:href="@{/servers(pocUserId=${user.id}, pocName=${user.displayName})}">
                                 <svg class="icon"><use href="#icon-server"></use></svg>
@@ -37,13 +33,78 @@
             </div>
         </div>
 
+        <!--/*
+          What the page is about first - the state of this person's certificates, the pair
+          they hold, the certificates - then the addresses and names that bind them to
+          servers, and the directory's record of them last. A section added here takes a
+          card of its own (class "card mb-3") in that order.
+        */-->
         <div class="page-body">
             <div class="container-xl">
-                <div class="row row-cards">
-                    <div class="col-12 col-lg-6">
-                        <div class="card">
-                            <div class="card-header"><h2 class="card-title">IC Person</h2></div>
-                            <div class="card-body cert-detail p-3">
+                <div th:replace="~{fragments/detail :: summary(${user})}"></div>
+
+                <div th:replace="~{fragments/detail :: credentials(${credentials})}"></div>
+                <div th:replace="~{fragments/detail :: certificates(${certificates})}"></div>
+                <div th:replace="~{fragments/pqc :: userSection(${user.id})}"></div>
+
+                <div class="row row-cards mb-3">
+                    <!--/* The addresses that bind this person to servers. The directory's are a
+                           cached copy; the ones added here reach the servers whose serverPOC is
+                           an address it never published. */-->
+                    <div class="col-12 col-lg-7">
+                        <div class="card h-100">
+                            <div class="card-header">
+                                <h2 class="card-title">Addresses this person answers to</h2>
+                            </div>
+                            <div class="card-body">
+                                <p class="text-secondary small mb-2">A serverPOC holding any of these binds that server to them.</p>
+                                <div class="addresses contacts contacts-standalone" th:attr="data-user-id=${user.id}">
+                                    <div class="text-secondary">Loading addresses…</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-12 col-lg-5">
+                        <!--/* What a server's serverPOC could name this person by. The specification
+                               says that attribute carries a name; directories often hold an address,
+                               so a person is indexed under every value that could be either. */-->
+                        <div class="card" th:classappend="${!#lists.isEmpty(projects) and @licensing.shows('projects')} ? 'mb-3' : 'h-100'">
+                            <div class="card-header">
+                                <h2 class="card-title">Known to servers as</h2>
+                            </div>
+                            <div class="card-body">
+                                <p class="text-secondary small mb-2">Any of these in a serverPOC names this person.</p>
+                                <span class="badge bg-secondary-lt me-1" th:each="identifier : ${identifiers}"
+                                      th:text="${identifier}">alice</span>
+                                <span class="text-secondary" th:if="${#lists.isEmpty(identifiers)}">Nothing the directory names them by</span>
+                            </div>
+                        </div>
+                        <!--/* What this entry is for, which the directory has no way to say. The
+                               ones they run are marked: that is a role, not a membership. */-->
+                        <div class="card" th:if="${!#lists.isEmpty(projects) and @licensing.shows('projects')}">
+                            <div class="card-header"><h2 class="card-title">Projects</h2></div>
+                            <div class="card-body">
+                                <a class="badge me-1" th:each="project : ${projects}"
+                                   th:classappend="${administers.contains(project)} ? 'bg-green-lt' : 'bg-blue-lt'"
+                                   th:href="@{/projects/{id}(id=${project.id})}"
+                                   th:title="${administers.contains(project)} ? 'Runs this project' : 'In this project'">
+                                    <svg class="icon icon-sm me-1" th:if="${administers.contains(project)}" aria-hidden="true">
+                                        <use href="#icon-shield-check"></use></svg>
+                                    <span th:text="${project.name}">Project</span>
+                                    <span class="visually-hidden" th:if="${administers.contains(project)}"> (runs it)</span>
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!--/* The directory's record, as it was read: one card, three columns. */-->
+                <div class="card mb-3" id="directory-entry">
+                    <div class="card-header"><h2 class="card-title">Directory entry</h2></div>
+                    <div class="card-body cert-detail p-3">
+                        <div class="row g-3">
+                            <div class="col-12 col-lg-4">
+                                <h3 class="entry-heading">IC Person</h3>
                                 <table>
                                     <tr th:replace="~{fragments/detail :: attribute('uid', ${user.uid})}"></tr>
                                     <tr th:replace="~{fragments/detail :: attribute('Common name', ${user.commonName})}"></tr>
@@ -57,13 +118,8 @@
                                     <tr th:replace="~{fragments/detail :: attribute('Telephone', ${user.telephoneNumber})}"></tr>
                                 </table>
                             </div>
-                        </div>
-                    </div>
-
-                    <div class="col-12 col-lg-6">
-                        <div class="card">
-                            <div class="card-header"><h2 class="card-title">Addresses</h2></div>
-                            <div class="card-body cert-detail p-3">
+                            <div class="col-12 col-lg-4">
+                                <h3 class="entry-heading">Addresses</h3>
                                 <table>
                                     <tr th:replace="~{fragments/detail :: attribute('Primary', ${user.email})}"></tr>
                                     <tr th:replace="~{fragments/detail :: attribute('icEmail', ${user.icEmail})}"></tr>
@@ -73,11 +129,8 @@
                                     <tr th:replace="~{fragments/detail :: attribute('mail', ${user.mail})}"></tr>
                                 </table>
                             </div>
-                        </div>
-
-                        <div class="card mt-3">
-                            <div class="card-header"><h2 class="card-title">Organization</h2></div>
-                            <div class="card-body cert-detail p-3">
+                            <div class="col-12 col-lg-4">
+                                <h3 class="entry-heading">Organization</h3>
                                 <table>
                                     <tr th:replace="~{fragments/detail :: attribute('Duty organization', ${user.dutyOrganization})}"></tr>
                                     <tr th:replace="~{fragments/detail :: attribute('Duty sub-organization', ${user.dutySubOrganization})}"></tr>
@@ -102,54 +155,6 @@
                     </div>
                 </div>
 
-                <!--/* The addresses that bind this person to servers. The directory's are a
-                       cached copy; the ones added here reach the servers whose serverPOC is
-                       an address it never published. */-->
-                <div class="card mt-3">
-                    <div class="card-header">
-                        <h2 class="card-title">Addresses this person answers to</h2>
-                        <span class="card-subtitle text-secondary ms-2">a serverPOC holding any of these binds that server to them</span>
-                    </div>
-                    <div class="card-body">
-                        <div class="addresses contacts contacts-standalone" th:attr="data-user-id=${user.id}">
-                            <div class="text-secondary">Loading addresses…</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!--/* What a server's serverPOC could name this person by. The specification
-                       says that attribute carries a name; directories often hold an address,
-                       so a person is indexed under every value that could be either. */-->
-                <div class="card mt-3">
-                    <div class="card-header">
-                        <h2 class="card-title">Known to servers as</h2>
-                        <span class="card-subtitle text-secondary ms-2">any of these in a serverPOC names this person</span>
-                    </div>
-                    <div class="card-body">
-                        <span class="badge bg-secondary-lt me-1" th:each="identifier : ${identifiers}"
-                              th:text="${identifier}">alice</span>
-                        <span class="text-secondary" th:if="${#lists.isEmpty(identifiers)}">Nothing the directory names them by</span>
-                    </div>
-                </div>
-
-
-                <!--/* What this entry is for, which the directory has no way to say. The
-                       ones they run are marked: that is a role, not a membership. */-->
-                <div class="card mt-3" th:if="${!#lists.isEmpty(projects) and @licensing.shows('projects')}">
-                    <div class="card-header"><h2 class="card-title">Projects</h2></div>
-                    <div class="card-body">
-                        <a class="badge me-1" th:each="project : ${projects}"
-                           th:classappend="${administers.contains(project)} ? 'bg-green-lt' : 'bg-blue-lt'"
-                           th:href="@{/projects/{id}(id=${project.id})}"
-                           th:title="${administers.contains(project)} ? 'Runs this project' : 'In this project'">
-                            <svg class="icon icon-sm me-1" th:if="${administers.contains(project)}">
-                                <use href="#icon-shield-check"></use></svg>
-                            <span th:text="${project.name}">Project</span>
-                        </a>
-                    </div>
-                </div>
-                <div th:replace="~{fragments/detail :: credentials(${credentials})}"></div>
-                <div th:replace="~{fragments/detail :: certificates(${certificates})}"></div>
                 <div th:replace="~{fragments/detail :: audit('USER', ${user.id})}"></div>
             </div>
         </div>

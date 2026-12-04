@@ -2,6 +2,7 @@ package com.winllc.certalert.inventory;
 
 import com.winllc.certalert.domain.CertificateStatus;
 import com.winllc.certalert.domain.OwnerType;
+import com.winllc.certalert.domain.PqcReadiness;
 import com.winllc.certalert.domain.RevocationStatus;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -26,7 +27,8 @@ public final class CertificateFilters {
     /** The keys a filter has, and the page's own (sort) that may ride along. */
     public static final Set<String> KEYS = Set.of(
             "q", "status", "ownerType", "expiresWithinDays", "expiresFrom", "expiresTo", "issuer", "keyAlgorithm",
-            "keySizeMin", "keySizeMax", "hashAlgorithm", "revocation", "risk", "projectId", "serverId", "userId", "sort");
+            "keySizeMin", "keySizeMax", "hashAlgorithm", "revocation", "risk", "projectId", "serverId", "userId",
+            "pqc", "pqcKey", "pqcDueBy", "sort");
 
     public static final int MAX_LENGTH = 2000;
 
@@ -78,7 +80,10 @@ public final class CertificateFilters {
                 values.getFirst("risk"),
                 one(values, "projectId", Long::valueOf),
                 one(values, "serverId", Long::valueOf),
-                one(values, "userId", Long::valueOf));
+                one(values, "userId", Long::valueOf),
+                all(values, "pqc", v -> PqcReadiness.valueOf(v.toUpperCase(Locale.ROOT))),
+                values.get("pqcKey"),
+                one(values, "pqcDueBy", LocalDate::parse));
         return new Parsed(filter, sort);
     }
 

@@ -24,6 +24,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -57,7 +58,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>The round-up is worked out and its messages queued in one transaction, and sent once
  * that has committed (see {@link MailOutbox}): a mail server that is slow or down neither
- * holds the transaction open nor loses the messages.
+ * holds the transaction open nor loses the messages. A rehearsal works it out the same way,
+ * in a read-only transaction, and builds its messages after that has ended.
  */
 @Service
 public class NotificationService {
@@ -65,7 +67,10 @@ public class NotificationService {
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
 
     /** How many built messages a dry run hands back, so a large estate cannot return a book. */
-    private static final int DRY_RUN_PREVIEW_LIMIT = 25;
+    static final int DRY_RUN_PREVIEW_LIMIT = 25;
+
+    /** Round-ups removed per statement; well inside any database's limit on parameters. */
+    private static final int DELETE_CHUNK = 1_000;
 
     private final NotificationRepository notifications;
     private final CachedCertificateRepository certificates;
@@ -76,6 +81,7 @@ public class NotificationService {
     private final CredentialProperties credentialProperties;
     private final MailOutbox outbox;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate readOnly;
     private final ObjectProvider<EnsMetrics> metrics;
     private final Clock clock;
 
@@ -103,6 +109,8 @@ public class NotificationService {
         this.credentialProperties = credentialProperties;
         this.outbox = outbox;
         this.transactions = new TransactionTemplate(transactionManager);
+        this.readOnly = new TransactionTemplate(transactionManager);
+        this.readOnly.setReadOnly(true);
         this.metrics = metrics;
         this.clock = clock;
     }
@@ -241,7 +249,13 @@ public class NotificationService {
      *     directory without anybody's inbox or the notifications page being the answer
      */
     public DigestResult digest(boolean dryRun) {
-        Prepared prepared = transactions.execute(status -> prepare(dryRun));
+        // A rehearsal reads in a read-only transaction - on PostgreSQL one the database
+        // itself refuses to write in - and builds its messages after it has ended, holding
+        // no connection while it does. A real run reads, writes the round-ups and queues
+        // their messages in one transaction, as it always has.
+        Prepared prepared = dryRun || properties.getEmail().isDryRun()
+                ? rehearse(dryRun)
+                : transactions.execute(status -> prepare(false));
         if (prepared.result() != null) {
             return prepared.result();
         }
@@ -332,12 +346,67 @@ public class NotificationService {
         }
     }
 
+    /**
+     * What a round-up finds before anything is written or built: who is owed one, and what
+     * it says.
+     *
+     * @param finished the whole answer, where there turned out to be nothing to report
+     * @param nothingExpiring whether that was because nothing is expiring, which leaves no
+     *     round-up saying anything true
+     * @param complete whether both reads finished rather than stopping at the scan limit
+     */
+    private record Plan(
+            DigestResult finished,
+            boolean nothingExpiring,
+            boolean complete,
+            Instant now,
+            int expiring,
+            int superseded,
+            int leadDays,
+            List<Round> rounds) {
+
+        static Plan finished(DigestResult result, boolean nothingExpiring, boolean complete) {
+            return new Plan(result, nothingExpiring, complete, null, 0, 0, 0, List.of());
+        }
+    }
+
+    /** A rehearsal: read without writing, then build the messages with no transaction held. */
+    private Prepared rehearse(boolean dryRun) {
+        Plan plan = readOnly.execute(status -> plan(dryRun));
+        if (plan.finished() != null) {
+            return Prepared.finished(plan.finished());
+        }
+        return deliver(plan, dryRun);
+    }
+
     private Prepared prepare(boolean dryRun) {
+        Plan plan = plan(dryRun);
+        if (plan.finished() != null) {
+            // Nothing expiring means nobody's round-up still says anything true.
+            if (plan.nothingExpiring()) {
+                clearRoundUpsExcept(Set.of(), List.of(), plan.complete());
+            }
+            return Prepared.finished(plan.finished());
+        }
+        // Everything read to work the round-ups out - tens of thousands of certificates and
+        // entries - is finished with: what is left is plain values. Let go of it before
+        // writing, or every statement from here on would first dirty-check all of it, which
+        // on a large directory was nine-tenths of a run.
+        entityManager.flush();
+        entityManager.clear();
+        return deliver(plan, dryRun);
+    }
+
+    /**
+     * Works out who is owed a round-up and what it says, reading and writing nothing else.
+     * Shared by a real run and a rehearsal, so the two cannot disagree about either.
+     */
+    private Plan plan(boolean dryRun) {
         NotificationProperties.Digest digestSettings = properties.getDigest();
         // A run that found nothing still says which kind of run it was: a rehearsal
         // reported as a real run reads as one that went out and sent nothing.
         if (!properties.isEnabled()) {
-            return Prepared.finished(nothing(dryRun, "Notifications are switched off in the configuration"));
+            return Plan.finished(nothing(dryRun, "Notifications are switched off in the configuration"), false, false);
         }
         Instant now = Instant.now(clock);
         // How far ahead to look is somebody's decision, made in the UI, and it may be
@@ -350,7 +419,15 @@ public class NotificationService {
         // query, and on a large directory that was most of the run.
         FlushModeType flushMode = entityManager.getFlushMode();
         entityManager.setFlushMode(FlushModeType.COMMIT);
+        try {
+            return plan(dryRun, digestSettings, now, leadDays, horizon);
+        } finally {
+            entityManager.setFlushMode(flushMode);
+        }
+    }
 
+    private Plan plan(
+            boolean dryRun, NotificationProperties.Digest digestSettings, Instant now, int leadDays, Instant horizon) {
         // Two reads, each to its own limit, and what is about to expire first. Read as one,
         // soonest first, the expired came first: a directory publishing more old
         // certificates than the limit filled the read with them, and what expires next week
@@ -375,20 +452,12 @@ public class NotificationService {
         expiring.addAll(upcoming.certificates());
         if (expiring.isEmpty()) {
             log.debug("Expiry digest: nothing expiring in the next {} day(s) that has not been renewed", leadDays);
-            entityManager.setFlushMode(flushMode);
-            // Nothing expiring means nobody's round-up still says anything true.
-            if (!dryRun && !properties.getEmail().isDryRun()) {
-                clearRoundUpsExcept(Set.of(), complete);
-            }
-            return Prepared.finished(nothing(dryRun, replacedInQuery > 0
+            return Plan.finished(nothing(dryRun, replacedInQuery > 0
                     ? "All " + replacedInQuery + " certificate(s) expiring in the next " + leadDays
                             + " day(s) have already been published again, so nobody needs telling"
-                    : "Nothing is expiring in the next " + leadDays + " day(s)"));
+                    : "Nothing is expiring in the next " + leadDays + " day(s)"), true, complete);
         }
 
-        // Grouped by who has to do something about it, rather than by what is expiring:
-        // one person with eight expiring certificates should get one email, not eight.
-        Map<String, Round> rounds = new LinkedHashMap<>();
         // What each owner still depends on, worked out once per owner rather than per
         // certificate: the entry is the same object for all of its own certificates.
         Map<DirectoryEntry, Set<Long>> dependedOn = new IdentityHashMap<>();
@@ -424,33 +493,63 @@ public class NotificationService {
             types.putIfAbsent(key, type);
         }
 
-        int credentials = 0;
+        // Every server's points of contact at once: asked one server at a time, that was
+        // several queries for each, and most of a large round-up's queries.
+        Map<Long, List<NotificationRecipients.Recipient>> serverRecipients = recipients.forServers(
+                byEntry.keySet().stream()
+                        .filter(key -> types.get(key) == OwnerType.SERVER)
+                        .map(key -> subjects.get(key).id())
+                        .toList());
+
+        // Grouped by who has to do something about it, rather than by what is expiring:
+        // one person with eight expiring certificates should get one email, not eight.
+        Map<String, Round> rounds = new LinkedHashMap<>();
         for (Map.Entry<Long, List<CachedCertificate>> owned : byEntry.entrySet()) {
             AuditEvent.SubjectRef subject = subjects.get(owned.getKey());
             OwnerType type = types.get(owned.getKey());
-            // Once per entry rather than per credential: a server's are several queries.
-            List<NotificationRecipients.Recipient> entryRecipients = resolve(type, subject.id());
+            List<NotificationRecipients.Recipient> entryRecipients = type == OwnerType.USER
+                    ? recipients.forUser(subject.id())
+                    : serverRecipients.getOrDefault(subject.id(), List.of());
             for (Credential credential : Credential.group(owned.getValue(), credentialProperties.getPairWindow())) {
-                credentials++;
                 for (NotificationRecipients.Recipient recipient : entryRecipients) {
                     rounds.computeIfAbsent(keyOf(recipient), key -> new Round(recipient))
                             .add(credential, subject, type, now);
                 }
             }
         }
-        entityManager.setFlushMode(flushMode);
+        return new Plan(null, false, complete, now, expiring.size() + replacedInQuery, superseded, leadDays,
+                List.copyOf(rounds.values()));
+    }
 
+    /**
+     * Writes each person's round-up and builds their messages - or, on a rehearsal, only
+     * builds them. The messages go to the outbox in the caller's transaction where there is
+     * one; a rehearsal has none and needs none.
+     */
+    private Prepared deliver(Plan plan, boolean dryRun) {
+        Instant now = plan.now();
         int told = 0;
         int unaddressed = 0;
         Set<Long> standing = new HashSet<>();
-        NotificationMailer.Run run = mailer.beginRun(dryRun);
+        NotificationMailer.Run run = mailer.beginRun(dryRun, DRY_RUN_PREVIEW_LIMIT);
         boolean rehearsing = run.isDryRun();
+        // Everybody's round-up as it stands, read once: asked after one person at a time,
+        // that was a query per person.
+        List<Notification> held = rehearsing
+                ? List.of()
+                : notifications.findByKindOrderByCreatedAtDescIdDesc(NotificationKind.EXPIRY_DIGEST);
+        Map<String, Notification> heldBy = new HashMap<>();
+        for (Notification notification : held) {
+            heldBy.putIfAbsent(notification.getRecipientUserId() != null
+                    ? "user:" + notification.getRecipientUserId()
+                    : "address:" + notification.getRecipientAddress(), notification);
+        }
         // One message of each kind per address. Two entries publishing the same address -
         // somebody's two personas, a person and a role contact - are two rounds, and their
         // messages share an outbox supersede key: queued separately, the second would
         // replace the first unsent.
         Map<String, Mail> byAddress = new LinkedHashMap<>();
-        for (Round round : rounds.values()) {
+        for (Round round : plan.rounds()) {
             told++;
             boolean addressed = round.recipient.address() != null && !round.recipient.address().isBlank();
             if (!addressed) {
@@ -462,7 +561,7 @@ public class NotificationService {
                 // marked emailed when the message actually goes, not when it is queued. A
                 // rehearsal saves and marks nothing: one that left notifications behind
                 // would be answering the question by doing the thing.
-                Notification notification = roundUpFor(round, now);
+                Notification notification = roundUpFor(round, now, heldBy.get(keyOf(round.recipient)));
                 standing.add(notification.getId());
                 notificationId = notification.getId();
             }
@@ -478,23 +577,24 @@ public class NotificationService {
         for (Mail item : mail) {
             mailer.send(run, item.recipient(), item.entries(), item.notificationId());
         }
+        List<Long> queued = run.queued();
         if (!rehearsing) {
-            clearRoundUpsExcept(standing, complete);
+            clearRoundUpsExcept(standing, held, plan.complete());
         }
         // Asked of the mailer rather than counted here: one person can be owed two messages,
         // and "how many emails" is a question about messages.
         return new Prepared(
                 null,
                 rehearsing,
-                expiring.size() + replacedInQuery,
-                superseded,
-                expiring.size() + replacedInQuery - superseded,
+                plan.expiring(),
+                plan.superseded(),
+                plan.expiring() - plan.superseded(),
                 told,
                 unaddressed,
-                leadDays,
+                plan.leadDays(),
                 run.sent(),
                 run.overCap(),
-                run.queued(),
+                queued,
                 run.failures(),
                 rehearsing ? run.rendered() : List.of());
     }
@@ -511,18 +611,8 @@ public class NotificationService {
      * says the new thing and reads as unread again, because something is expiring that was
      * not before, or something has been renewed.
      */
-    private Notification roundUpFor(Round round, Instant now) {
+    private Notification roundUpFor(Round round, Instant now, Notification held) {
         Notification fresh = round.toNotification(now);
-        Notification held = round.recipient.userId() != null
-                ? notifications
-                        .findFirstByRecipientUserIdAndKindOrderByCreatedAtDesc(
-                                round.recipient.userId(), NotificationKind.EXPIRY_DIGEST)
-                        .orElse(null)
-                : notifications
-                        .findFirstByRecipientAddressAndRecipientUserIdIsNullAndKindOrderByCreatedAtDesc(
-                                round.recipient.address(), NotificationKind.EXPIRY_DIGEST)
-                        .orElse(null);
-
         if (held == null) {
             return notifications.save(fresh);
         }
@@ -544,7 +634,7 @@ public class NotificationService {
      * outlives the state is worse than no report, since somebody reading it goes looking for
      * work that is already done.
      */
-    private void clearRoundUpsExcept(Set<Long> keep, boolean complete) {
+    private void clearRoundUpsExcept(Set<Long> keep, List<Notification> held, boolean complete) {
         if (!complete) {
             // A read stopped at its limit, so "this run did not write it" does not mean
             // "there is nothing to report" - it may mean the certificate never came up.
@@ -554,9 +644,22 @@ public class NotificationService {
                     + "never reached");
             return;
         }
-        int removed = keep.isEmpty()
-                ? notifications.deleteOfKind(NotificationKind.EXPIRY_DIGEST)
-                : notifications.deleteOfKindExcept(NotificationKind.EXPIRY_DIGEST, keep);
+        int removed;
+        if (keep.isEmpty()) {
+            removed = notifications.deleteOfKind(NotificationKind.EXPIRY_DIGEST);
+        } else {
+            // Named, a chunk at a time, from the round-ups this run read: "every one except
+            // these" sends the ids of everybody told as one list, which on a directory of
+            // any size is more than PostgreSQL takes in one statement.
+            List<Long> stale = held.stream()
+                    .map(Notification::getId)
+                    .filter(id -> id != null && !keep.contains(id))
+                    .toList();
+            removed = 0;
+            for (int from = 0; from < stale.size(); from += DELETE_CHUNK) {
+                removed += notifications.deleteByIdIn(stale.subList(from, Math.min(stale.size(), from + DELETE_CHUNK)));
+            }
+        }
         if (removed > 0) {
             log.debug("Expiry digest: removed {} round-up(s) with nothing left to report", removed);
         }
@@ -833,6 +936,32 @@ public class NotificationService {
         /** A run with nothing to do, which is still a run of one kind or the other. */
         static DigestResult nothing(boolean dryRun, boolean emailEnabled, String note) {
             return new DigestResult(0, 0, 0, dryRun, emailEnabled, note, List.of(), List.of(), 0);
+        }
+
+        /**
+         * The same answer with no more message text than this: the first messages, whole,
+         * for as long as they fit. Everything else - the counts, the note, the failures - is
+         * untouched, and {@code messages} holding fewer than {@code emailsSent} already says
+         * that these are the first of more.
+         */
+        public DigestResult withPreviewsWithin(int characters) {
+            List<NotificationMailer.Rendered> kept = new ArrayList<>();
+            long used = 0;
+            for (NotificationMailer.Rendered message : messages) {
+                used += length(message.subject()) + length(message.text()) + length(message.html());
+                if (used > characters) {
+                    break;
+                }
+                kept.add(message);
+            }
+            return kept.size() == messages.size()
+                    ? this
+                    : new DigestResult(certificates, peopleTold, emailsSent, dryRun, emailEnabled, note, failures,
+                            List.copyOf(kept), notMailed);
+        }
+
+        private static int length(String text) {
+            return text == null ? 0 : text.length();
         }
     }
 

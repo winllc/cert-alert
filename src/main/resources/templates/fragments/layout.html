@@ -17,6 +17,9 @@
     <!-- For an auditor, who may read everything and change nothing: the scripts leave
          alone what would only be refused. -->
     <meta th:if="${isAuditor}" name="cert-alert-read-only" content="true">
+    <!-- Who is signed in, so what a person chooses to see (the columns of a table) is kept
+         for them and not for whoever uses the browser next. -->
+    <meta th:if="${currentUser != null}" name="cert-alert-user" th:content="${currentUser.username}">
     <!-- How long without a request ends the session, so the page can warn before it does. -->
     <meta th:if="${idleTimeoutSeconds != null}" name="cert-alert-idle-timeout" th:content="${idleTimeoutSeconds}">
     <!-- Everything is served from the jar rather than a CDN: this runs on networks with no
@@ -83,17 +86,22 @@
 */-->
 <div th:fragment="classificationBanner(position)" th:if="${@bannerProperties.visible and @licensing.shows('classification-banners')}" th:class="'classification-banner classification-banner-' + ${position}" role="region" th:attr="aria-label=${position == 'top'} ? 'Classification' : 'Classification, end of page'" th:text="${@bannerProperties.text}">UNCLASSIFIED</div>
 
-<!--/* The application shell: brand, navigation, and who is signed in. */-->
+<!--/* The application shell: brand, navigation, and who is signed in.
+
+       Kept to three things: where you can go (the menu), what is waiting for you (the bell)
+       and who you are (the account menu, which holds the role, the sign-in method, the DN
+       and signing out rather than printing them all on the bar). */-->
 <header th:fragment="navbar(active)" class="navbar navbar-expand-md d-print-none"
         th:with="evaluation=${license != null and license.showEvaluationBanner()},
                  renewal=${isAdmin == true and license != null and license.showRenewalWarning()},
-                 readOnly=${license != null and license.mode().name() == 'READ_ONLY'}"
+                 readOnly=${license != null and license.mode().name() == 'READ_ONLY'},
+                 adminPage=${active == 'admin' or active == 'integrations' or active == 'audit' or active == 'email-templates'}"
         th:classappend="(${demo} or ${evaluation} or ${renewal} or ${readOnly}) ? 'has-demo-strip'" data-bs-theme="dark">
     <!--/* The first thing the keyboard reaches: past the bar, to the page itself. */-->
     <a class="skip-link visually-hidden-focusable" href="#main-content">Skip to main content</a>
     <div class="container-xl">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu"
-                aria-label="Toggle navigation">
+                aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation">
             <span class="navbar-toggler-icon"></span>
         </button>
         <!--/* The reversed lockup: the bar is dark, so the navy of the full-colour one
@@ -102,7 +110,7 @@
             <img th:src="@{/img/logo-white.png}" alt="CertAlert" class="navbar-brand-image logo">
         </a>
 
-        <div class="navbar-nav flex-row order-md-last">
+        <div class="navbar-nav flex-row order-md-last align-items-center">
             <!--/* What is waiting for whoever is signed in, and the way to the page about
                    it - there is no second link in the menu below, because a bell and a tab
                    going to the same place with the same icon is one of them too many.
@@ -112,39 +120,44 @@
                    but the badge carries the number and hides itself when there is none, so
                    what that actually bought was a page unreachable until an AJAX call
                    returned, and unreachable at all when one failed. */-->
-            <div class="nav-item me-2" id="notification-bell"
+            <div class="nav-item me-1" id="notification-bell"
                  th:classappend="${active == 'notifications'} ? 'active'">
                 <!--/* Named by text, not aria-label, so the name includes the count it shows
                        (WCAG 2.5.3, label in name). */-->
-                <a class="nav-link px-2" th:href="@{/notifications}" title="Notifications">
+                <a class="nav-link px-2" th:href="@{/notifications}" title="Notifications"
+                   th:attr="aria-current=${active == 'notifications'} ? 'page' : null">
                     <svg class="icon" aria-hidden="true"><use href="#icon-bell"></use></svg>
                     <span class="visually-hidden">Notifications</span>
                     <span class="badge bg-red text-white d-none" id="notification-count">0</span>
                     <span class="visually-hidden d-none" id="notification-count-label"> unread</span>
                 </a>
             </div>
+            <!--/* The account menu: the name on the bar, everything else about the session
+                   inside it. */-->
             <div class="nav-item dropdown" th:if="${currentUser != null}">
-                <a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                <button type="button" class="nav-link d-flex align-items-center lh-1 p-0 px-2 account-toggle"
+                        data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
                     <span class="visually-hidden">Account menu:</span>
                     <span class="avatar avatar-sm bg-primary-lt" aria-hidden="true"
                           th:text="${#strings.substring(currentUser.displayName, 0, 1)}">A</span>
-                    <div class="d-none d-xl-block ps-2">
-                        <div th:text="${currentUser.displayName}">Name</div>
-                        <div class="mt-1 small text-secondary">
-                            <span th:text="${isAdmin} ? 'Administrator' : (${isAuditor} ? 'Auditor' : 'Reader')">Reader</span>
-                            &middot;
-                            <span th:text="'via ' + ${currentUser.method}">via X509</span>
-                        </div>
+                    <span class="d-none d-xl-inline ps-2" th:text="${currentUser.displayName}">Name</span>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow account-menu">
+                    <div class="dropdown-header">
+                        <div class="fw-medium text-body" th:text="${currentUser.displayName}">Name</div>
+                        <div class="small" th:text="${currentUser.username}">username</div>
                     </div>
-                </a>
-                <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-                    <span class="dropdown-header" th:text="${currentUser.username}">username</span>
-                    <div class="dropdown-item-text small text-secondary" th:if="${currentUser.directoryDn != null}"
+                    <div class="dropdown-item-text small">
+                        <span th:text="${isAdmin} ? 'Administrator' : (${isAuditor} ? 'Auditor' : 'Reader')">Reader</span>
+                        &middot;
+                        <span th:text="'signed in via ' + ${currentUser.method}">signed in via X509</span>
+                    </div>
+                    <div class="dropdown-item-text small text-secondary text-break" th:if="${currentUser.directoryDn != null}"
                          th:text="${currentUser.directoryDn}">dn</div>
                     <div class="dropdown-divider"></div>
                     <form method="post" th:action="@{/logout}">
                         <button type="submit" class="dropdown-item">
-                            <svg class="icon me-2"><use href="#icon-logout"></use></svg>
+                            <svg class="icon me-2" aria-hidden="true"><use href="#icon-logout"></use></svg>
                             <span th:if="${demo}">Sign out, and be somebody else</span>
                             <span th:unless="${demo}">Sign out</span>
                         </button>
@@ -153,194 +166,170 @@
             </div>
         </div>
 
+        <!--/*
+          The menu, in two groups: the inventory everybody uses, then administration in a
+          menu of its own for those who may read it.
+
+          Each entry is one line - navItem(key, href, icon, label, feature) - so adding a page
+          is adding a line: key is what the page passes to navbar(...) to be marked current,
+          icon is a symbol in fragments/icons.html (without "icon-"), and feature is the
+          licensed feature (LicensedFeature id) the entry needs, or null for none. What the
+          license does not include is left off the bar rather than offered and refused. An
+          entry that depends on a role goes inside a th:block th:if, as the administration
+          menu does; fragment arguments cannot call beans.
+        */-->
         <div class="collapse navbar-collapse" id="navbar-menu">
             <ul class="navbar-nav">
-                <li class="nav-item" th:classappend="${active == 'users'} ? 'active'">
-                    <a class="nav-link" th:href="@{/users}">
+                <li th:replace="~{fragments/layout :: navItem('users', @{/users}, 'users', 'People', null)}"></li>
+                <li th:replace="~{fragments/layout :: navItem('servers', @{/servers}, 'server', 'Servers', null)}"></li>
+                <li th:replace="~{fragments/layout :: navItem('certificates', @{/certificates}, 'certificate', 'Certificates', null)}"></li>
+                <li th:replace="~{fragments/layout :: navItem('projects', @{/projects}, 'folder', 'Projects', 'projects')}"></li>
+                <li th:replace="~{fragments/layout :: navItem('metrics', @{/metrics}, 'chart', 'Metrics', 'metrics')}"></li>
+                <li th:replace="~{fragments/layout :: navItem('pqc', @{/pqc}, 'shield-check', 'Post-quantum', 'risky-names')}"></li>
+
+                <!--/* Administrators and auditors, whatever the license says: the
+                       administration page, the integrations, the audit trail and (where
+                       the license includes email) the email templates, under one entry.
+                       Entries here are one line each too: navMenuItem(...), the same
+                       arguments as navItem. */-->
+                <li class="nav-item dropdown" th:if="${canReadAdmin}"
+                    th:classappend="${adminPage} ? 'active'">
+                    <button type="button" class="nav-link dropdown-toggle" id="navbar-admin-toggle"
+                            data-bs-toggle="dropdown" aria-expanded="false">
                         <span class="nav-link-icon d-md-none d-lg-inline-block">
-                            <svg class="icon"><use href="#icon-users"></use></svg>
+                            <svg class="icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg>
                         </span>
-                        <span class="nav-link-title">People</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:classappend="${active == 'servers'} ? 'active'">
-                    <a class="nav-link" th:href="@{/servers}">
-                        <span class="nav-link-icon d-md-none d-lg-inline-block">
-                            <svg class="icon"><use href="#icon-server"></use></svg>
-                        </span>
-                        <span class="nav-link-title">Servers</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:classappend="${active == 'certificates'} ? 'active'">
-                    <a class="nav-link" th:href="@{/certificates}">
-                        <span class="nav-link-icon d-md-none d-lg-inline-block">
-                            <svg class="icon"><use href="#icon-certificate"></use></svg>
-                        </span>
-                        <span class="nav-link-title">Certificates</span>
-                    </a>
-                </li>
-                <!--/* Projects and metrics are licensed features; what the license does not
-                       include is left off the bar rather than offered and refused. */-->
-                <li class="nav-item" th:classappend="${active == 'projects'} ? 'active'"
-                    th:if="${@licensing.shows('projects')}">
-                    <a class="nav-link" th:href="@{/projects}">
-                        <span class="nav-link-icon d-md-none d-lg-inline-block">
-                            <svg class="icon"><use href="#icon-folder"></use></svg>
-                        </span>
-                        <span class="nav-link-title">Projects</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:classappend="${active == 'metrics'} ? 'active'"
-                    th:if="${@licensing.shows('metrics')}">
-                    <a class="nav-link" th:href="@{/metrics}">
-                        <span class="nav-link-icon d-md-none d-lg-inline-block">
-                            <svg class="icon"><use href="#icon-chart"></use></svg>
-                        </span>
-                        <span class="nav-link-title">Metrics</span>
-                    </a>
-                </li>
-                <!--/* Administrators and auditors: the page reads the whole audit trail. */-->
-                <li class="nav-item" th:classappend="${active == 'admin'} ? 'active'" th:if="${canReadAdmin}">
-                    <a class="nav-link" th:href="@{/admin}">
-                        <span class="nav-link-icon d-md-none d-lg-inline-block">
-                            <svg class="icon"><use href="#icon-shield-check"></use></svg>
-                        </span>
-                        <span class="nav-link-title">Admin</span>
-                    </a>
-                </li>
-                <!--/* API tokens and webhooks: administrators manage them, auditors read them. */-->
-                <li class="nav-item" th:classappend="${active == 'integrations'} ? 'active'" th:if="${canReadAdmin}">
-                    <a class="nav-link" th:href="@{/admin/integrations}">
-                        <span class="nav-link-icon d-md-none d-lg-inline-block">
-                            <svg class="icon"><use href="#icon-key"></use></svg>
-                        </span>
-                        <span class="nav-link-title">Integrations</span>
-                    </a>
-                </li>
-                <!--/* Administrators and auditors, whatever the license says: the audit trail. */-->
-                <li class="nav-item" th:classappend="${active == 'audit'} ? 'active'" th:if="${canReadAdmin}">
-                    <a class="nav-link" th:href="@{/admin/audit}">
-                        <span class="nav-link-icon d-md-none d-lg-inline-block">
-                            <svg class="icon"><use href="#icon-lock"></use></svg>
-                        </span>
-                        <span class="nav-link-title">Audit log</span>
-                    </a>
+                        <span class="nav-link-title">Administration</span>
+                    </button>
+                    <div class="dropdown-menu" aria-labelledby="navbar-admin-toggle">
+                        <a th:replace="~{fragments/layout :: navMenuItem('admin', @{/admin}, 'shield-check', 'Overview', null)}"></a>
+                        <a th:replace="~{fragments/layout :: navMenuItem('integrations', @{/admin/integrations}, 'key', 'Integrations', null)}"></a>
+                        <a th:replace="~{fragments/layout :: navMenuItem('audit', @{/admin/audit}, 'lock', 'Audit log', null)}"></a>
+                        <a th:replace="~{fragments/layout :: navMenuItem('email-templates', @{/admin/email-templates}, 'mail', 'Email templates', 'notifications')}"></a>
+                    </div>
                 </li>
             </ul>
         </div>
     </div>
 
-    <!--/* On every page, because somebody arriving at a link in the middle of the
-           application has to be able to tell what they are looking at without pressing
-           anything to find out. Full width, so it wraps onto its own line under the bar. */-->
-    <div th:if="${demo}" class="demo-strip w-100">
-        <span class="badge bg-azure-lt me-2">Demo</span>
-        Nothing here can be changed, whoever you signed in as &mdash; the controls are shown
-        as they are, and pressing one says so. Sign out to be another role.
-    </div>
-
-    <!--/* The license, where it has something to say: an evaluation copy says so on every
-           page; a license that is read-only says why; administrators are reminded to renew
-           in the last month and through the grace period. Same strip as the demo's, so it
-           is part of the bar rather than one more thing on the page. */-->
-    <div th:if="${evaluation}" class="demo-strip w-100" id="license-evaluation">
-        <span class="badge bg-orange-lt me-2">Evaluation</span>
-        This copy is licensed for evaluation only<th:block th:if="${license.daysLeft().isPresent()}"
-            th:text="', for ' + ${license.daysLeft().get()} + ' more day' + (${license.daysLeft().get()} == 1 ? '' : 's')"></th:block>.
-    </div>
-    <div th:if="${readOnly}" class="demo-strip w-100" id="license-read-only">
-        <span class="badge bg-red-lt me-2">Read-only</span>
-        <span th:text="${license.message()}">This license expired.</span>
-        <a th:if="${isAdmin}" th:href="@{/admin/license}" class="text-reset ms-1">Install a license</a>
-    </div>
-    <div th:if="${renewal} and not ${readOnly} and not ${evaluation}" class="demo-strip w-100" id="license-renewal">
-        <span class="badge bg-yellow-lt me-2">License</span>
-        <th:block th:if="${license.state().name() == 'GRACE'}" th:text="${license.message()}"></th:block>
-        <th:block th:unless="${license.state().name() == 'GRACE'}"
-                  th:text="'The license expires in ' + ${license.daysLeft().orElse(0L)} + ' day'
-                           + (${license.daysLeft().orElse(0L)} == 1 ? '' : 's') + '.'"></th:block>
-        <a th:href="@{/admin/license}" class="text-reset ms-1">Renew it</a>
+    <!--/* What somebody arriving at any page has to know before anything else: that this
+           is a demo, or an evaluation copy, or read-only, or due for renewal. On every
+           page, because somebody arriving at a link in the middle of the application has
+           to be able to tell what they are looking at without pressing anything to find
+           out. One strip under the bar, however many of them apply, rather than a strip
+           each: they are part of the bar, not one more thing on the page. */-->
+    <div th:if="${demo == true or evaluation or readOnly or renewal}" class="demo-strip w-100" role="region"
+         aria-label="About this copy">
+        <span th:if="${demo}" class="demo-strip-item" id="demo-notice-strip">
+            <span class="badge bg-azure-lt me-1">Demo</span>
+            Nothing here can be changed, whichever role you are &mdash; the controls are shown as
+            they are, and pressing one says so. Sign out to be another role.
+        </span>
+        <!--/* The license, where it has something to say: an evaluation copy says so; a
+               license that is read-only says why; administrators are reminded to renew in
+               the last month and through the grace period. */-->
+        <span th:if="${evaluation}" class="demo-strip-item" id="license-evaluation">
+            <span class="badge bg-orange-lt me-1">Evaluation</span>
+            This copy is licensed for evaluation only<th:block th:if="${license.daysLeft().isPresent()}"
+                th:text="', for ' + ${license.daysLeft().get()} + ' more day' + (${license.daysLeft().get()} == 1 ? '' : 's')"></th:block>.
+        </span>
+        <span th:if="${readOnly}" class="demo-strip-item" id="license-read-only">
+            <span class="badge bg-red-lt me-1">Read-only</span>
+            <span th:text="${license.message()}">This license expired.</span>
+            <a th:if="${isAdmin}" th:href="@{/admin/license}" class="text-reset ms-1">Install a license</a>
+        </span>
+        <span th:if="${renewal} and not ${readOnly} and not ${evaluation}" class="demo-strip-item" id="license-renewal">
+            <span class="badge bg-yellow-lt me-1">License</span>
+            <th:block th:if="${license.state().name() == 'GRACE'}" th:text="${license.message()}"></th:block>
+            <th:block th:unless="${license.state().name() == 'GRACE'}"
+                      th:text="'The license expires in ' + ${license.daysLeft().orElse(0L)} + ' day'
+                               + (${license.daysLeft().orElse(0L)} == 1 ? '' : 's') + '.'"></th:block>
+            <a th:href="@{/admin/license}" class="text-reset ms-1">Renew it</a>
+        </span>
     </div>
 </header>
 
-<!--/* Page title, the run summary, and the sync control for administrators. */-->
-<div th:fragment="pageheader(title, subtitle)" class="page-header d-print-none">
+<!--/* One entry on the bar. Marked current, for the eye and for a screen reader, on the
+       page whose key it carries. */-->
+<li th:fragment="navItem(key, href, icon, label, feature)" th:if="${feature == null or @licensing.shows(feature)}" class="nav-item"
+    th:classappend="${active == key} ? 'active'">
+    <a class="nav-link" th:href="${href}" th:attr="aria-current=${active == key} ? 'page' : null">
+        <span class="nav-link-icon d-md-none d-lg-inline-block">
+            <svg class="icon" aria-hidden="true"><use th:href="'#icon-' + ${icon}"></use></svg>
+        </span>
+        <span class="nav-link-title" th:text="${label}">Label</span>
+    </a>
+</li>
+
+<!--/* One entry in a menu on the bar: the same arguments as navItem. */-->
+<a th:fragment="navMenuItem(key, href, icon, label, feature)" th:if="${feature == null or @licensing.shows(feature)}" class="dropdown-item"
+   th:classappend="${active == key} ? 'active'" th:href="${href}"
+   th:attr="aria-current=${active == key} ? 'page' : null">
+    <svg class="icon dropdown-item-icon" aria-hidden="true"><use th:href="'#icon-' + ${icon}"></use></svg>
+    <span th:text="${label}">Label</span>
+</a>
+
+<!--/*
+  The page title, with what the page is for under it and, on the right, its one main
+  action.
+
+  pagehead(pretitle, title, subtitle, sync): pretitle is the small line above the title
+  (null for none); sync puts the directory sweep control on the right, for administrators
+  and where the license includes it. The changelog badge is shown wherever the header is.
+  pageheader(title, subtitle) is the directory pages' header: the directory's name above
+  the title, and the sweep.
+*/-->
+<th:block th:fragment="pageheader(title, subtitle)">
+    <div th:replace="~{fragments/layout :: pagehead('IC Full Service Directory', ${title}, ${subtitle}, true)}"></div>
+</th:block>
+
+<div th:fragment="pagehead(pretitle, title, subtitle, sync)" class="page-header d-print-none">
     <div class="container-xl">
         <div class="row g-2 align-items-center">
             <div class="col">
-                <div class="page-pretitle">IC Full Service Directory</div>
+                <div class="page-pretitle" th:if="${pretitle != null}" th:text="${pretitle}">IC Full Service Directory</div>
                 <h1 class="page-title" th:text="${title}">Title</h1>
-                <div class="text-secondary mt-1" th:text="${subtitle}">Subtitle</div>
+                <div class="text-secondary mt-1" th:if="${subtitle != null}" th:text="${subtitle}">Subtitle</div>
             </div>
             <div class="col-auto ms-auto d-print-none">
                 <div class="btn-list align-items-center">
                     <!-- Only appears when the changelog connector is enabled and licensed. -->
                     <span id="changelog-status" class="d-none"
                           th:if="${@licensing.isEnabled('changelog-sync')}"></span>
-                    <span id="sync-status" class="text-secondary small" role="status" aria-live="polite"></span>
-                    <button type="button" id="sync-now" class="btn btn-primary"
-                            th:if="${isAdmin and @licensing.isEnabled('directory-sync')}">
-                        <svg class="icon"><use href="#icon-refresh"></use></svg>
-                        Sync directory
-                    </button>
+                    <th:block th:if="${sync}">
+                        <span id="sync-status" class="text-secondary small" role="status" aria-live="polite"></span>
+                        <button type="button" id="sync-now" class="btn btn-primary"
+                                th:if="${isAdmin and @licensing.isEnabled('directory-sync')}">
+                            <svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+                            Sync directory
+                        </button>
+                    </th:block>
                 </div>
             </div>
         </div>
     </div>
 </div>
 
-<!--/* The certificate roll-up across whichever object type the page is showing. */-->
-<div th:fragment="stats" class="row row-deck row-cards mb-3" id="stat-cards">
-    <div class="col-6 col-sm-3">
-        <div class="card card-sm">
-            <div class="card-body">
-                <div class="row align-items-center">
-                    <div class="col-auto"><span class="bg-blue-lt avatar"><svg class="icon"><use href="#icon-certificate"></use></svg></span></div>
-                    <div class="col">
-                        <div class="h3 mb-0" data-stat="total">&ndash;</div>
-                        <div class="text-secondary">Total</div>
-                    </div>
-                </div>
-            </div>
+<!--/* The certificate roll-up across whichever object type the page is showing: one strip
+       rather than four cards, the count first and what it counts under it. A coloured dot
+       beside each label, never the colour alone. */-->
+<div th:fragment="stats" class="card mb-3 stat-strip" id="stat-cards">
+    <div class="row g-0">
+        <div class="col-6 col-md-3 stat">
+            <div class="stat-value" data-stat="total">&ndash;</div>
+            <div class="stat-label"><span class="stat-dot bg-blue" aria-hidden="true"></span>Total</div>
         </div>
-    </div>
-    <div class="col-6 col-sm-3">
-        <div class="card card-sm">
-            <div class="card-body">
-                <div class="row align-items-center">
-                    <div class="col-auto"><span class="bg-green-lt avatar"><svg class="icon"><use href="#icon-circle-check"></use></svg></span></div>
-                    <div class="col">
-                        <div class="h3 mb-0" data-stat="VALID">&ndash;</div>
-                        <div class="text-secondary">Valid</div>
-                    </div>
-                </div>
-            </div>
+        <div class="col-6 col-md-3 stat">
+            <div class="stat-value" data-stat="VALID">&ndash;</div>
+            <div class="stat-label"><span class="stat-dot bg-green" aria-hidden="true"></span>Valid</div>
         </div>
-    </div>
-    <div class="col-6 col-sm-3">
-        <div class="card card-sm">
-            <div class="card-body">
-                <div class="row align-items-center">
-                    <div class="col-auto"><span class="bg-yellow-lt avatar"><svg class="icon"><use href="#icon-clock"></use></svg></span></div>
-                    <div class="col">
-                        <div class="h3 mb-0" data-stat="EXPIRING_SOON">&ndash;</div>
-                        <div class="text-secondary">Expiring soon</div>
-                    </div>
-                </div>
-            </div>
+        <div class="col-6 col-md-3 stat">
+            <div class="stat-value" data-stat="EXPIRING_SOON">&ndash;</div>
+            <div class="stat-label"><span class="stat-dot bg-yellow" aria-hidden="true"></span>Expiring soon</div>
         </div>
-    </div>
-    <div class="col-6 col-sm-3">
-        <div class="card card-sm">
-            <div class="card-body">
-                <div class="row align-items-center">
-                    <div class="col-auto"><span class="bg-red-lt avatar"><svg class="icon"><use href="#icon-alert-triangle"></use></svg></span></div>
-                    <div class="col">
-                        <div class="h3 mb-0" data-stat="EXPIRED">&ndash;</div>
-                        <div class="text-secondary">Expired</div>
-                    </div>
-                </div>
-            </div>
+        <div class="col-6 col-md-3 stat">
+            <div class="stat-value" data-stat="EXPIRED">&ndash;</div>
+            <div class="stat-label"><span class="stat-dot bg-red" aria-hidden="true"></span>Expired</div>
         </div>
     </div>
 </div>
@@ -351,6 +340,8 @@
     <script th:src="@{/webjars/datatables/js/dataTables.bootstrap5.js}"></script>
     <script th:src="@{/webjars/tabler__core/dist/js/tabler.min.js}"></script>
     <script th:src="@{/js/directory-table.js}"></script>
+    <script th:src="@{/js/filter-panel.js}"></script>
+    <script th:src="@{/js/column-chooser.js}"></script>
     <script th:src="@{/js/sync.js}"></script>
     <script th:src="@{/js/notifications.js}"></script>
     <script th:src="@{/js/session-timeout.js}"></script>

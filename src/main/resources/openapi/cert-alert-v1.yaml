@@ -37,6 +37,7 @@ tags:
   - name: Servers
   - name: People
   - name: Projects
+  - name: Post-quantum
   - name: Jobs
   - name: Administration
 
@@ -67,6 +68,9 @@ paths:
         - $ref: "#/components/parameters/projectId"
         - $ref: "#/components/parameters/serverId"
         - $ref: "#/components/parameters/userId"
+        - $ref: "#/components/parameters/pqc"
+        - $ref: "#/components/parameters/pqcKey"
+        - $ref: "#/components/parameters/pqcDueBy"
         - $ref: "#/components/parameters/page"
         - $ref: "#/components/parameters/size"
         - name: sort
@@ -533,6 +537,424 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Json" }
 
+  /api/v1/pqc/summary:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcSummary
+      summary: The post-quantum readiness report
+      description: |
+        Every certificate's post-quantum class under the policy in force, counted: by class
+        (`NON_COMPLIANT`, `VULNERABLE`, `UNKNOWN`, `HYBRID`, `QUANTUM_SAFE`, and `UNCLASSIFIED`
+        for any not yet classified), by key and by signature, what is due by each of the
+        policy's milestones, the daily trend, the ten worst servers, people, projects,
+        organisations and sub-organisations, and the endpoint tests' latest outcomes. Part of
+        risk analysis (`risky-names`).
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/pqc/policy:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcPolicy
+      summary: The post-quantum policy in force
+      description: |
+        The framework, its milestones with their dates (and the published date where an
+        administrator moved one), and every value's source, the date it was checked and its
+        status (`Verified`, `Draft`, `Unverified`).
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/entities:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcEntities
+      summary: Every entity's certificates by post-quantum class, worst first
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - name: type
+          in: query
+          schema: { type: string, enum: [server, person, project, organization, sub-organization] }
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/servers/{id}:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcServer
+      summary: One server's post-quantum standing, with its endpoint tests
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/people/{id}:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcPerson
+      summary: One person's post-quantum standing
+      x-required-scope: people:read
+      security:
+        - apiToken: [people:read]
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/pqc/endpoint-tests:
+    get:
+      tags: [Post-quantum]
+      operationId: pqcEndpointTests
+      summary: The newest post-quantum TLS tests, across every server
+      description: Part of endpoint checks (`endpoint-checks`).
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/servers/{id}/pqc-tests:
+    get:
+      tags: [Post-quantum]
+      operationId: serverPqcTests
+      summary: One server's post-quantum TLS tests, newest first
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/servers/{id}/pqc-test:
+    post:
+      tags: [Post-quantum]
+      operationId: testServerPqc
+      summary: Test the server's TLS endpoint for post-quantum key exchange, now
+      description: |
+        Connects to the address the directory entry names (the port may be chosen) and sends
+        hand-built TLS ClientHellos: classical groups only; each ML-KEM group on its own
+        (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768, MLKEM1024); post-quantum
+        groups first with only an x25519 key share; a browser-like hybrid share; and TLS 1.2
+        alone. Only the server's first handshake message is read. Then reads the served chain and
+        classifies it. Judged against the policy as `PASS`, `PARTIAL` or `FAIL` (`ERROR` where it
+        could not run), with each check explained, and kept. `409` where probing is off, the
+        entry names no address, or the server was tested within `cert-alert.pqc.endpoint-test.cooldown`.
+        Addresses in `cert-alert.pqc.endpoint-test.refused-networks` are never connected to.
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - { name: port, in: query, schema: { type: integer, minimum: 1, maximum: 65535 } }
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+        "409": { description: "Probing is switched off, the entry names no address, or the server was tested moments ago" }
+
+  /api/v1/pqc/export/certificates:
+    post:
+      tags: [Post-quantum]
+      operationId: exportPqcInventory
+      summary: The cryptographic inventory, one row per certificate, as CSV or Excel
+      description: |
+        Modelled on an OMB M-23-02 cryptographic inventory: holder and organisation, function,
+        algorithms with their OIDs and key size, validity, and the post-quantum class, migrate-by
+        date, milestone and reason. The certificate filters apply. Audited as `inventory.exported`.
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [csv, xlsx], default: csv } }
+        - $ref: "#/components/parameters/pqc"
+        - $ref: "#/components/parameters/pqcKey"
+        - $ref: "#/components/parameters/pqcDueBy"
+        - $ref: "#/components/parameters/ownerType"
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/userId"
+        - $ref: "#/components/parameters/projectId"
+      responses:
+        "200":
+          description: The file
+          content:
+            text/csv: { schema: { type: string } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+
+  /api/v1/pqc/export/entities:
+    post:
+      tags: [Post-quantum]
+      operationId: exportPqcEntities
+      summary: The entity-level post-quantum summary, as CSV or Excel
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [csv, xlsx], default: csv } }
+      responses:
+        "200":
+          description: The file
+          content:
+            text/csv: { schema: { type: string } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+
+  /api/v1/admin/pqc/policy:
+    get:
+      tags: [Administration]
+      operationId: getPqcPolicy
+      summary: The post-quantum policy, for changing it
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+    put:
+      tags: [Administration]
+      operationId: setPqcPolicy
+      summary: Choose the post-quantum framework, and move its dates
+      description: |
+        `{"framework": "nist-ir-8547", "overrides": {"deprecated": "2029-12-31"}}`. A date equal to
+        the published one is not an override. Audited as `settings.changed`; starts a background
+        run classifying every certificate again, returned as `reclassification` (`202`-style
+        run, ask after it at its `statusUrl`).
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [framework]
+              properties:
+                framework: { type: string, enum: [nist-ir-8547, nist-ir-8547-high-impact, cnsa-2.0-web] }
+                overrides: { type: object, additionalProperties: { type: string, format: date } }
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Administration]
+      operationId: resetPqcPolicy
+      summary: Back to the configured framework and its published dates
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200": { $ref: "#/components/responses/Json" }
+
+  /api/v1/admin/email-templates:
+    get:
+      tags: [Administration]
+      operationId: listEmailTemplates
+      summary: The round-up's email templates, each with where its text comes from
+      description: |
+        `expiring-user`, `expiring-server` and `fragments` (the shared parts both are built
+        from; HTML only). Each half's `source` is `UI` (edited here), `DIRECTORY` (the
+        `template-directory` override) or `PACKAGED`, in that order of precedence;
+        `defaultHtml` and `defaultText` are what a reset would give back. Requires the
+        `notifications` licensed feature.
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200":
+          description: Every template
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EmailTemplate" }
+
+  /api/v1/admin/email-templates/{template}:
+    parameters:
+      - $ref: "#/components/parameters/emailTemplate"
+    get:
+      tags: [Administration]
+      operationId: getEmailTemplate
+      summary: One email template, as it stands
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200":
+          description: The template
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailTemplate" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Administration]
+      operationId: saveEmailTemplate
+      summary: Save new text for an email template, as a new version
+      description: |
+        Checked before it is saved: the sandbox's rules (no beans, types, constructors,
+        method calls beyond `#strings` and a collection's `size()`/`isEmpty()`, no
+        preprocessing, no `#{...}` or `@{...}`, fragments from `email/fragments` only, nothing
+        unescaped in HTML, 65,536 characters a half at most), and a render against every
+        sample round-up. A draft that fails either is refused with `400` and every reason in
+        `problems`. `text` may be left out to keep the plain-text half as it is. Audited as
+        `email-template.changed`.
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [html]
+              properties:
+                html: { type: string, maxLength: 65536 }
+                text: { type: string, maxLength: 65536 }
+                note: { type: string, maxLength: 500, description: Why, for the history. }
+      responses:
+        "200":
+          description: The template as it now stands
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailTemplate" }
+        "400": { $ref: "#/components/responses/TemplateRefused" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Administration]
+      operationId: resetEmailTemplate
+      summary: Take the edit away, so the directory's or the packaged template applies again
+      description: Written as a version of its own and audited as `email-template.reset`; nothing is written where there is no edit.
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200":
+          description: The template as it now stands
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailTemplate" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/admin/email-templates/{template}/versions:
+    parameters:
+      - $ref: "#/components/parameters/emailTemplate"
+    get:
+      tags: [Administration]
+      operationId: listEmailTemplateVersions
+      summary: An email template's history, newest first, without the text
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200":
+          description: Every version
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EmailTemplateVersion" }
+
+  /api/v1/admin/email-templates/{template}/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/emailTemplate"
+      - $ref: "#/components/parameters/emailTemplateVersion"
+    get:
+      tags: [Administration]
+      operationId: getEmailTemplateVersion
+      summary: One version, with its text (none on a reset)
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200":
+          description: The version
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { $ref: "#/components/schemas/EmailTemplateVersion" }
+                  html: { type: [string, "null"] }
+                  text: { type: [string, "null"] }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/admin/email-templates/{template}/versions/{version}/revert:
+    parameters:
+      - $ref: "#/components/parameters/emailTemplate"
+      - $ref: "#/components/parameters/emailTemplateVersion"
+    post:
+      tags: [Administration]
+      operationId: revertEmailTemplate
+      summary: Put an earlier version's text back, as a new version
+      description: Checked as a save is, since the sandbox may be stricter than it was. Audited as `email-template.reverted`.
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      responses:
+        "200":
+          description: The template as it now stands
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailTemplate" }
+        "400": { $ref: "#/components/responses/TemplateRefused" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/admin/email-templates/{template}/preview:
+    parameters:
+      - $ref: "#/components/parameters/emailTemplate"
+    post:
+      tags: [Administration]
+      operationId: previewEmailTemplate
+      summary: Render an email template, as saved or as drafted, without saving or sending anything
+      description: |
+        Against a made-up round-up, or one built from a real entry's certificates: a person's
+        (`entryId` for `expiring-user`) or a server's (for `expiring-server`), addressed as the
+        round-up would address it. Auditors may preview too. The page can also send the
+        preview to the signed-in administrator's own address (`POST .../{template}/test`);
+        that is for a person in a browser session, not a token, and is not part of this API.
+      x-required-scope: admin
+      security:
+        - apiToken: [admin]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                html: { type: string, description: A draft of the HTML half; left out for what is saved. }
+                text: { type: string, description: A draft of the plain-text half; left out for what is saved. }
+                message: { type: string, enum: [expiring-user, expiring-server], description: For `fragments`, which message to show them in. }
+                entryId: { type: integer, format: int64, description: A person or server to build the round-up from; left out for the sample. }
+                named: { type: boolean, description: Whether the sample greets its reader by name (default true). }
+      responses:
+        "200":
+          description: The message as it would be built
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  to: { type: [string, "null"] }
+                  about: { type: string }
+                  subject: { type: string }
+                  html: { type: string }
+                  text: { type: [string, "null"] }
+                  note: { type: [string, "null"] }
+                  sample: { type: boolean }
+        "400": { $ref: "#/components/responses/TemplateRefused" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/v1/people:
     get:
       tags: [People]
@@ -772,6 +1194,13 @@ paths:
           in: query
           description: Build every message and send none; answers 200 with what would have gone.
           schema: { type: boolean, default: false }
+        - name: background
+          in: query
+          description: >-
+            With dryRun, rehearse in the background instead: answers 202 with a run to ask
+            after (GET /api/v1/jobs/{id}), whose result is the same answer. One at a time;
+            it never holds up the real round-up, and is not recorded as a run of it.
+          schema: { type: boolean, default: false }
       responses:
         "200": { $ref: "#/components/responses/Json" }
         "202": { $ref: "#/components/responses/Accepted" }
@@ -966,6 +1395,16 @@ components:
       in: path
       required: true
       schema: { type: integer, format: int64 }
+    emailTemplate:
+      name: template
+      in: path
+      required: true
+      schema: { type: string, enum: [expiring-user, expiring-server, fragments] }
+    emailTemplateVersion:
+      name: version
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
     page:
       name: page
       in: query
@@ -1067,6 +1506,26 @@ components:
       in: query
       schema: { type: integer, format: int64 }
 
+    pqc:
+      name: pqc
+      in: query
+      description: Post-quantum class under the policy in force; repeat for more than one. Ignored where risk analysis is not licensed.
+      schema:
+        type: array
+        items: { type: string, enum: [NON_COMPLIANT, VULNERABLE, UNKNOWN, HYBRID, QUANTUM_SAFE] }
+      explode: true
+    pqcKey:
+      name: pqcKey
+      in: query
+      description: The key as the post-quantum report groups it (RSA 2048, EC 256, ML-DSA-65 ...); repeat for more than one.
+      schema: { type: array, items: { type: string } }
+      explode: true
+    pqcDueBy:
+      name: pqcDueBy
+      in: query
+      description: Due to migrate on or before this day under the policy in force.
+      schema: { type: string, format: date }
+
   responses:
     Json:
       description: JSON
@@ -1107,6 +1566,16 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    TemplateRefused:
+      description: The sandbox will not take this template; `problems` says every reason
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - { $ref: "#/components/schemas/Problem" }
+              - type: object
+                properties:
+                  problems: { type: array, items: { type: string } }
     TooManyRequests:
       description: The token is over its rate
       headers:
@@ -1125,6 +1594,40 @@ components:
         title: { type: string }
         status: { type: integer }
         detail: { type: string }
+    EmailTemplatePart:
+      type: object
+      properties:
+        content: { type: string }
+        source: { type: string, enum: [UI, DIRECTORY, PACKAGED] }
+        sourceLabel: { type: string }
+    EmailTemplate:
+      type: object
+      properties:
+        id: { type: string, enum: [expiring-user, expiring-server, fragments] }
+        label: { type: string }
+        description: { type: string }
+        hasText: { type: boolean }
+        message: { type: boolean, description: False for the shared parts, which are not sent on their own. }
+        html: { $ref: "#/components/schemas/EmailTemplatePart" }
+        text: { oneOf: [{ $ref: "#/components/schemas/EmailTemplatePart" }, { type: "null" }] }
+        defaultHtml: { $ref: "#/components/schemas/EmailTemplatePart" }
+        defaultText: { oneOf: [{ $ref: "#/components/schemas/EmailTemplatePart" }, { type: "null" }] }
+        edited: { type: boolean }
+        version: { type: [integer, "null"], description: The version in effect where it is edited here. }
+        updatedBy: { type: [string, "null"] }
+        updatedAt: { type: [string, "null"], format: date-time }
+        subject: { type: [string, "null"], description: How a message's subject is made. It is not a template. }
+    EmailTemplateVersion:
+      type: object
+      properties:
+        version: { type: integer }
+        action: { type: string, enum: [EDITED, REVERTED, RESET] }
+        actionLabel: { type: string }
+        revertedFrom: { type: [integer, "null"] }
+        note: { type: [string, "null"] }
+        createdBy: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        current: { type: boolean }
     Page:
       type: object
       properties:
@@ -1163,6 +1666,11 @@ components:
         revokedAt: { type: [string, "null"], format: date-time }
         risks: { type: array, items: { type: string } }
         cachedAt: { type: string, format: date-time }
+        pqcReadiness: { type: [string, "null"], enum: [NON_COMPLIANT, VULNERABLE, UNKNOWN, HYBRID, QUANTUM_SAFE, null], description: Post-quantum class under the policy in force; null where risk analysis is not licensed or not yet classified }
+        pqcKey: { type: [string, "null"] }
+        pqcSignature: { type: [string, "null"] }
+        pqcMigrateBy: { type: [string, "null"], format: date, description: The next date the policy sets for moving off its algorithms }
+        pqcReason: { type: [string, "null"] }
     ExpirySummary:
       type: object
       properties:

@@ -2,6 +2,7 @@ package com.winllc.certalert.inventory;
 
 import com.winllc.certalert.domain.CertificateStatus;
 import com.winllc.certalert.domain.OwnerType;
+import com.winllc.certalert.domain.PqcReadiness;
 import com.winllc.certalert.domain.RevocationStatus;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -33,6 +34,9 @@ import org.springframework.format.annotation.DateTimeFormat;
  * @param projectId in this project - where projects are licensed
  * @param serverId held by this server
  * @param userId held by this person
+ * @param pqc post-quantum readiness - where risk analysis is licensed
+ * @param pqcKey the key as the post-quantum report groups it: {@code RSA 2048}, {@code ML-DSA-65} (exact, any case)
+ * @param pqcDueBy due to migrate on or before this day under the policy in force
  */
 public record CertificateFilter(
         String q,
@@ -50,10 +54,21 @@ public record CertificateFilter(
         String risk,
         Long projectId,
         Long serverId,
-        Long userId) {
+        Long userId,
+        List<PqcReadiness> pqc,
+        List<String> pqcKey,
+        @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate pqcDueBy) {
 
     public static final CertificateFilter NONE =
-            new CertificateFilter(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            new CertificateFilter(
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+
+    /** The same filter, narrowed to these post-quantum classes and keys, and due by this day. */
+    public CertificateFilter withPqc(List<PqcReadiness> readiness, List<String> keys, LocalDate dueBy) {
+        return new CertificateFilter(q, status, ownerType, expiresWithinDays, expiresFrom, expiresTo, issuer, keyAlgorithm,
+                keySizeMin, keySizeMax, hashAlgorithm, revocation, risk, projectId, serverId, userId,
+                readiness == null ? pqc : readiness, keys == null ? pqcKey : keys, dueBy == null ? pqcDueBy : dueBy);
+    }
 
     /** What it narrows to, for the audit trail and a report's covering note: only what is set. */
     public Map<String, Object> describe() {
@@ -74,6 +89,9 @@ public record CertificateFilter(
         put(set, "projectId", projectId);
         put(set, "serverId", serverId);
         put(set, "userId", userId);
+        put(set, "pqc", pqc);
+        put(set, "pqcKey", pqcKey);
+        put(set, "pqcDueBy", pqcDueBy);
         return set;
     }
 

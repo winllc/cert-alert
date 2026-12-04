@@ -2,8 +2,10 @@ package com.winllc.certalert.service;
 
 import com.winllc.certalert.config.NotificationProperties;
 import com.winllc.certalert.domain.OutboundEmail;
-import com.winllc.certalert.domain.OwnerType;
 import com.winllc.certalert.license.Licensing;
+import com.winllc.certalert.mailtemplate.EmailRenderer;
+import com.winllc.certalert.mailtemplate.EmailTemplate;
+import java.io.Writer;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,8 +16,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
-import org.thymeleaf.TemplateEngine;
-import org.thymeleaf.context.Context;
 
 /**
  * Sends a round-up to the person who has to do something about it.
@@ -25,12 +25,13 @@ import org.thymeleaf.context.Context;
  * day, with everything of theirs that is expiring - which is the message somebody can
  * actually act on.
  *
- * <p>The message is rendered from Thymeleaf templates under {@code templates/email}, one
- * pair per kind of thing expiring: a person's own certificates and the certificates on
- * servers they are a point of contact for read differently and ask for different things, so
- * somebody who has both gets one of each rather than a single mixed list. Each goes out as
- * HTML with a plain-text alternative, and nothing in either is fetched when the message is
- * opened.
+ * <p>The message is rendered from Thymeleaf templates, one pair per kind of thing expiring:
+ * a person's own certificates and the certificates on servers they are a point of contact
+ * for read differently and ask for different things, so somebody who has both gets one of
+ * each rather than a single mixed list. Each goes out as HTML with a plain-text alternative,
+ * and nothing in either is fetched when the message is opened. The templates are an
+ * administrator's edit, a template directory's or the jar's, and are rendered in a sandbox
+ * whichever they are ({@link EmailRenderer}).
  *
  * <p>Absent a mail sender, or with sending switched off, this does nothing and says so
  * once. The notifications are still written and still show on the page. The same goes for
@@ -46,11 +47,8 @@ public class NotificationMailer {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationMailer.class);
 
-    private static final String USER_TEMPLATE = "email/expiring-user";
-    private static final String SERVER_TEMPLATE = "email/expiring-server";
-
     private final Optional<JavaMailSender> mailSender;
-    private final TemplateEngine templates;
+    private final EmailRenderer templates;
     private final NotificationProperties properties;
     private final Licensing licensing;
     private final MailOutbox outbox;
@@ -58,7 +56,7 @@ public class NotificationMailer {
 
     public NotificationMailer(
             Optional<JavaMailSender> mailSender,
-            TemplateEngine templates,
+            EmailRenderer templates,
             NotificationProperties properties,
             Licensing licensing,
             MailOutbox outbox,
@@ -155,13 +153,29 @@ public class NotificationMailer {
      *     putting the whole deployment into dry run to find out
      */
     public Run beginRun(boolean dryRun) {
-        return new Run(dryRun || properties.getEmail().isDryRun());
+        return beginRun(dryRun, Integer.MAX_VALUE);
+    }
+
+    /**
+     * @param previews how many of a rehearsal's messages to keep, as they would have gone
+     *     out. Every one is still built - a rehearsal that skipped the rest could not say
+     *     which of them would fail, nor count them as a real run would - but past this many
+     *     the text is thrown away as it is written rather than held for an answer that
+     *     shows only the first few.
+     */
+    public Run beginRun(boolean dryRun, int previews) {
+        // What the templates say is read again here, so an edit saved on another replica,
+        // or a file changed in the template directory, is what this run sends.
+        templates.refresh();
+        return new Run(dryRun || properties.getEmail().isDryRun(), Math.max(previews, 0), outbox);
     }
 
     /** One run's messages: what it built, queued and could not build, and how many. */
     public static final class Run {
 
         private final boolean dryRun;
+        private final int previews;
+        private final MailOutbox outbox;
         private int sent;
         private int overCap;
         private boolean warned;
@@ -171,13 +185,25 @@ public class NotificationMailer {
         private final List<Failure> failures = new ArrayList<>();
         /** What this run put in the outbox, for the caller to send once its transaction is done. */
         private final List<Long> queued = new ArrayList<>();
+        /** Built and not yet in the outbox: written together, by {@link #queued()}. */
+        private final List<OutboundEmail> building = new ArrayList<>();
 
-        private Run(boolean dryRun) {
+        private Run(boolean dryRun, int previews, MailOutbox outbox) {
             this.dryRun = dryRun;
+            this.previews = previews;
+            this.outbox = outbox;
         }
 
-        /** What this run queued, by outbox id. */
+        /**
+         * What this run queued, by outbox id - writing to the outbox, in the caller's
+         * transaction, whatever it has built since it was last asked. Hundreds of messages
+         * go in a few batched statements rather than two each.
+         */
         public List<Long> queued() {
+            if (!building.isEmpty()) {
+                queued.addAll(outbox.queueAll(List.copyOf(building)));
+                building.clear();
+            }
             return List.copyOf(queued);
         }
 
@@ -256,38 +282,40 @@ public class NotificationMailer {
             String address,
             ExpiryDigest digest,
             Long notificationId) {
-        String template = digest.getOwnerType() == OwnerType.USER ? USER_TEMPLATE : SERVER_TEMPLATE;
         try {
-            Context context = new Context(Locale.ENGLISH);
-            context.setVariable("digest", digest);
-
             String subject = settings.getSubjectPrefix() + digest.getHeadline();
-            String text = templates.process(template + ".txt", context);
-            String html = templates.process(template, context);
 
             if (run.dryRun) {
                 // Built and dropped, which is the point: everything that could go wrong in
-                // the building has already happened by here.
-                run.rendered.add(new Rendered(address, subject, text, html));
+                // the building has already happened by here. Past the previews it is built
+                // into nothing, so a rehearsal of thousands holds only what it shows.
+                if (run.rendered.size() < run.previews) {
+                    String text = templates.render(EmailTemplate.Part.TEXT, digest);
+                    String html = templates.render(EmailTemplate.Part.HTML, digest);
+                    run.rendered.add(new Rendered(address, subject, text, html));
+                } else {
+                    templates.render(EmailTemplate.Part.TEXT, digest, Writer.nullWriter());
+                    templates.render(EmailTemplate.Part.HTML, digest, Writer.nullWriter());
+                }
                 run.sent++;
                 return true;
             }
 
+            String text = templates.render(EmailTemplate.Part.TEXT, digest);
+            String html = templates.render(EmailTemplate.Part.HTML, digest);
             // One round-up of each kind per address is worth sending: a newer one replaces
             // whatever is still waiting from an earlier run.
             String supersedes = "digest:" + digest.getOwnerType() + ":" + address.toLowerCase(Locale.ROOT);
-            run.queued.add(outbox.queue(
-                    new OutboundEmail(
-                            OutboundEmail.Kind.DIGEST,
-                            settings.getFrom(),
-                            List.of(address),
-                            subject,
-                            text,
-                            html,
-                            supersedes,
-                            notificationId,
-                            Instant.now(clock)),
-                    false));
+            run.building.add(new OutboundEmail(
+                    OutboundEmail.Kind.DIGEST,
+                    settings.getFrom(),
+                    List.of(address),
+                    subject,
+                    text,
+                    html,
+                    supersedes,
+                    notificationId,
+                    Instant.now(clock)));
             run.sent++;
             return true;
         } catch (RuntimeException e) {

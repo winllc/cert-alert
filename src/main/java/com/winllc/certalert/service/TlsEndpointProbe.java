@@ -71,10 +71,22 @@ public class TlsEndpointProbe {
      *     presents nothing
      */
     public Handshake probe(String host, int port) {
+        return probe(null, host, port);
+    }
+
+    /**
+     * The same, connecting to an address already resolved and checked - so the name is not
+     * looked up a second time - and still asking for the host by name.
+     *
+     * @param address where to connect, or null to resolve the host
+     */
+    public Handshake probe(java.net.InetAddress address, String host, int port) {
         log.debug("Probing {}:{}", host, port);
         long startedNanos = System.nanoTime();
         try (Socket plain = new Socket()) {
-            plain.connect(new InetSocketAddress(host, port), (int) properties.getConnectTimeout().toMillis());
+            plain.connect(
+                    address == null ? new InetSocketAddress(host, port) : new InetSocketAddress(address, port),
+                    (int) properties.getConnectTimeout().toMillis());
             try (SSLSocket socket = (SSLSocket) socketFactory.createSocket(plain, host, port, true)) {
                 socket.setSoTimeout((int) properties.getReadTimeout().toMillis());
                 applyServerNameIndication(socket, host);

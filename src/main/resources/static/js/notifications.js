@@ -279,8 +279,10 @@
 
         $('#notifications-dry-run').on('click', function () {
             var $button = $(this).prop('disabled', true);
-            $('#notifications-digest-status').text('Rehearsing…');
-            post('/api/v1/notifications/digest?dryRun=true')
+            // In the background, as a job started by hand is: over a large directory it
+            // takes longer than a request should be held open, and the page asks after it.
+            $('#notifications-digest-status').text('Rehearsing in the background…');
+            window.CertAlert.runJob('/api/v1/notifications/digest?dryRun=true&background=true')
                 .done(function (result) {
                     $('#notifications-digest-status').text(
                         result.certificates + ' expiring, ' + result.peopleTold + ' would be told, '
@@ -293,7 +295,9 @@
                         $('#notifications-digest-status').text('');
                         return;
                     }
-                    $('#notifications-digest-status').text('The dry run failed; see the log.');
+                    $('#notifications-digest-status').text(xhr.status === 409
+                        ? 'A dry run is already running; try again when it has finished.'
+                        : 'The dry run failed; see the log.');
                 })
                 .always(function () {
                     $button.prop('disabled', false);

@@ -1,0 +1,36 @@
+/*
+ * The Post-quantum page and sections. Colours from app.css's contrast-checked shades; every
+ * bar is drawn beside its number, never instead of it (WCAG 1.4.1).
+ */
+.pqc-bar {
+    display: inline-block;
+    width: 8rem;
+    height: .5rem;
+    margin-right: .5rem;
+    vertical-align: middle;
+    background: #e6e9ee;
+    border: 1px solid #7c8591;
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.pqc-bar > span {
+    display: block;
+    height: 100%;
+    background: #8a4300;
+}
+
+.pqc-entities th,
+.pqc-entities td {
+    white-space: nowrap;
+}
+
+.pqc-entities th[scope="row"] {
+    white-space: normal;
+    min-width: 12rem;
+}
+
+#pqc-table td.pqc-why {
+    min-width: 20rem;
+    white-space: normal;
+}

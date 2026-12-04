@@ -164,8 +164,18 @@ final class DemoDirectoryData {
         // wildcard is here, then had nothing to flag.
         int wildcard = serverHealth.indexOf(
                 serverHealth.stream().filter(health -> health != Health.NONE).findFirst().orElse(null));
+        // Three healthy servers are already on post-quantum certificates - one ML-DSA, one
+        // ML-DSA key its issuer still signs with RSA, one composite - so the Post-quantum
+        // page has every class to show; the rest are RSA, as most estates are today.
+        java.util.Map<Integer, DemoCertificates.PostQuantum> postQuantum = new java.util.HashMap<>();
+        java.util.Iterator<DemoCertificates.PostQuantum> kinds = List.of(DemoCertificates.PostQuantum.values()).iterator();
+        for (int i = 0; i < servers && kinds.hasNext(); i++) {
+            if (serverHealth.get(i) == Health.YEARS && i != wildcard) {
+                postQuantum.put(i, kinds.next());
+            }
+        }
         for (int i = 0; i < servers; i++) {
-            entries.add(server(i, serverHealth.get(i), i == wildcard, addresses, names));
+            entries.add(server(i, serverHealth.get(i), i == wildcard, postQuantum.get(i), addresses, names));
         }
         return entries;
     }
@@ -257,7 +267,8 @@ final class DemoDirectoryData {
      * @param wildcard whether this is the one that also answers to {@code *.example.ic.gov}
      */
     private Entry server(
-            int index, Health health, boolean wildcard, List<String> addresses, List<String> names) {
+            int index, Health health, boolean wildcard, DemoCertificates.PostQuantum postQuantum,
+            List<String> addresses, List<String> names) {
         String role = SERVER_ROLES[index % SERVER_ROLES.length];
         String host = "%s%02d".formatted(shortNameOf(role), (index / SERVER_ROLES.length) + 1);
         String fqdn = host + ".example.ic.gov";
@@ -305,7 +316,11 @@ final class DemoDirectoryData {
         }
         contacts.stream().distinct().forEach(contact -> entry.addAttribute("serverPOC", contact));
 
-        if (health != Health.NONE) {
+        if (health != Health.NONE && postQuantum != null) {
+            entry.addAttribute("userCertificate;binary", certificates.issuePostQuantum(
+                    "CN=%s,O=Example Agency,C=US".formatted(fqdn),
+                    notBefore(health), notAfter(health), List.of(fqdn), postQuantum));
+        } else if (health != Health.NONE) {
             // One carries a wildcard as well, which is what the risky-name flag reads.
             List<String> sans = wildcard ? List.of(fqdn, "*.example.ic.gov") : List.of(fqdn);
             entry.addAttribute("userCertificate;binary", certificates.issue(

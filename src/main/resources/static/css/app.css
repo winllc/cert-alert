@@ -317,12 +317,23 @@ td.pocs {
 }
 
 .demo-strip {
-    padding: 0.5rem 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.25rem 1.5rem;
+    padding: 0.375rem 1rem;
     border-top: 1px solid rgba(255, 255, 255, 0.12);
     background: transparent;
     color: rgba(255, 255, 255, 0.85);
     font-size: 0.8125rem;
     text-align: center;
+}
+
+@media (max-width: 40rem) {
+    .demo-strip {
+        font-size: 0.75rem;
+        line-height: 1.35;
+    }
 }
 
 /* What a demo says when somebody presses something. Fixed at the bottom so it is the same
@@ -514,7 +525,7 @@ tr.notification-unread td:first-child {
 /* Links in running text are underlined, not told apart by colour alone (1.4.1). */
 main a:not(.btn):not(.page-link):not(.list-group-item):not(.nav-link):not(.dropdown-item):not(.card-link-plain),
 .demo-strip a,
-.card-actions a {
+.card-actions a:not(.btn):not(.dropdown-item) {
     text-decoration: underline;
 }
 /* A link or a quiet button inside a tinted badge takes the badge's (dark enough) colour. */
@@ -538,4 +549,285 @@ main a:not(.btn):not(.page-link):not(.list-group-item):not(.nav-link):not(.dropd
     bottom: 2.5rem;
     z-index: 1060;
     max-width: 22rem;
+}
+
+/*
+ * Less on the screen at once.
+ *
+ * What follows is the furniture that keeps a page quiet: the account menu, the roll-up strip,
+ * the filter bar with its chips, the column chooser, quiet status labels, and the summary
+ * that leads a details page. Everything it hides is one press away and reachable from the
+ * keyboard: the collapsed parts are Bootstrap collapses and dropdowns, which keep
+ * aria-expanded on the button that opens them.
+ */
+
+/* The account menu's button: a name and an avatar, nothing else on the bar. */
+.account-toggle {
+    background: none;
+    border: 0;
+    color: inherit;
+}
+
+.account-menu {
+    min-width: 16rem;
+    max-width: 22rem;
+}
+
+.account-menu .dropdown-header {
+    padding-bottom: 0.25rem;
+}
+
+/* The roll-up: one card, four numbers. */
+.stat-strip .stat {
+    padding: 0.75rem 1rem;
+}
+
+.stat-strip .stat + .stat {
+    border-left: 1px solid var(--tblr-border-color);
+}
+
+@media (max-width: 47.99rem) {
+    .stat-strip .stat:nth-child(odd) {
+        border-left: 0;
+    }
+
+    .stat-strip .stat:nth-child(n+3) {
+        border-top: 1px solid var(--tblr-border-color);
+    }
+}
+
+.stat-value {
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.stat-label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: #555d66;
+    font-size: 0.8125rem;
+}
+
+.stat-dot {
+    display: inline-block;
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+}
+
+/* The filter bar: the search box, the button that opens the filters, what is applied as
+   chips, and the column chooser. The filters themselves sit under it, collapsed. */
+.filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.filter-search {
+    width: 16rem;
+    max-width: 100%;
+}
+
+.filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.filter-chips:empty {
+    display: none;
+}
+
+.filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.0625rem 0.375rem 0.0625rem 0.5rem;
+    border: 1px solid #c3c9d0;
+    border-radius: 999px;
+    background: var(--tblr-bg-surface-secondary);
+    color: inherit;
+    font: inherit;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    cursor: pointer;
+}
+
+.filter-chip:hover {
+    border-color: #7c8591;
+}
+
+.filter-chip .icon {
+    width: 0.875rem;
+    height: 0.875rem;
+}
+
+/* A chip that says what is in force but is not a choice anybody made. */
+.filter-chip-fixed {
+    cursor: default;
+    padding-right: 0.5rem;
+}
+
+.filter-panel {
+    padding-top: 0.75rem;
+}
+
+/* The column chooser: a short list of switches, scrolling if it has to. */
+.column-chooser-menu {
+    min-width: 14rem;
+    max-height: 22rem;
+    overflow-y: auto;
+    padding: 0.5rem 0.75rem;
+}
+
+.column-chooser-menu legend {
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #555d66;
+    margin-bottom: 0.25rem;
+}
+
+.column-chooser-menu .form-check {
+    margin-bottom: 0.25rem;
+}
+
+/* Quiet status: what is fine is said in plain text with a dot; only what needs attention
+   gets a tinted badge. The words carry the meaning; the dot only helps the eye. */
+.status-quiet {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+}
+
+.status-quiet::before {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: #9aa0ac;
+}
+
+.status-quiet.status-valid::before {
+    background: #2fb344;
+}
+
+/* A card's own actions, in its header: small, and wrapping under the title on a phone. */
+.card-header .card-actions .btn-list {
+    flex-wrap: wrap;
+}
+
+/* The certificate detail on a details page: the facts that matter, then the rest behind a
+   button. */
+.cert-more-toggle {
+    padding: 0;
+    font-size: 0.8125rem;
+}
+
+/* An empty table, or an empty list, says what to do next. */
+.empty-hint {
+    color: #555d66;
+}
+
+/* A section heading on a page of many cards (metrics). */
+.section-title {
+    margin: 0.5rem 0 0.75rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #555d66;
+}
+
+section + section {
+    margin-top: 1.5rem;
+}
+
+/* The certificates page's bulk action: only there once rows are picked. */
+.bulk-contact {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.5rem;
+}
+
+.bulk-contact[hidden] {
+    display: none;
+}
+
+/* A sub-heading inside the directory-entry card of a details page. */
+.entry-heading {
+    margin-bottom: 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #555d66;
+}
+
+/* A status line with nothing to say takes no room. */
+p[role="status"]:empty {
+    margin: 0;
+}
+
+/* The certificate inventory on a narrow screen: the long DNs wrap at a readable width and the
+   table scrolls sideways, rather than breaking a DN into a column of single characters. */
+#certificates td.text-break {
+    min-width: 14rem;
+}
+
+#certificates td:nth-child(5) {
+    white-space: nowrap;
+}
+
+/* A scrolling table keeps everything inside it, the visually hidden header text included:
+   that text is absolutely positioned, and without a positioned ancestor inside the scroller it
+   escaped it and widened the whole page on a phone. */
+.table-responsive {
+    position: relative;
+}
+
+/* On a phone a card's own actions go under its title rather than off the side. */
+@media (max-width: 47.99rem) {
+    .card-header {
+        flex-wrap: wrap;
+        row-gap: 0.5rem;
+    }
+
+    .card-header .card-actions {
+        margin-left: 0;
+    }
+}
+
+/* A list in a card's header stays inside it, however long its longest choice. */
+.card-actions .form-select {
+    max-width: 15rem;
+}
+
+/* The account menu's name and username read as written, not as a shouted label. */
+.account-menu .dropdown-header {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 0.875rem;
+}
+
+/* Email templates: the rendered message, in a frame that runs nothing, tall enough to read. */
+.email-preview-frame {
+    height: 32rem;
+    background: #fff;
+}
+
+#preview-text {
+    white-space: pre-wrap;
+    max-height: 32rem;
+    overflow: auto;
 }

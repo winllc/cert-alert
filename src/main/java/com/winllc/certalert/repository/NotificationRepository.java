@@ -5,6 +5,7 @@ import jakarta.persistence.QueryHint;
 import java.time.Instant;
 import org.hibernate.jpa.HibernateHints;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -98,6 +99,17 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     @QueryHints(@QueryHint(name = HibernateHints.HINT_FLUSH_MODE, value = "COMMIT"))
     Optional<Notification> findFirstByRecipientAddressAndRecipientUserIdIsNullAndKindOrderByCreatedAtDesc(
             String recipientAddress, com.winllc.certalert.domain.NotificationKind kind);
+
+    /**
+     * Every round-up there is, newest first. A run reads them once, rather than asking after
+     * each person's in turn - which on a directory of any size was a query per person.
+     */
+    List<Notification> findByKindOrderByCreatedAtDescIdDesc(com.winllc.certalert.domain.NotificationKind kind);
+
+    /** Removes these, a chunk at a time: the round-ups a run found had stopped being true. */
+    @Modifying
+    @Query("delete from Notification n where n.id in :ids")
+    int deleteByIdIn(@Param("ids") Collection<Long> ids);
 
     /**
      * Removes the round-ups this run did not write, which are the ones that no longer say

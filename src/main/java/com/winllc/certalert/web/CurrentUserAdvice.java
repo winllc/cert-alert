@@ -30,7 +30,8 @@ import org.springframework.web.bind.annotation.ModelAttribute;
  * does not include, and carries the evaluation banner and the renewal warning.
  */
 @ControllerAdvice(assignableTypes = {
-    ViewController.class, LicenseScreenController.class, AuditAdminController.class, BasicErrorController.class
+    ViewController.class, LicenseScreenController.class, AuditAdminController.class, BasicErrorController.class,
+    com.winllc.certalert.pqc.web.PqcPageController.class
 })
 public class CurrentUserAdvice {
 

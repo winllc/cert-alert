@@ -162,6 +162,19 @@ public class JobRuns {
             T value = (T) result[0];
             return value;
         }
+
+        /**
+         * Runs work under a lock of its own without recording it as a run of a job: no
+         * {@code job.completed}, no metric, no webhook. For a rehearsal, which reads and
+         * changes nothing and is not a run of anything - only somebody asking a question
+         * that takes a while to answer. One at a time, all the same: two rehearsals of a
+         * large round-up at once would be twice the work for the same answer.
+         *
+         * @throws AlreadyRunningException where the lock is held
+         */
+        public <T> T alone(String lock, String job, Supplier<T> work) {
+            return locks.runExclusively(lock, work).orElseThrow(() -> new AlreadyRunningException(job));
+        }
     }
 
     /**
