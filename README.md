@@ -3084,7 +3084,7 @@ endpoint probe has no schedule, so neither does this.
 |---|---|---|---|
 | `GET` | `/api/v1/pqc/summary` | `certificates:read` | The whole report: counts by class, by key, by signature, milestones, trend, worst entities, endpoint tests, the policy |
 | `GET` | `/api/v1/pqc/policy` | `certificates:read` | The policy in force, every value with its source, checked date and status |
-| `GET` | `/api/v1/pqc/entities?type=servers\|people\|projects\|organizations\|suborganizations` | `certificates:read` | Every entity's counts by class |
+| `GET` | `/api/v1/pqc/entities?type=server\|person\|project\|organization\|sub-organization` | `certificates:read` | Every entity's counts by class |
 | `GET` | `/api/v1/pqc/servers/{id}` | `certificates:read` | One server's certificates and tests |
 | `GET` | `/api/v1/pqc/people/{id}` | `people:read` | One person's certificates |
 | `GET` | `/api/v1/pqc/endpoint-tests`, `/api/v1/servers/{id}/pqc-tests` | `certificates:read` | TLS test results |

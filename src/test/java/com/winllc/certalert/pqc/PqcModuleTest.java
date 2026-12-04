@@ -277,6 +277,26 @@ class PqcModuleTest {
         assertThat(entities).isNotEmpty();
     }
 
+    /**
+     * An auditor reads every row and every entity, so may take them away as files too, as with
+     * the certificate export: both are POSTs only for their CSRF token and their audit record.
+     */
+    @Test
+    void anAuditorMayDownloadBothExports() throws Exception {
+        mockMvc.perform(post("/api/v1/pqc/export/certificates").param("format", "csv")
+                        .with(user("aud").roles("USER", "AUDITOR")).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("text/csv;charset=UTF-8"));
+        mockMvc.perform(post("/api/v1/pqc/export/entities").param("format", "xlsx")
+                        .with(user("aud").roles("USER", "AUDITOR")).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(com.winllc.certalert.export.CertificateExport.XLSX_CONTENT_TYPE));
+        // Still read-only otherwise: the policy is not theirs to change.
+        mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("aud").roles("USER", "AUDITOR")).with(csrf())
+                        .contentType("application/json").content("{\"framework\":\"nist-ir-8547\"}"))
+                .andExpect(status().isForbidden());
+    }
+
     @Test
     void theServerPageHasAPostQuantumSection() throws Exception {
         String page = mockMvc.perform(get("/servers/" + serverId("rsa01")).with(user("admin").roles("USER", "ADMIN")))
