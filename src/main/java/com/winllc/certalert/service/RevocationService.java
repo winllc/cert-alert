@@ -90,26 +90,32 @@ public class RevocationService {
         // held and is skipped. Better to stop, say so, and let tomorrow's run start afresh.
         long deadline = startedNanos + properties.getMaxRunTime().toNanos();
         boolean stoppedEarly = false;
-        pages:
-        for (OwnerType type : OwnerType.values()) {
-            long cursor = 0;
-            while (true) {
-                if (System.nanoTime() - deadline > 0) {
-                    stoppedEarly = true;
-                    break pages;
+        try {
+            pages:
+            for (OwnerType type : OwnerType.values()) {
+                long cursor = 0;
+                while (true) {
+                    if (System.nanoTime() - deadline > 0) {
+                        stoppedEarly = true;
+                        break pages;
+                    }
+                    // Between pages: a run whose lock was lost stops rather than overlap another.
+                    JobLocks.ensureHeld();
+                    RevocationPageProcessor.Page page = pageProcessor.check(type, cursor, PAGE_SIZE, now);
+                    if (page.entries() == 0) {
+                        break;
+                    }
+                    entries += page.entries();
+                    checked += page.checked();
+                    revoked += page.revoked();
+                    unknown += page.unknown();
+                    cursor = page.lastOwnerId();
                 }
-                // Between pages: a run whose lock was lost stops rather than overlap another.
-                JobLocks.ensureHeld();
-                RevocationPageProcessor.Page page = pageProcessor.check(type, cursor, PAGE_SIZE, now);
-                if (page.entries() == 0) {
-                    break;
-                }
-                entries += page.entries();
-                checked += page.checked();
-                revoked += page.revoked();
-                unknown += page.unknown();
-                cursor = page.lastOwnerId();
             }
+        } finally {
+            // Nothing held between runs: the next run fetches afresh anyway, and the lists of
+            // a large PKI are a lot of heap to keep for a day for the odd sign-in.
+            crls.clear();
         }
 
         Result result = new Result(

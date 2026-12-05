@@ -40,6 +40,12 @@ import org.springframework.stereotype.Component;
  * {@code nextUpdate}, is not asked again for {@link #RETRY_AFTER}: a directory names the
  * same few points on every certificate, and asking once per certificate is a timeout per
  * certificate when one of them is down.
+ *
+ * <p>What is held is bounded: {@code cert-alert.revocation.crl-cache-max-bytes} of lists as
+ * they were downloaded, the least recently used going first once that is passed. A parsed list
+ * takes several times its download on the heap, a large PKI's lists can each be many
+ * megabytes, and sign-in adds the lists of whatever certificates people present - unbounded,
+ * a deployment reading many authorities would hold gigabytes between runs.
  */
 @Component
 public class CrlStore {
@@ -160,6 +166,51 @@ public class CrlStore {
         held.clear();
     }
 
+    /** The lists held, as downloaded: what {@code crl-cache-max-bytes} bounds. */
+    long heldBytes() {
+        long total = 0;
+        for (CompletableFuture<Held> holding : held.values()) {
+            Held answer = holding.getNow(null);
+            if (answer != null) {
+                total += answer.bytes;
+            }
+        }
+        return total;
+    }
+
+    /**
+     * Drops the least recently used lists until what is held fits, keeping the one just
+     * fetched whatever its size: it is about to be used. Failures and downloads under way
+     * weigh nothing and are left alone.
+     */
+    private void evictBeyondLimit(String keep) {
+        long limit = properties.getCrlCacheMaxBytes();
+        long total = heldBytes();
+        while (total > limit) {
+            String oldest = null;
+            Held oldestHeld = null;
+            for (Map.Entry<String, CompletableFuture<Held>> entry : held.entrySet()) {
+                Held answer = entry.getValue().getNow(null);
+                if (answer == null || answer.crl == null || entry.getKey().equals(keep)) {
+                    continue;
+                }
+                if (oldestHeld == null || answer.lastUsed < oldestHeld.lastUsed) {
+                    oldest = entry.getKey();
+                    oldestHeld = answer;
+                }
+            }
+            if (oldest == null) {
+                return;
+            }
+            CompletableFuture<Held> holding = held.get(oldest);
+            if (holding != null && holding.getNow(null) == oldestHeld && held.remove(oldest, holding)) {
+                log.debug("Dropped the CRL from {} ({} bytes) to keep what is held under {} bytes",
+                        oldest, oldestHeld.bytes, limit);
+            }
+            total -= oldestHeld.bytes;
+        }
+    }
+
     /**
      * One download per distribution point, however many ask for it at once.
      *
@@ -204,12 +255,14 @@ public class CrlStore {
             byte[] bytes = with.get(url, ACCEPT);
             X509CRL crl = (X509CRL) CertificateFactory.getInstance("X.509")
                     .generateCRL(new ByteArrayInputStream(bytes));
-            mine.complete(new Held(crl, keepUntil(crl, clock.instant())));
+            Held fetched = new Held(crl, keepUntil(crl, clock.instant()), bytes.length);
+            mine.complete(fetched);
             log.info("Fetched a CRL from {}: {} entries, next update {}",
                     url,
                     crl.getRevokedCertificates() == null ? 0 : crl.getRevokedCertificates().size(),
                     crl.getNextUpdate());
-            return Optional.of(verify(crl, url, issuer));
+            evictBeyondLimit(url);
+            return Optional.of(verify(fetched, url, issuer));
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
             // One unreachable distribution point is not the end of the check; the next one
             // in the certificate may answer, and an unanswered question reads as unknown.
@@ -222,14 +275,16 @@ public class CrlStore {
             return Optional.empty();
         } finally {
             // Whatever went wrong, nobody waiting on this is left waiting.
-            mine.complete(new Held(null, clock.instant().plus(RETRY_AFTER)));
+            mine.complete(new Held(null, clock.instant().plus(RETRY_AFTER), 0));
         }
     }
 
     private Optional<Fetched> answer(Held answer, String url, X509Certificate issuer) {
-        return answer == null || answer.crl() == null
-                ? Optional.empty()
-                : Optional.of(verify(answer.crl(), url, issuer));
+        if (answer == null || answer.crl == null) {
+            return Optional.empty();
+        }
+        answer.used();
+        return Optional.of(verify(answer, url, issuer));
     }
 
     /** Somebody else's download, waited on no longer than this caller would wait on its own. */
@@ -253,8 +308,10 @@ public class CrlStore {
      * <p>Not fatal either way - what to do about an unverified CRL is the caller's decision
      * and a configured one - but it is recorded, because a list fetched over plain HTTP
      * from a URL the certificate names is only as trustworthy as whatever answered.
+
      */
-    private Fetched verify(X509CRL crl, String url, X509Certificate issuer) {
+    private Fetched verify(Held held, String url, X509Certificate issuer) {
+        X509CRL crl = held.crl;
         if (issuer == null) {
             return new Fetched(crl, url, false);
         }
@@ -292,11 +349,29 @@ public class CrlStore {
         return message == null || message.isBlank() ? e.getClass().getSimpleName() : message;
     }
 
-    /** A list, or - with none - a distribution point that gave none, and until when. */
-    private record Held(X509CRL crl, Instant until) {
+    /**
+     * A list, or - with none - a distribution point that gave none, and until when; with its
+     * size as downloaded and when it was last used.
+     */
+    private static final class Held {
+
+        private final X509CRL crl;
+        private final Instant until;
+        private final long bytes;
+        private volatile long lastUsed = System.nanoTime();
+
+        Held(X509CRL crl, Instant until, long bytes) {
+            this.crl = crl;
+            this.until = until;
+            this.bytes = bytes;
+        }
 
         boolean reusableAt(Instant now) {
             return now.isBefore(until);
+        }
+
+        void used() {
+            lastUsed = System.nanoTime();
         }
     }
 }

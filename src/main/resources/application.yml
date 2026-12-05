@@ -505,6 +505,9 @@ cert-alert:
     workers: 8
     allow-unverified-crl: true
     crl-cache-ttl: 6h
+    # Most of the fetched lists held at once, counted as downloaded (a parsed list is several
+    # times that on the heap); the least recently used is dropped first. Cleared after a run.
+    crl-cache-max-bytes: 67108864
     # Counted as it downloads; a list over this is dropped there and then.
     max-crl-bytes: 16777216
     connect-timeout: 10s

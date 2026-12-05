@@ -86,6 +86,14 @@ public class RevocationProperties {
     private Duration crlCacheTtl = Duration.ofHours(6);
 
     /**
+     * How much of the fetched lists is held at once, counted as downloaded; the least
+     * recently used is dropped, and fetched again if it is needed again, once this is passed.
+     * A parsed list takes several times its download on the heap. A list on its own larger
+     * than this is still held while it is in use.
+     */
+    private long crlCacheMaxBytes = 64L * 1024 * 1024;
+
+    /**
      * A CRL larger than this is refused. The download is counted as it arrives and dropped
      * the moment it passes this, so a list - or something posing as one - cannot fill the
      * heap before anything gets to look at its size.
@@ -194,6 +202,14 @@ public class RevocationProperties {
 
     public void setCrlCacheTtl(Duration crlCacheTtl) {
         this.crlCacheTtl = crlCacheTtl;
+    }
+
+    public long getCrlCacheMaxBytes() {
+        return crlCacheMaxBytes;
+    }
+
+    public void setCrlCacheMaxBytes(long crlCacheMaxBytes) {
+        this.crlCacheMaxBytes = Math.max(0, crlCacheMaxBytes);
     }
 
     public int getMaxCrlBytes() {

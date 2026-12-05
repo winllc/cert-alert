@@ -3941,6 +3941,7 @@ Revocation, under `cert-alert.revocation`:
 | `default-ocsp-url`     | unset               | Responder to ask about a certificate that names none; the certificate's own always wins |
 | `allow-unverified-crl` | `true`              | Believe a CRL whose signature could not be checked |
 | `crl-cache-ttl`        | `6h`                | Ceiling on how long a fetched list is reused |
+| `crl-cache-max-bytes`  | `67108864`          | Most of the fetched lists held at once, as downloaded; the least recently used goes first. Nothing is held between runs |
 | `max-crl-bytes`        | `16777216`          | A larger list is dropped as it downloads     |
 | `connect-timeout`      | `10s`               | Reaching a distribution point or responder   |
 | `read-timeout`         | `30s`               | Each wait for one to answer                  |
