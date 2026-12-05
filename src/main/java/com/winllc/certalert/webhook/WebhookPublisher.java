@@ -1,13 +1,17 @@
 package com.winllc.certalert.webhook;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
@@ -18,9 +22,25 @@ import tools.jackson.databind.ObjectMapper;
  * <p>What is written is the body exactly as it will be sent - CertAlert's JSON envelope, or a
  * Slack or Teams message - so the delivery log shows what the receiver got, and a retry
  * sends the same bytes (with a fresh timestamp and signature).
+ *
+ * <p>The enabled endpoints are read at most once every {@link #ENDPOINTS_FOR}, not once per
+ * event: a day on which a CA's whole issuance batch crosses the warning threshold raises an
+ * alert per certificate. Changes made here are seen at once ({@link #endpointsChanged});
+ * those made on another replica within that time. An endpoint deleted elsewhere in the
+ * meantime fails the delivery's foreign key when the transaction commits; the list is then
+ * read again for the next event. An alert's deliveries are written in a transaction of their
+ * own (see {@code AlertDispatcher}), so that costs one alert's webhooks, recorded as a failed
+ * delivery, rather than the page that raised it.
  */
 @Service
 public class WebhookPublisher {
+
+    static final Duration ENDPOINTS_FOR = Duration.ofSeconds(30);
+
+    /** What an event needs from an endpoint, so the cache holds no entity. */
+    private record Target(Long id, WebhookEndpoint.Format format, Set<WebhookEvent> events) {}
+
+    private record Targets(List<Target> list, Instant until) {}
 
     private final WebhookEndpointRepository endpoints;
     private final WebhookDeliveryRepository deliveries;
@@ -29,6 +49,7 @@ public class WebhookPublisher {
     private final ObjectMapper json;
     private final Clock clock;
     private final TransactionTemplate joining;
+    private volatile Targets targets;
 
     public WebhookPublisher(
             WebhookEndpointRepository endpoints,
@@ -56,25 +77,71 @@ public class WebhookPublisher {
         if (!properties.isEnabled()) {
             return 0;
         }
-        Integer queued = joining.execute(status -> {
-            List<WebhookEndpoint> wanting = endpoints.findByEnabledTrue().stream()
-                    .filter(endpoint -> endpoint.wants(type))
-                    .toList();
-            if (wanting.isEmpty()) {
-                return 0;
-            }
-            String eventId = UUID.randomUUID().toString();
-            Instant now = Instant.now(clock);
-            for (WebhookEndpoint endpoint : wanting) {
-                deliveries.save(new WebhookDelivery(
-                        endpoint.getId(), eventId, type, render(endpoint.getFormat(), eventId, type, now, data, summary), now));
-            }
-            return wanting.size();
-        });
+        Integer queued = joining.execute(status -> write(type, data, summary));
         if (queued != null && queued > 0) {
             outbox.sendAfterCommit();
         }
         return queued == null ? 0 : queued;
+    }
+
+    private int write(WebhookEvent type, Map<String, ?> data, String summary) {
+        List<Target> wanting = enabled().stream()
+                .filter(target -> target.events().contains(type))
+                .toList();
+        if (wanting.isEmpty()) {
+            return 0;
+        }
+        forgetIfRolledBack();
+        String eventId = UUID.randomUUID().toString();
+        Instant now = Instant.now(clock);
+        for (Target target : wanting) {
+            deliveries.save(new WebhookDelivery(
+                    target.id(), eventId, type, render(target.format(), eventId, type, now, data, summary), now));
+        }
+        return wanting.size();
+    }
+
+    private List<Target> enabled() {
+        Instant now = Instant.now(clock);
+        Targets held = targets;
+        if (held == null || !now.isBefore(held.until())) {
+            List<Target> read = endpoints.findByEnabledTrue().stream()
+                    .map(endpoint -> new Target(endpoint.getId(), endpoint.getFormat(), Set.copyOf(endpoint.getEvents())))
+                    .toList();
+            held = new Targets(read, now.plus(ENDPOINTS_FOR));
+            targets = held;
+        }
+        return held.list();
+    }
+
+    /** An endpoint deleted since the list was read is the likeliest reason for a write to fail. */
+    private void forgetIfRolledBack() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) {
+                        targets = null;
+                    }
+                }
+            });
+        }
+    }
+
+    /**
+     * Forgets the enabled endpoints, now and again once the transaction making the change
+     * commits - a page that read them in between would otherwise keep the old list.
+     */
+    void endpointsChanged() {
+        targets = null;
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    targets = null;
+                }
+            });
+        }
     }
 
     /** A test event to one endpoint, whatever it subscribes to and whether or not it is enabled. */
