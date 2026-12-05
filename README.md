@@ -1337,7 +1337,10 @@ Every setting has an environment variable (`CERT_ALERT_SSO_OIDC_ISSUER_URI`, ...
    (`https://<adfs>/FederationMetadata/2007-06/FederationMetadata.xml`). The metadata is
    read again every `metadata-refresh` (an hour), and at once - at most every five minutes -
    when a response's signature does not verify, so a rolled certificate is picked up without
-   a restart; a read that fails keeps the copy that last worked. Where ADFS requires
+   a restart; a read that fails keeps the copy that last worked. Every request to an identity
+   provider - SAML metadata from a URL, and OpenID Connect discovery, token, user info and key
+   set - has 5 seconds to connect and 10 seconds for each read, so a provider that stops
+   answering fails a sign-in rather than holding it. Where ADFS requires
    signed requests, give `signing-key-location` (PEM, PKCS#8) and `signing-certificate-location`.
 4. For an ADFS this application cannot reach, save the metadata and use
    `metadata-location: file:/path/to/metadata.xml` (Helm: `sso.saml.metadataConfigMap`).
