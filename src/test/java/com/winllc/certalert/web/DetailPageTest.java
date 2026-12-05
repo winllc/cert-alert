@@ -263,6 +263,44 @@ class DetailPageTest {
                 .andExpect(status().isBadRequest());
     }
 
+    /**
+     * The library searches and orders by whatever a column names. One the table does not
+     * show - the address a record came from, its whole JSON line - is not searched, so the
+     * count of matches cannot be used to read it back a character at a time.
+     */
+    @Test
+    void theAuditTableSearchesOnlyItsOwnColumns() throws Exception {
+        for (String hidden : java.util.List.of("sourceIp", "line", "actorId", "hash", "subjectDn")) {
+            String probing = request().replace("""
+                    "columns":[""", """
+                    "columns":[{"data":"%s","name":"x","searchable":true,"orderable":true,
+                                "search":{"value":"no-such-value-anywhere","regex":false}},""".formatted(hidden))
+                    .replace("\"order\":[{\"column\":0", "\"order\":[{\"column\":1");
+            mockMvc.perform(post(AUDIT + "?subjectType=USER&subjectId=" + userId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(probing)
+                            .with(csrf()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.recordsTotal").value(2))
+                    .andExpect(jsonPath("$.recordsFiltered").value(2));
+        }
+    }
+
+    /** The action's column shows the label and is ordered by the action, which is what is stored. */
+    @Test
+    void theAuditTableOrdersByTheAction() throws Exception {
+        String byAction = request().replace("""
+                "columns":[""", """
+                "columns":[{"data":"label","name":"action","searchable":false,"orderable":true,
+                            "search":{"value":"","regex":false}},""");
+        mockMvc.perform(post(AUDIT + "?subjectType=USER&subjectId=" + userId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(byAction)
+                        .with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recordsFiltered").value(2));
+    }
+
     /** The whole of a history in one response is not something the table can ask for. */
     @Test
     void anEntrysHistoryIsNotReadAllAtOnce() throws Exception {
