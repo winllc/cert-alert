@@ -3182,7 +3182,11 @@ in the live directory - entry present, not disabled or locked, administrator by
 `admin-identifiers` or a directory group (an IdP group does not count) - and that every
 recipient is inside the allowed domains; a run that fails a check sends nothing and says why
 on the page and in the audit trail. Otherwise the email the email goes through the mail outbox (sent after the commit, retried while
-the mail server is down). A report holds at most `cert-alert.exports.report-max-rows` (50,000)
+the mail server is down). **Send now** sends one outside its schedule, in the background
+(`POST /api/v1/admin/reports/{id}/send` answers `202` with a run to ask after, which fails
+with the reason where the send did); each send, scheduled or by hand, holds a lock of that
+report's own, so pressing it twice, or while the schedule is sending the same report, sends
+it once. A report holds at most `cert-alert.exports.report-max-rows` (50,000)
 rows and 15 MB, and the email says when it was cut. Created, deleted and every send are audited
 (`report.created`, `report.deleted`, `report.sent` with recipients and count). A report sends
 the inventory to the addresses typed, so **`cert-alert.exports.report-recipient-domains` is
