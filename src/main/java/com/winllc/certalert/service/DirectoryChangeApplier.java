@@ -13,7 +13,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Applies one changelog entry to the cache.
@@ -29,6 +30,10 @@ import org.springframework.transaction.annotation.Transactional;
  * tree, and buys three things: applying a change is idempotent, so a change replayed after a
  * crash is harmless; the result cannot drift from what a sweep would have written; and the
  * certificate reconciliation, roll-ups and alert transitions all come along for free.
+ *
+ * <p>No transaction is held while the directory is read: a slow directory would otherwise
+ * hold a database connection for as long as it took to answer. The writes are each their
+ * own transaction, as the sweep's batches are.
  */
 @Service
 @ConditionalOnProperty(prefix = "cert-alert.ldap.changelog", name = "enabled", havingValue = "true")
@@ -40,16 +45,19 @@ public class DirectoryChangeApplier {
     private final DirectoryPersistenceService persistenceService;
     private final DirectoryUserRepository userRepository;
     private final DirectoryServerRepository serverRepository;
+    private final TransactionTemplate transaction;
 
     public DirectoryChangeApplier(
             LdapEntryReader entryReader,
             DirectoryPersistenceService persistenceService,
             DirectoryUserRepository userRepository,
-            DirectoryServerRepository serverRepository) {
+            DirectoryServerRepository serverRepository,
+            PlatformTransactionManager transactions) {
         this.entryReader = entryReader;
         this.persistenceService = persistenceService;
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
+        this.transaction = new TransactionTemplate(transactions);
     }
 
     /** What one change did. */
@@ -60,12 +68,7 @@ public class DirectoryChangeApplier {
         IGNORED
     }
 
-    /**
-     * Applies one change, in one transaction. The transaction is here rather than on the
-     * helpers below because those are called from inside this class, where a proxy would
-     * not intercept them - and a modifying delete outside a transaction simply fails.
-     */
-    @Transactional
+    /** Applies one change: reads the directory first, then writes, each write committing on its own. */
     public Outcome apply(ChangelogEntry change, Instant now) {
         return switch (change.changeType()) {
             case DELETE -> removed(change.targetDn());
@@ -112,8 +115,8 @@ public class DirectoryChangeApplier {
 
     /** Drops an entry from the cache, if it was ever in it. */
     private Outcome removed(String dn) {
-        int deleted = userRepository.deleteByDn(dn) + serverRepository.deleteByDn(dn);
-        if (deleted > 0) {
+        Integer deleted = transaction.execute(status -> userRepository.deleteByDn(dn) + serverRepository.deleteByDn(dn));
+        if (deleted != null && deleted > 0) {
             log.debug("Removed '{}' from the cache", dn);
             return Outcome.APPLIED;
         }
