@@ -8,12 +8,14 @@ import com.winllc.certalert.license.Licensing;
 import com.winllc.certalert.repository.CachedCertificateRepository;
 import com.winllc.certalert.service.ResourceNotFoundException;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Selection;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -244,29 +246,60 @@ public class CertificateInventory {
             long revoked,
             Map<String, Long> byOwnerType) {}
 
+    /**
+     * One query, every bucket a conditional count over the same filtered rows. It was eleven
+     * counts, each repeating the whole filter - with a text search, eleven scans of the
+     * certificates joined to both kinds of owner for one call.
+     */
     @Transactional(readOnly = true)
     public ExpirySummary summary(CertificateFilter filter) {
         Instant now = Instant.now(clock);
+        CriteriaBuilder builder = entityManager.getCriteriaBuilder();
+        CriteriaQuery<Tuple> query = builder.createTupleQuery();
+        Root<CachedCertificate> root = query.from(CachedCertificate.class);
+        Predicate predicate = specification(filter, now, false).toPredicate(root, query, builder);
+        if (predicate != null) {
+            query.where(predicate);
+        }
+        List<CertificateStatus> statuses = List.of(CertificateStatus.VALID, CertificateStatus.EXPIRING_SOON, CertificateStatus.EXPIRED);
+        int[] windows = {7, 30, 60, 90};
+        List<Selection<?>> selections = new ArrayList<>();
+        selections.add(builder.count(root));
+        for (CertificateStatus status : statuses) {
+            selections.add(countIf(builder, builder.equal(root.get("status"), status)));
+        }
+        for (int days : windows) {
+            selections.add(countIf(builder, builder.between(root.get("notAfter"), now, now.plus(days, ChronoUnit.DAYS))));
+        }
+        selections.add(countIf(builder, builder.equal(root.get("revocationStatus"), RevocationStatus.REVOKED)));
+        selections.add(countIf(builder, builder.isNotNull(root.get("user"))));
+        selections.add(countIf(builder, builder.isNotNull(root.get("server"))));
+        Tuple counts = entityManager.createQuery(query.multiselect(selections)).getSingleResult();
+
+        int column = 0;
+        long total = number(counts.get(column++));
         Map<String, Long> byStatus = new LinkedHashMap<>();
-        for (CertificateStatus status : List.of(CertificateStatus.VALID, CertificateStatus.EXPIRING_SOON, CertificateStatus.EXPIRED)) {
-            byStatus.put(status.name(), countWith(filter, now, (root, query, builder) -> builder.equal(root.get("status"), status)));
+        for (CertificateStatus status : statuses) {
+            byStatus.put(status.name(), number(counts.get(column++)));
         }
         Map<String, Long> within = new LinkedHashMap<>();
-        for (int days : new int[] {7, 30, 60, 90}) {
-            Instant until = now.plus(days, ChronoUnit.DAYS);
-            within.put(String.valueOf(days), countWith(filter, now,
-                    (root, query, builder) -> builder.between(root.get("notAfter"), now, until)));
+        for (int days : windows) {
+            within.put(String.valueOf(days), number(counts.get(column++)));
         }
-        long revoked = countWith(filter, now,
-                (root, query, builder) -> builder.equal(root.get("revocationStatus"), RevocationStatus.REVOKED));
+        long revoked = number(counts.get(column++));
         Map<String, Long> byOwner = new LinkedHashMap<>();
-        byOwner.put(OwnerType.USER.name(), countWith(filter, now, (root, query, builder) -> builder.isNotNull(root.get("user"))));
-        byOwner.put(OwnerType.SERVER.name(), countWith(filter, now, (root, query, builder) -> builder.isNotNull(root.get("server"))));
-        return new ExpirySummary(now, certificates.count(specification(filter, now, false)), byStatus, within, revoked, byOwner);
+        byOwner.put(OwnerType.USER.name(), number(counts.get(column++)));
+        byOwner.put(OwnerType.SERVER.name(), number(counts.get(column)));
+        return new ExpirySummary(now, total, byStatus, within, revoked, byOwner);
     }
 
-    private long countWith(CertificateFilter filter, Instant now, Specification<CachedCertificate> extra) {
-        return certificates.count(specification(filter, now, false).and(extra));
+    private static Expression<Long> countIf(CriteriaBuilder builder, Predicate condition) {
+        return builder.sum(builder.<Long>selectCase().when(condition, 1L).otherwise(0L));
+    }
+
+    /** A sum over no rows is null. */
+    private static long number(Object value) {
+        return value == null ? 0 : ((Number) value).longValue();
     }
 
     /**
