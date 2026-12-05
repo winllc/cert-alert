@@ -80,8 +80,14 @@ class EmailTemplateAdminTest {
 
     private MockMvc mockMvc;
     private DirectoryUser olive;
-    /** The audit trail is shared by every test in the run: only what came after this counts. */
-    private long auditedBefore;
+    /**
+     * The audit trail is shared by every test in the run: only what came after this counts.
+     * Counted per action rather than marked by the highest id, because ids are not handed out
+     * in order across the run: every cached application context holds its own block of the
+     * sequence (allocation size 50) against the one in-memory database, so a record written now
+     * can have a lower id than one another context wrote earlier.
+     */
+    private java.util.Map<String, Integer> auditedBefore;
 
     @BeforeEach
     void setUp() {
@@ -91,8 +97,11 @@ class EmailTemplateAdminTest {
         versions.deleteAll();
         sources.refresh();
         Tripwire.TRIPPED.set(false);
-        Long newest = jdbc.queryForObject("select coalesce(max(id), 0) from audit_event", Long.class);
-        auditedBefore = newest == null ? 0 : newest;
+        auditedBefore = new java.util.HashMap<>();
+        jdbc.query("select event_action, count(*) from audit_event group by event_action",
+                row -> {
+                    auditedBefore.put(row.getString(1), row.getInt(2));
+                });
     }
 
     @AfterEach
@@ -394,9 +403,8 @@ class EmailTemplateAdminTest {
 
     private int audited(String action) {
         Integer count = jdbc.queryForObject(
-                "select count(*) from audit_event where event_action = ? and id > ?", Integer.class, action,
-                auditedBefore);
-        return count == null ? 0 : count;
+                "select count(*) from audit_event where event_action = ?", Integer.class, action);
+        return (count == null ? 0 : count) - auditedBefore.getOrDefault(action, 0);
     }
 
     private void seedOlive() {
