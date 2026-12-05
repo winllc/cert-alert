@@ -19,6 +19,7 @@ import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.repository.NotificationRepository;
 import com.winllc.certalert.repository.OutboundEmailRepository;
+import com.winllc.certalert.support.AllowedBaseDns;
 import jakarta.mail.Part;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
@@ -262,6 +263,39 @@ class CustomEmailTemplateTest {
         assertThat(sent.getSubject()).startsWith("[Test] ");
         assertThat(html(sent)).contains("Servers you are a contact for", "www.example.gov");
         assertThat(notifications.count()).isZero();
+    }
+
+    /**
+     * And whatever the allowed base DNs say: a test is not about an entry, so the list - empty
+     * here, as it is while the templates are being got ready after an upgrade - does not
+     * stop it.
+     */
+    @Test
+    void aTestGoesToTheAdministratorEvenWithNoBaseDnAllowed() throws Exception {
+        AllowedBaseDns.in(context).only();
+        try {
+            MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                    .apply(SecurityMockMvcConfigurers.springSecurity())
+                    .build();
+            List<SimpleGrantedAuthority> roles = List.of(new SimpleGrantedAuthority("ROLE_USER"),
+                    new SimpleGrantedAuthority("ROLE_ADMIN"));
+            DirectoryPrincipal alice = new DirectoryPrincipal("alice", "Alice Archer", aliceId, "uid=alice,ou=people",
+                    DirectoryPrincipal.AuthenticationMethod.LDAP, roles);
+
+            mockMvc.perform(post("/api/v1/admin/email-templates/expiring-user/test")
+                            .with(authentication(new UsernamePasswordAuthenticationToken(alice, null, roles)))
+                            .with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.to").value("alice@example.gov"));
+            outbox.deliverDue();
+
+            assertThat(mailSender.sent).singleElement().satisfies(sent -> assertThat(sent.getAllRecipients())
+                    .extracting(Object::toString).containsExactly("alice@example.gov"));
+        } finally {
+            AllowedBaseDns.in(context).restore();
+        }
     }
 
     private String html(MimeMessage message) {
