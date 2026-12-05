@@ -284,7 +284,9 @@ cert-alert:
     changelog:
       enabled: false
       base-dn: cn=changelog
-      filter: "(&(objectClass=changeLogEntry)(changeNumber>={0}))"
+      # {0} is the first change number wanted and {1} the last of the batch: bounded on both
+      # sides, every change the filter selects fits in one read.
+      filter: "(&(objectClass=changeLogEntry)(changeNumber>={0})(changeNumber<={1}))"
       poll-interval: 10s
       batch-size: 500
       # LATEST or BEGINNING. LATEST is right after a full sweep has populated the cache;

@@ -3701,7 +3701,14 @@ running, on this replica or another, the connector waits for it to finish (askin
 Every change number read is re-checked against the cursor rather than trusted from the
 filter, because `changeNumber>=N` depends on the directory having that attribute indexed
 with an integer ordering rule; where it does not, the comparison quietly becomes a string
-one.
+one. A poll asks for a window, `changeNumber>={0}` to `changeNumber<={1}` (the next
+`batch-size` numbers), so every change it selects fits in one read and none is left out for
+a later one to have moved past. Where the directory publishes `lastChangeNumber`, the read is
+checked against it: a window that did not come back with every number up to there - a
+directory comparing as text, a filter that leaves some changes out, numbers that were never
+written - is read again by number (`changeNumber=N` for each), and numbers that hold nothing
+are stepped over. A filter written before `{1}` existed still works; give it the upper
+bound to save that second read.
 
 | Method | Path                        | Purpose                                    |
 |--------|-----------------------------|--------------------------------------------|
@@ -3912,6 +3919,7 @@ Scraping, under `cert-alert.ldap`:
 | `changelog.enabled`  | `false` | Follow the directory's changelog continuously   |
 | `changelog.auto-start` | `true` | Whether the loop starts with the application   |
 | `changelog.base-dn`  | `cn=changelog` | The changelog suffix                     |
+| `changelog.filter`   | `(&(objectClass=changeLogEntry)(changeNumber>={0})(changeNumber<={1}))` | A batch's window, first to last number |
 | `changelog.poll-interval` | `10s` | Wait after a poll that found nothing      |
 | `changelog.batch-size` | `500` | Most changes read in one poll                  |
 | `changelog.start-from` | `LATEST` | `LATEST` or `BEGINNING`, with no stored position |

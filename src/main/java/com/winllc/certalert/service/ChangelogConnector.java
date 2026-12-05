@@ -218,23 +218,30 @@ public class ChangelogConnector implements SmartLifecycle {
             return 0;
         }
 
-        List<ChangelogEntry> changes = changelogClient.readChanges(cursor.getLastChangeNumber(),
-                properties.getBatchSize());
+        LdapChangelogClient.Batch batch = changelogClient.readChanges(cursor.getLastChangeNumber(),
+                properties.getBatchSize(), bounds.last());
+        List<ChangelogEntry> changes = batch.changes();
         cursorStore.recordPoll(cursor.getId(), now, bounds);
-        if (changes.isEmpty()) {
-            return 0;
-        }
 
-        log.debug("Applying {} change(s) from {}", changes.size(), cursor.getLastChangeNumber() + 1);
+        if (!changes.isEmpty()) {
+            log.debug("Applying {} change(s) from {}", changes.size(), cursor.getLastChangeNumber() + 1);
+        }
         for (ChangelogEntry change : changes) {
             // Shutdown interrupts the worker; that, rather than the lifecycle flag, is what
             // cuts a batch short. Keying this off the flag would mean a poll triggered by
             // hand - with the loop not running - read its changes and applied none of them.
             if (Thread.currentThread().isInterrupted()) {
                 log.info("Stopping mid-batch at change {}", change.changeNumber());
-                break;
+                return changes.size();
             }
             applyAndAdvance(cursor.getId(), change, now);
+        }
+        // Numbers the read accounted for but found nothing at - trimmed, filtered out, never
+        // written - are passed over, so the next read starts after them rather than asking
+        // for them again.
+        long last = changes.isEmpty() ? cursor.getLastChangeNumber() : changes.getLast().changeNumber();
+        if (batch.readThrough() > last) {
+            cursorStore.passTo(cursor.getId(), batch.readThrough());
         }
         return changes.size();
     }
