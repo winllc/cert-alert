@@ -3652,6 +3652,14 @@ and buys three things: applying a change is **idempotent**, so one replayed afte
 harmless; the result **cannot drift** from what a sweep would have written; and certificate
 reconciliation, the roll-ups and the alert transitions all come along for free.
 
+The entry is cached under the name a sweep gives it — `spring.ldap.base` exactly as
+configured, followed by the directory's own spelling of the rest — not under the changelog's
+`targetDN`, which is spelled however the client that made the change spelled it. A delete
+whose name still matches nothing exactly is matched ignoring case. Before, a base configured
+as `DC=Example,DC=Test` against a directory that spells it `dc=example,dc=test`, or a
+changelog that keeps a client's `UID=Alice, OU=People`, cached the same person twice, with
+the alerts doubled, and left deleted entries in place until the prune.
+
 | Change | What happens |
 |--------|--------------|
 | `add`, `modify` | Re-read the entry and upsert it |
