@@ -277,6 +277,12 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
 
     /** A session's first signed-in request: a new id, its timeouts, and its place in the register. */
     private void signedIn(HttpServletRequest request, Authentication authentication, boolean newId) {
+        if (request.getAttribute(com.winllc.certalert.audit.AuthenticationAudit.PENDING_SIGN_IN)
+                instanceof Runnable pending) {
+            // A certificate sign-in not recorded for having no session: it has one now.
+            request.removeAttribute(com.winllc.certalert.audit.AuthenticationAudit.PENDING_SIGN_IN);
+            pending.run();
+        }
         if (newId) {
             request.changeSessionId();
         }
