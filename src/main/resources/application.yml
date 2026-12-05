@@ -40,6 +40,14 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+    postgresql:
+      # Flyway's lock against two replicas migrating at once, held for the session rather
+      # than in a transaction. A migration that builds an index CONCURRENTLY (V42 on) waits
+      # for every transaction older than itself to end, Flyway's own included: with the lock
+      # in a transaction, that migration would wait for ever. Here rather than in the postgres
+      # profile, so that it holds wherever the datasource is PostgreSQL, profile or not; other
+      # databases ignore it.
+      transactional-lock: false
 
   # The threads every scheduled job shares: the sweeps, refresh, revocation, round-up and
   # cleanups, and the mail and webhook outboxes, audit flush and session sweeper. Spring's

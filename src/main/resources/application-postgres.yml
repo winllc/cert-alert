@@ -28,13 +28,6 @@ spring:
       # server whose zone is not UTC they drifted by its offset - the cleanup's revoked-after
       # cutoff and the staleness figures with them. Columns with a time zone are unaffected.
       connection-init-sql: SET TIME ZONE 'UTC'
-  flyway:
-    postgresql:
-      # Flyway's lock against two replicas migrating at once, held for the session rather
-      # than in a transaction. A migration that builds an index CONCURRENTLY (V42 on) waits
-      # for every transaction older than itself to end, Flyway's own included: with the lock
-      # in a transaction, that migration would wait for ever.
-      transactional-lock: false
 
 cert-alert:
   session:
