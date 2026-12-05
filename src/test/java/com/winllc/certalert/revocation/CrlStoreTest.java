@@ -174,6 +174,36 @@ class CrlStoreTest {
         assertThat(source.calls()).as("b was dropped and is fetched again").isEqualTo(4);
     }
 
+    /**
+     * A list that is not the issuer's is found out once, not once per certificate: checking
+     * a signature hashes the whole list, and the platform remembers only one that checked out.
+     */
+    @Test
+    void aSignatureIsCheckedOncePerListAndKey() {
+        TestCa impostor = new TestCa("Example Store CA");
+        FakeSource source = new FakeSource(Duration.ofSeconds(30), impostor::emptyCrl);
+        CrlStore store = new CrlStore(properties, source, clock);
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(CrlStore.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> warnings =
+                new ch.qos.logback.core.read.ListAppender<>();
+        warnings.start();
+        logger.addAppender(warnings);
+        try {
+            for (int i = 0; i < 10; i++) {
+                Optional<CrlStore.Fetched> fetched = store.fetch(List.of(URL), ca.certificate());
+                assertThat(fetched).get().extracting(CrlStore.Fetched::verified).isEqualTo(false);
+            }
+        } finally {
+            logger.detachAppender(warnings);
+        }
+        assertThat(warnings.list).filteredOn(event -> event.getFormattedMessage().contains("is not signed by"))
+                .hasSize(1);
+        // And the key that did sign it is still worked out for itself.
+        assertThat(store.fetch(List.of(URL), impostor.certificate())).get()
+                .extracting(CrlStore.Fetched::verified).isEqualTo(true);
+    }
+
     /** Stands in for the network: counts what it is asked, answers what it is told to. */
     private static class FakeSource implements CrlStore.Source {
 

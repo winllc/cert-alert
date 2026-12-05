@@ -308,21 +308,29 @@ public class CrlStore {
      * <p>Not fatal either way - what to do about an unverified CRL is the caller's decision
      * and a configured one - but it is recorded, because a list fetched over plain HTTP
      * from a URL the certificate names is only as trustworthy as whatever answered.
-
+     *
+     * <p>Worked out once per list and issuer key, and remembered with the list. The platform
+     * remembers only a signature that checked out, and does the check under a lock: a list
+     * that is not the issuer's - a wrong issuer configured - was otherwise hashed whole again
+     * for every one of that authority's certificates, every worker queuing on that lock, with
+     * a warning logged each time.
      */
     private Fetched verify(Held held, String url, X509Certificate issuer) {
         X509CRL crl = held.crl;
         if (issuer == null) {
             return new Fetched(crl, url, false);
         }
-        try {
-            crl.verify(issuer.getPublicKey());
-            return new Fetched(crl, url, true);
-        } catch (GeneralSecurityException e) {
-            log.warn("The CRL at {} is not signed by {}: {}",
-                    url, issuer.getSubjectX500Principal().getName(), describe(e));
-            return new Fetched(crl, url, false);
-        }
+        boolean verified = held.verifications.computeIfAbsent(issuer.getPublicKey(), key -> {
+            try {
+                crl.verify(key);
+                return Boolean.TRUE;
+            } catch (GeneralSecurityException e) {
+                log.warn("The CRL at {} is not signed by {}: {}",
+                        url, issuer.getSubjectX500Principal().getName(), describe(e));
+                return Boolean.FALSE;
+            }
+        });
+        return new Fetched(crl, url, verified);
     }
 
     /**
@@ -351,13 +359,14 @@ public class CrlStore {
 
     /**
      * A list, or - with none - a distribution point that gave none, and until when; with its
-     * size as downloaded and when it was last used.
+     * size as downloaded, when it was last used, and what its signature was found to be.
      */
     private static final class Held {
 
         private final X509CRL crl;
         private final Instant until;
         private final long bytes;
+        private final Map<java.security.PublicKey, Boolean> verifications = new ConcurrentHashMap<>();
         private volatile long lastUsed = System.nanoTime();
 
         Held(X509CRL crl, Instant until, long bytes) {
