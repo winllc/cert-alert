@@ -1414,8 +1414,9 @@ change something: anything but `GET`, `HEAD` and `OPTIONS`, whatever the endpoin
 rule ahead of all the others rather than one per endpoint, so an endpoint added later is
 covered too. That includes what an ordinary user may do, such as editing contacts with
 `contact-editors: AUTHENTICATED` or marking a notification read. The exceptions only read or
-concern the session: the search tables (which `POST` their query), the inventory export
-(a `POST` for its CSRF token; audited as `inventory.exported`), their own saved views,
+concern the session: the search tables (which `POST` their query), the inventory export and
+the post-quantum exports and PDF report (each a `POST` for its CSRF token; audited as
+`inventory.exported`), their own saved views,
 verifying the audit chain, signing in and out, and agreeing to the consent banner. The pages hide what an auditor
 cannot use. Somebody who is both an auditor and an administrator is an administrator.
 
@@ -3124,7 +3125,8 @@ project's page each have a **Post-quantum readiness** card.
 
 ### Exports
 
-Two files, as CSV or Excel, each a `POST` audited as `inventory.exported`:
+Two files, as CSV or Excel, and the whole report as a PDF, each a `POST` audited as
+`inventory.exported` before a byte is sent, from the Export menus on the page:
 
 - **Inventory** (`POST /api/v1/pqc/export/certificates`): one row per certificate in the style
   of the OMB M-23-02 cryptographic inventory - holder, organisation, contacts, subject,
@@ -3134,8 +3136,27 @@ Two files, as CSV or Excel, each a `POST` audited as `inventory.exported`:
 - **Entity summary** (`POST /api/v1/pqc/export/entities`): every server, person, project,
   organisation and sub-organisation, its counts by class, its earliest migrate-by date and its
   worst class.
+- **Report** (`POST /api/v1/pqc/export/report`, **Export inventory → PDF report** above the
+  drill-down table): the report to hand on, on landscape US Letter. It opens with what it is -
+  when it was exported (UTC), by whom, the framework, the standards revision, the filters and how
+  many certificates it lists - then the page's headline counts (certificates, quantum-safe, need
+  migrating, non-compliant now), by class (people, servers, all) and what is due by each
+  milestone; then every entity, worst first, in the entity summary's columns; then the
+  certificates in eight of the inventory's columns (holder, subject DN, public key and size,
+  signature algorithm, class, migrate-by date, milestone, not after), in the inventory export's
+  order. The counts and entities cover every certificate; the drill-down's filters apply to the
+  certificate table, which is capped as the inventory export is, at `cert-alert.exports.max-rows`
+  (200,000), saying so on its first page and with `X-CertAlert-Truncated: true` when it was cut.
+  Table headers are shaded and repeat on every page, a row is never split across pages unless
+  it is taller than one, and every page says "Page n of m"; with the classification banner on,
+  the marking is in every page's header and footer. The reason for each verdict, the OIDs and
+  the other columns are in the CSV and Excel inventory.
 
-There is no PDF: the export module writes CSV and Excel only.
+  The PDF is written by CertAlert itself (no PDF library, for the reasons the Excel writer has
+  none): PDF 1.4 in the standard Helvetica fonts, so no font is embedded and it streams page by
+  page. **Its text is WinAnsi (Windows-1252)** - Latin-1 plus curly quotes, dashes, the euro
+  sign and a few more - so any other character (Greek, Cyrillic, CJK, emoji) in a name or a DN
+  is printed as `?`; the CSV and Excel files carry every character. It is not a tagged PDF.
 
 ### Testing a TLS endpoint
 
@@ -3203,6 +3224,7 @@ endpoint probe has no schedule, so neither does this.
 | `GET` | `/api/v1/pqc/endpoint-tests`, `/api/v1/servers/{id}/pqc-tests` | `certificates:read` | TLS test results |
 | `POST` | `/api/v1/servers/{id}/pqc-test?port=` | `admin` (as the probe) | Run a test; in a session, whoever may run the probe |
 | `POST` | `/api/v1/pqc/export/certificates`, `/api/v1/pqc/export/entities` `?format=csv\|xlsx` | `certificates:read` | The exports |
+| `POST` | `/api/v1/pqc/export/report` | `certificates:read` | The report as a PDF (`application/pdf`); takes the certificate filters, as `/certificates` does |
 | `GET`/`PUT`/`DELETE` | `/api/v1/admin/pqc/policy` | `admin` | Read, choose (`{"framework":"...","overrides":{"milestone-id":"YYYY-MM-DD"}}`) or reset the policy; returns the background reclassification run to poll |
 
 `GET /api/v1/certificates` also takes `pqc=VULNERABLE,NON_COMPLIANT`, `pqcKey=RSA 2048` and
@@ -3213,7 +3235,6 @@ reason, where `risky-names` is licensed.
 
 No expiry-style alerts for post-quantum deadlines (the dates are years away and the
 round-up is about weeks; the page and the exports are the report). No scheduled TLS tests.
-No PDF export.
 
 ## Exports, saved views and scheduled reports
 
