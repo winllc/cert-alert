@@ -75,7 +75,7 @@ public final class SessionPolicyFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        policy.end(session, ended);
+        policy.end(request, session, authentication, ended);
         SecurityContextHolder.clearContext();
         if (API.matches(request)) {
             response.sendError(HttpStatus.UNAUTHORIZED.value());

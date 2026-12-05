@@ -120,6 +120,7 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
     private final Clock clock;
     @SuppressWarnings("rawtypes")
     private final ObjectProvider<FindByIndexNameSessionRepository> stored;
+    private final ObjectProvider<org.springframework.jdbc.core.JdbcOperations> jdbc;
 
     /** Each person's signed-in sessions, by who they are. */
     private final Map<String, List<Held>> byUser = new ConcurrentHashMap<>();
@@ -133,11 +134,13 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
             EnsSecurityProperties properties,
             SessionAudit audit,
             Clock clock,
-            ObjectProvider<FindByIndexNameSessionRepository> stored) {
+            ObjectProvider<FindByIndexNameSessionRepository> stored,
+            ObjectProvider<org.springframework.jdbc.core.JdbcOperations> jdbc) {
         this.properties = properties;
         this.audit = audit;
         this.clock = clock;
         this.stored = stored;
+        this.jdbc = jdbc;
     }
 
     /** The database's sessions, where they are kept there; null where they are in memory. */
@@ -174,7 +177,6 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         Instant now = Instant.now(clock);
         Duration absolute = properties.getSession().getAbsoluteTimeout();
         if (absolute != null && !absolute.isZero() && !now.isBefore(at.plus(absolute))) {
-            audit.expired(authentication, session.getId(), "absolute", request.getRemoteAddr());
             return "absolute";
         }
         if (stored() != null) {
@@ -183,7 +185,6 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
                     && session.getAttribute(IDLE_LIMIT) instanceof Duration limit
                     && !limit.isZero()
                     && !now.isBefore(last.plus(limit))) {
-                audit.expired(authentication, session.getId(), "idle", request.getRemoteAddr());
                 return "idle";
             }
             if (!(session.getAttribute(LAST_SEEN) instanceof Instant last)
@@ -207,13 +208,55 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         }
     }
 
-    /** Ends a session this policy has ruled on: marked first, so its destruction is not read as idling. */
-    void end(HttpSession session, String reason) {
+    /**
+     * Ends a session this policy has ruled on - marked first, so its destruction is not read
+     * as idling - and records why: an absolute or idle limit here, once; one pushed out was
+     * recorded when it was.
+     *
+     * <p>Once however many requests found it over its limit together - a page's requests, all
+     * at once - and on whichever replicas: only the request that actually removes it records
+     * it, rather than each of them.
+     */
+    void end(HttpServletRequest request, HttpSession session, Authentication authentication, String reason) {
+        String id = session.getId();
+        boolean ours = claimEnd(id);
         try {
             session.setAttribute(ENDED, reason);
             session.invalidate();
         } catch (IllegalStateException alreadyGone) {
             // invalidated by somebody else in the meantime
+        }
+        if (ours && !"concurrent".equals(reason)) {
+            audit.expired(authentication, id, reason, request.getRemoteAddr());
+        }
+    }
+
+    /** Sessions this replica has ended lately, so each is recorded once here. */
+    private final com.winllc.certalert.RecentlySeen<String, Boolean> endedHere =
+            new com.winllc.certalert.RecentlySeen<>(10_000);
+
+    /**
+     * Whether this request is the one that ends the session: the first here to try, and with
+     * sessions in the database the one whose delete removed its row.
+     */
+    private boolean claimEnd(String sessionId) {
+        boolean[] first = new boolean[1];
+        endedHere.compute(sessionId, (key, held) -> {
+            first[0] = held == null;
+            return Boolean.TRUE;
+        });
+        if (!first[0]) {
+            return false;
+        }
+        org.springframework.jdbc.core.JdbcOperations database = stored() == null ? null : jdbc.getIfAvailable();
+        if (database == null) {
+            return true;
+        }
+        try {
+            return database.update("DELETE FROM SPRING_SESSION WHERE SESSION_ID = ?", sessionId) > 0;
+        } catch (org.springframework.dao.DataAccessException e) {
+            log.warn("Could not end a stored session: {}", e.toString());
+            return true;
         }
     }
 

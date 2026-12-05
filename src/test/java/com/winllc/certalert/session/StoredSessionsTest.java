@@ -230,6 +230,42 @@ class StoredSessionsTest {
 
     private static final String LAST_SEEN = "com.winllc.certalert.security.SessionPolicy.lastSeen";
 
+    /**
+     * A page's requests that find its session over its idle limit together - here on several
+     * replicas - end it once and record it once, not once each.
+     */
+    @Test
+    void requestsFindingASessionIdleTogetherRecordItOnce() throws Exception {
+        Browser browser = signIn(replica());
+        long head = auditStore.headSeq();
+        Session stored = sessions.findById(browser.sessionId());
+        stored.setAttribute(LAST_SEEN, Instant.now().minus(Duration.ofMinutes(21)));
+        save(stored);
+
+        int together = 6;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(together);
+        try {
+            java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(together);
+            List<java.util.concurrent.Future<Integer>> answers = new java.util.ArrayList<>();
+            for (int i = 0; i < together; i++) {
+                MockMvc replica = replica();
+                answers.add(pool.submit(() -> {
+                    start.await();
+                    return replica.perform(get("/api/v1/stats/users").cookie(browser.cookie))
+                            .andReturn().getResponse().getStatus();
+                }));
+            }
+            for (java.util.concurrent.Future<Integer> answer : answers) {
+                assertThat(answer.get(60, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(401);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(expiries(head)).singleElement().satisfies(line -> assertThat(line).contains("\"reason\":\"idle\""));
+        assertThat(sessions.findById(browser.sessionId())).isNull();
+    }
+
     @Test
     void anExpiredSessionIsClearedAndRecordedAsIdle() throws Exception {
         Browser browser = signIn(replica());
