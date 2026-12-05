@@ -231,33 +231,37 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         }
     }
 
-    /** Sessions this replica has ended lately, so each is recorded once here. */
+    /** Sessions in memory this replica has ended lately, so each is recorded once here. */
     private final com.winllc.certalert.RecentlySeen<String, Boolean> endedHere =
             new com.winllc.certalert.RecentlySeen<>(10_000);
 
     /**
-     * Whether this request is the one that ends the session: the first here to try, and with
-     * sessions in the database the one whose delete removed its row.
+     * Whether this request is the one that ends the session. With sessions in the database,
+     * the one whose delete removed its row: every request that finds the session over its
+     * limit tries, here or on another replica, and exactly one removes it. In memory, the
+     * first here to try.
+     *
+     * <p>Not gated here first when the session is stored: a second request on this replica,
+     * told it was not first, went on to invalidate the session - which deletes the row too -
+     * and could do so before the first request's delete ran, which then removed nothing, and
+     * nobody recorded the expiry.
      */
     private boolean claimEnd(String sessionId) {
+        org.springframework.jdbc.core.JdbcOperations database = stored() == null ? null : jdbc.getIfAvailable();
+        if (database != null) {
+            try {
+                return database.update("DELETE FROM SPRING_SESSION WHERE SESSION_ID = ?", sessionId) > 0;
+            } catch (org.springframework.dao.DataAccessException e) {
+                log.warn("Could not end a stored session: {}", e.toString());
+                return true;
+            }
+        }
         boolean[] first = new boolean[1];
         endedHere.compute(sessionId, (key, held) -> {
             first[0] = held == null;
             return Boolean.TRUE;
         });
-        if (!first[0]) {
-            return false;
-        }
-        org.springframework.jdbc.core.JdbcOperations database = stored() == null ? null : jdbc.getIfAvailable();
-        if (database == null) {
-            return true;
-        }
-        try {
-            return database.update("DELETE FROM SPRING_SESSION WHERE SESSION_ID = ?", sessionId) > 0;
-        } catch (org.springframework.dao.DataAccessException e) {
-            log.warn("Could not end a stored session: {}", e.toString());
-            return true;
-        }
+        return first[0];
     }
 
     /** Forgets who held this session before, so it can be signed in to afresh. */
