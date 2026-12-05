@@ -41,6 +41,9 @@ class NotificationSettingsApiTest {
     private WebApplicationContext context;
 
     @Autowired
+    private com.winllc.certalert.cluster.JobLocks locks;
+
+    @Autowired
     private NotificationSettingRepository settings;
 
     private MockMvc mockMvc;
@@ -134,6 +137,33 @@ class NotificationSettingsApiTest {
                 .andExpect(jsonPath("$.peopleTold").exists())
                 .andExpect(jsonPath("$.emailsSent").exists())
                 .andExpect(jsonPath("$.messages").isArray());
+    }
+
+    /** One rehearsal at a time, asked for plainly or in the background: each is a whole round-up's work. */
+    @Test
+    void aRehearsalAskedForWhileOneIsRunningIsRefused() throws Exception {
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread rehearsing = new Thread(() -> locks.runExclusively(
+                NotificationController.DRY_RUN_LOCK, () -> {
+                    held.countDown();
+                    try {
+                        release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+        rehearsing.start();
+        try {
+            org.assertj.core.api.Assertions.assertThat(held.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            mockMvc.perform(post(DIGEST + "?dryRun=true")
+                            .with(user("alice").roles("ADMIN"))
+                            .with(csrf()))
+                    .andExpect(status().isConflict());
+        } finally {
+            release.countDown();
+            rehearsing.join(10_000);
+        }
     }
 
     /** And a run without it says so, so the two are never confused on the page. */

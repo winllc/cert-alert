@@ -2575,7 +2575,9 @@ It runs one at a time, under a lock of its own rather than the round-up's, so it
 up the real one; and it is not recorded as a run of the round-up, so no `job.completed`
 record, metric or webhook says it went. What it leaves is the run the page reads its answer
 from (`job_run`, kept like any other run) and the `job.requested` audit record of who asked.
-Without `background` the endpoint answers straight away, as it always has.
+Without `background` the endpoint answers straight away, as it always has, but under the same
+lock: a rehearsal asked for while another is running, either way and on any replica, is
+answered `409 Conflict` rather than run alongside it.
 
 **What it costs.** A rehearsal is the round-up's own reading and building, shared code and
 not a copy of it, so it cannot disagree with a real run about who would be told, how many
