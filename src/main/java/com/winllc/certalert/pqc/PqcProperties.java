@@ -94,6 +94,20 @@ public class PqcProperties {
         /** Results kept per server; older ones are removed as new ones arrive. */
         private int history = 50;
 
+        /**
+         * The longest one test asks questions for. Each connection is bounded by the probe's
+         * timeouts already; this bounds the dozen of them together, and the questions still
+         * unasked when it passes are reported as not asked.
+         */
+        private Duration timeLimit = Duration.ofSeconds(60);
+
+        /**
+         * Tests that may run at once on one replica. Each holds the request that asked for it,
+         * so one person cannot start a test of every server they look after and take every
+         * thread the pages need; a test past this is turned away as busy.
+         */
+        private int concurrent = 4;
+
         public List<String> getRefusedNetworks() {
             return refusedNetworks;
         }
@@ -116,6 +130,22 @@ public class PqcProperties {
 
         public void setHistory(int history) {
             this.history = history;
+        }
+
+        public Duration getTimeLimit() {
+            return timeLimit;
+        }
+
+        public void setTimeLimit(Duration timeLimit) {
+            this.timeLimit = timeLimit;
+        }
+
+        public int getConcurrent() {
+            return concurrent;
+        }
+
+        public void setConcurrent(int concurrent) {
+            this.concurrent = concurrent;
         }
     }
 }

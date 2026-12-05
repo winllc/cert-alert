@@ -3067,7 +3067,12 @@ from the entry (`serverURL`, then `icServerAddress`) with only the port chosen b
 and who may run it - and adds two of its own: the host is resolved once, every address
 checked against `cert-alert.pqc.endpoint-test.refused-networks` (loopback, link-local and
 cloud metadata, multicast ...), and the connection made to that checked address; and the same
-server is not tested again within `cooldown` (30 seconds). Each test is audited
+server is not tested again within `cooldown` (30 seconds), nor while a test of it is running on
+any replica. A test runs in the request that asked for it, so it is bounded: each connection
+by the probe's connect and read timeouts together (however slowly the endpoint drips its
+answer), the whole test by `time-limit` (60 seconds; questions not yet asked by then are
+reported as not asked), and at most `concurrent` (4) tests run at once on a replica - another
+is answered 503 Busy. Each test is audited
 (`ENDPOINT_PROBED`), and the last `history` (50) results per server are kept and shown, latest
 first, on the server's page and the Post-quantum page. Tests run when somebody asks: the
 endpoint probe has no schedule, so neither does this.
@@ -3081,6 +3086,8 @@ endpoint probe has no schedule, so neither does this.
 | `cert-alert.pqc.endpoint-test.refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Never connected to |
 | `cert-alert.pqc.endpoint-test.cooldown` | `30s` | Between two tests of one server |
 | `cert-alert.pqc.endpoint-test.history` | `50` | Results kept per server |
+| `cert-alert.pqc.endpoint-test.time-limit` | `60s` | The longest one test asks questions for |
+| `cert-alert.pqc.endpoint-test.concurrent` | `4` | Tests at once on one replica |
 
 ### API
 

@@ -560,10 +560,17 @@ cert-alert:
       # metadata), unspecified, multicast, broadcast. The probe's switch and timeouts
       # (cert-alert.probe) apply as well.
       refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
-      # The same server is not tested again sooner than this.
+      # The same server is not tested again sooner than this, nor while it is being tested,
+      # on this replica or another.
       cooldown: 30s
       # Results kept per server.
       history: 50
+      # The longest one test asks questions for; each connection is bounded by the probe's
+      # timeouts as well. Questions still unasked when it passes are reported as not asked.
+      time-limit: 60s
+      # Tests at once on one replica; each holds the request that asked for it. More are
+      # turned away as busy (503).
+      concurrent: 4
 
   # A person is issued two certificates at once - one to sign with, one to be encrypted to -
   # and a CA signs them minutes apart. This is how close together they have to be to count
