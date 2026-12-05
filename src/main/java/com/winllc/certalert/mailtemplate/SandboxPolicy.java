@@ -111,9 +111,14 @@ public final class SandboxPolicy {
     /** {@code __} beside an expression, either end: preprocessing. */
     private static final Pattern PREPROCESSING = Pattern.compile("__\\s*[$*#@~]\\{|}\\s*__");
 
-    /** A Thymeleaf attribute, in either mode and either spelling, and its value, quoted or not. */
+    /**
+     * A Thymeleaf attribute, in either mode and either spelling, and its value, quoted or not.
+     * In any case: Thymeleaf reads attribute names in HTML without regard to case, so
+     * {@code TH:UTEXT} is {@code th:utext} - and {@code Th:Insert} inserts - to it.
+     */
     private static final Pattern ATTRIBUTE = Pattern.compile(
-            "(?<![\\w-])(?:th|data-th)[:-]([\\w-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>\\]]+))", Pattern.DOTALL);
+            "(?<![\\w-])(?:th|data-th)[:-]([\\w-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>\\]]+))",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
 
     /** Text inlined in either mode: {@code [[...]]} and {@code [(...)]}. */
     private static final Pattern INLINED = Pattern.compile("\\[\\[(.*?)]]|\\[\\((.*?)\\)]", Pattern.DOTALL);
@@ -151,7 +156,7 @@ public final class SandboxPolicy {
         while (attributes.find()) {
             String value = attributes.group(2) != null ? attributes.group(2)
                     : attributes.group(3) != null ? attributes.group(3) : attributes.group(4);
-            String name = attributes.group(1);
+            String name = attributes.group(1).toLowerCase(java.util.Locale.ROOT);
             if (part == EmailTemplate.Part.HTML && name.equals("utext")) {
                 found.add(at(source, attributes.start())
                         + "th:utext writes text out unescaped: use th:text, which escapes it");
