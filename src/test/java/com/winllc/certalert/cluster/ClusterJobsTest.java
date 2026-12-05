@@ -231,6 +231,20 @@ class ClusterJobsTest {
         }
     }
 
+    /** A run whose record could not be written gives its place in the queue back. */
+    @Test
+    void aRunThatCouldNotBeRecordedDoesNotKeepItsPlaceInTheQueue() {
+        // Longer than the column, so every insert is refused.
+        String tooLong = "x".repeat(200);
+        for (int i = 0; i < 30; i++) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> jobRuns.submit(tooLong, step -> java.util.Map.of()))
+                    .isNotInstanceOf(java.util.concurrent.RejectedExecutionException.class);
+        }
+        String id = jobRuns.submit("after the failures", step -> java.util.Map.of()).id();
+        awaitFinished(id);
+        assertThat(runs.findById(id).orElseThrow().getState()).isEqualTo(JobRun.State.SUCCEEDED);
+    }
+
     private void awaitFinished(String id) {
         Instant deadline = Instant.now().plusSeconds(30);
         while (runs.findById(id).map(run -> !run.getState().finished()).orElse(true)) {

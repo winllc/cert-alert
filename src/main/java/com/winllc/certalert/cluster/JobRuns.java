@@ -195,24 +195,35 @@ public class JobRuns {
             waiting.decrementAndGet();
             throw new RejectedExecutionException("Too many jobs are waiting to run; try again shortly");
         }
+        // The place in the queue is the worker's to give back once it has the run. Until
+        // then it is this method's, whatever goes wrong - a refused insert included, or a
+        // replica that cannot reach its database would end up refusing every run until it
+        // was restarted.
+        boolean handedOver = false;
         String id = UUID.randomUUID().toString();
-        Instant now = Instant.now(clock);
-        AuditRecord.Actor actor = AuditContext.currentActor();
-        JobRun run = independent.execute(status -> runs.save(new JobRun(id, job, actor.id(), now)));
-        accepted.add(id);
-        audit.recordQuietly(AuditRecord.of(AuditRecord.Category.SYSTEM, "job.requested")
-                .detail("job", job)
-                .detail("runId", id));
-        Runnable task = new DelegatingSecurityContextRunnable(() -> execute(id, job, body));
         try {
-            workers.execute(task);
-        } catch (RejectedExecutionException e) {
-            waiting.decrementAndGet();
-            accepted.remove(id);
-            finish(id, JobRun.State.FAILED, null, "This replica is shutting down; start the job again");
-            throw e;
+            Instant now = Instant.now(clock);
+            AuditRecord.Actor actor = AuditContext.currentActor();
+            JobRun run = independent.execute(status -> runs.save(new JobRun(id, job, actor.id(), now)));
+            accepted.add(id);
+            audit.recordQuietly(AuditRecord.of(AuditRecord.Category.SYSTEM, "job.requested")
+                    .detail("job", job)
+                    .detail("runId", id));
+            Runnable task = new DelegatingSecurityContextRunnable(() -> execute(id, job, body));
+            try {
+                workers.execute(task);
+                handedOver = true;
+            } catch (RejectedExecutionException e) {
+                finish(id, JobRun.State.FAILED, null, "This replica is shutting down; start the job again");
+                throw e;
+            }
+            return JobRunView.of(run, json);
+        } finally {
+            if (!handedOver) {
+                waiting.decrementAndGet();
+                accepted.remove(id);
+            }
         }
-        return JobRunView.of(run, json);
     }
 
     private void execute(String id, String job, Function<Step, ?> body) {
