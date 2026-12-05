@@ -188,6 +188,64 @@ class ClusterJobsTest {
         assertThat(run.getError()).contains("stopped");
     }
 
+    /**
+     * A run waiting behind two long ones is still this replica's: housekeeping must not mark
+     * it failed while it waits, and one that has been marked failed must not then run.
+     */
+    @Test
+    void aRunWaitingForAWorkerIsNotFailedAndAFailedOneDoesNotRun() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch bothBusy = new CountDownLatch(2);
+        java.util.concurrent.atomic.AtomicInteger lateRuns = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            for (int i = 0; i < 2; i++) {
+                jobRuns.submit("long job", step -> {
+                    bothBusy.countDown();
+                    await(release);
+                    return java.util.Map.of();
+                });
+            }
+            assertThat(bothBusy.await(10, TimeUnit.SECONDS)).isTrue();
+            String waitingId = jobRuns.submit("waiting job", step -> java.util.Map.of()).id();
+            String failedId = jobRuns.submit("late job", step -> {
+                lateRuns.incrementAndGet();
+                return java.util.Map.of();
+            }).id();
+
+            // Long enough ago that, unbeaten, both would count as abandoned.
+            org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+            Instant longAgo = Instant.now().minus(Duration.ofHours(1));
+            jdbc.update("UPDATE job_run SET heartbeat_at = ? WHERE id = ?", java.sql.Timestamp.from(longAgo), waitingId);
+            jobRuns.housekeeping();
+            assertThat(runs.findById(waitingId).orElseThrow().getState()).isEqualTo(JobRun.State.QUEUED);
+
+            // As another replica's housekeeping would leave it had this one stopped beating.
+            jdbc.update("UPDATE job_run SET state = 'FAILED' WHERE id = ?", failedId);
+            release.countDown();
+            awaitFinished(waitingId);
+            Thread.sleep(200);
+            assertThat(runs.findById(failedId).orElseThrow().getState()).isEqualTo(JobRun.State.FAILED);
+            assertThat(lateRuns).hasValue(0);
+        } finally {
+            release.countDown();
+        }
+    }
+
+    private void awaitFinished(String id) {
+        Instant deadline = Instant.now().plusSeconds(30);
+        while (runs.findById(id).map(run -> !run.getState().finished()).orElse(true)) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("The run " + id + " did not finish");
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     @Test
     void scheduledJobsShareMoreThanOneThread() {
         // One thread would let a long sweep hold up the outboxes, the audit flush and the rest.

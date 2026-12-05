@@ -73,7 +73,13 @@ public class JobRuns {
     private final Clock clock;
     private final TransactionTemplate independent;
 
-    private final Set<String> inProgress = ConcurrentHashMap.newKeySet();
+    /**
+     * Every run this replica has accepted and not yet finished, waiting for a worker or
+     * running: all of them are beaten for. A run waiting behind two long ones is still this
+     * replica's, and without a heartbeat another replica's housekeeping would mark it failed
+     * while it waits - and it would then run anyway, after the page had stopped asking.
+     */
+    private final Set<String> accepted = ConcurrentHashMap.newKeySet();
     private final AtomicInteger waiting = new AtomicInteger();
     private final ExecutorService workers = Executors.newFixedThreadPool(WORKERS, new java.util.concurrent.ThreadFactory() {
         private final AtomicInteger count = new AtomicInteger();
@@ -193,6 +199,7 @@ public class JobRuns {
         Instant now = Instant.now(clock);
         AuditRecord.Actor actor = AuditContext.currentActor();
         JobRun run = independent.execute(status -> runs.save(new JobRun(id, job, actor.id(), now)));
+        accepted.add(id);
         audit.recordQuietly(AuditRecord.of(AuditRecord.Category.SYSTEM, "job.requested")
                 .detail("job", job)
                 .detail("runId", id));
@@ -201,6 +208,7 @@ public class JobRuns {
             workers.execute(task);
         } catch (RejectedExecutionException e) {
             waiting.decrementAndGet();
+            accepted.remove(id);
             finish(id, JobRun.State.FAILED, null, "This replica is shutting down; start the job again");
             throw e;
         }
@@ -209,9 +217,17 @@ public class JobRuns {
 
     private void execute(String id, String job, Function<Step, ?> body) {
         waiting.decrementAndGet();
-        inProgress.add(id);
         try {
-            independent.executeWithoutResult(status -> runs.findById(id).ifPresent(run -> run.started(Instant.now(clock))));
+            // Only a run still waiting is started. One that housekeeping has already marked
+            // failed - this replica's heartbeat stalled for longer than stale-run-after - has
+            // been reported to whoever asked as over, and running it now would be a run
+            // nobody is watching, and a second one once they press the button again.
+            Integer started = independent.execute(status -> runs.start(
+                    id, JobRun.State.QUEUED, JobRun.State.RUNNING, Instant.now(clock)));
+            if (started == null || started == 0) {
+                log.warn("Not starting the {} run {}: it is no longer waiting to run", job, id);
+                return;
+            }
             Object result = body.apply(new Step(id));
             finish(id, JobRun.State.SUCCEEDED, json.writeValueAsString(result), null);
         } catch (AlreadyRunningException e) {
@@ -221,7 +237,7 @@ public class JobRuns {
             log.warn("The {} run {} failed: {}", job, id, e.toString());
             finish(id, JobRun.State.FAILED, null, describe(e));
         } finally {
-            inProgress.remove(id);
+            accepted.remove(id);
         }
     }
 
@@ -247,7 +263,7 @@ public class JobRuns {
     }
 
     /**
-     * Says this replica's runs are still going, fails those whose replica has stopped
+     * Says this replica's runs - waiting or running - are still going, fails those whose replica has stopped
      * saying so, and forgets old ones. On every replica: each beats for its own runs, and
      * failing or forgetting the same row twice is harmless. Every 30 seconds, on the
      * {@code job-run-heartbeat} thread.
@@ -256,8 +272,8 @@ public class JobRuns {
         Instant now = Instant.now(clock);
         try {
             independent.executeWithoutResult(status -> {
-                if (!inProgress.isEmpty()) {
-                    runs.beat(List.copyOf(inProgress), now);
+                if (!accepted.isEmpty()) {
+                    runs.beat(List.copyOf(accepted), now);
                 }
                 int abandoned = runs.abandon(
                         List.of(JobRun.State.QUEUED, JobRun.State.RUNNING),
