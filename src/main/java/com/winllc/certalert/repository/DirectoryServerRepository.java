@@ -40,6 +40,13 @@ public interface DirectoryServerRepository extends DataTablesRepository<Director
     List<Object[]> findPocsByServerIdIn(@Param("ids") Collection<Long> ids);
 
     /**
+     * These servers' DNs, as {@code [serverId, dn]}, without loading the servers: what
+     * deciding whether anybody is told about them needs.
+     */
+    @Query("select s.id, s.dn from DirectoryServer s where s.id in :ids")
+    List<Object[]> findDnsByIdIn(@Param("ids") Collection<Long> ids);
+
+    /**
      * What the next prune would delete, named well enough to audit. Read before the bulk
      * delete, because afterwards there is nothing left to name.
      */

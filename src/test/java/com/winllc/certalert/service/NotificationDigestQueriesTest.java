@@ -1,6 +1,7 @@
 package com.winllc.certalert.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.times;
@@ -71,7 +72,7 @@ class NotificationDigestQueriesTest {
         NotificationService.DigestResult result = notificationService.digest(true);
 
         assertThat(result.certificates()).isEqualTo(3);
-        verify(recipients, times(1)).forUser(anyLong());
+        verify(recipients, times(1)).forUser(anyLong(), any());
     }
 
     private static CachedCertificate certificate(String subjectDn, Instant notAfter, Instant now) {

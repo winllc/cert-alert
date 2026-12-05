@@ -112,6 +112,8 @@ public class DigestPreviews {
         AuditEvent.SubjectRef subject;
         List<CachedCertificate> held;
         List<NotificationRecipients.Recipient> to;
+        // Read once, so the recipients and the reason given for there being none agree.
+        AllowedBaseDnService.Scope scope = recipients.scope();
         if (type == OwnerType.USER) {
             Optional<DirectoryUser> user = users.findById(id);
             if (user.isEmpty()) {
@@ -119,7 +121,7 @@ public class DigestPreviews {
             }
             subject = AuditEvent.SubjectRef.of(user.get());
             held = certificates.findForUsers(List.of(id));
-            to = recipients.forUser(id);
+            to = recipients.forUser(id, scope);
         } else {
             Optional<DirectoryServer> server = servers.findById(id);
             if (server.isEmpty()) {
@@ -127,7 +129,7 @@ public class DigestPreviews {
             }
             subject = AuditEvent.SubjectRef.of(server.get());
             held = certificates.findForServers(List.of(id));
-            to = recipients.forServer(id);
+            to = recipients.forServers(List.of(id), scope).getOrDefault(id, List.of());
         }
         if (held.isEmpty()) {
             return Optional.empty();
@@ -149,7 +151,14 @@ public class DigestPreviews {
             return Optional.empty();
         }
         NotificationRecipients.Recipient recipient = to.isEmpty() ? null : to.getFirst();
-        if (recipient == null || recipient.address() == null || recipient.address().isBlank()) {
+        if (!scope.allows(subject.dn())) {
+            // Nobody to tell, and not for want of an address: say which, or somebody goes
+            // looking in the directory for a contact that is already there.
+            note = (note == null ? "" : note + " ") + (scope.isEmpty()
+                    ? "No allowed base DNs are set, so the round-up tells nobody about anything, this included."
+                    : subject.name() + " is not under any of the allowed base DNs, so the round-up tells nobody "
+                            + "about it.");
+        } else if (recipient == null || recipient.address() == null || recipient.address().isBlank()) {
             note = (note == null ? "" : note + " ")
                     + "The directory publishes no address to write to about them, so nothing would be sent.";
         }

@@ -53,6 +53,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * address the certificate's contact actually reads - which is a different question from
  * the alert channels, where a fixed list of operators hears about everything.
  *
+ * <p>Only about entries under an allowed base DN: {@link NotificationRecipients} answers
+ * "nobody" for anything else, and for everything while the list is empty. A round-up with
+ * nothing on the list does no work at all and says why, in its result and in the log.
+ *
  * <p>Nobody is told the same thing twice inside {@code repeat-after}. A nightly sweep and a
  * certificate that stays expiring for a month would otherwise mean thirty notifications.
  *
@@ -284,10 +288,15 @@ public class NotificationService {
                     prepared.rehearsing() ? " (dry run)" : "", properties.getEmail().getMaxPerRun(),
                     prepared.overCap(), prepared.rehearsing() ? "built" : "sent");
         }
+        if (prepared.outside() > 0) {
+            log.info("Expiry digest{}: {} directory entr(ies) with something expiring are outside the allowed "
+                            + "base DNs; nobody was told about them",
+                    prepared.rehearsing() ? " (dry run)" : "", prepared.outside());
+        }
         List<NotificationMailer.Failure> failures = new ArrayList<>(prepared.failures());
         failures.addAll(unsent);
         String note = emailed > 0 && failures.isEmpty()
-                ? capped(prepared.overCap())
+                ? sentences(capped(prepared.overCap()), outside(prepared.outside()))
                 : whyNothingWasBuilt(
                         prepared.expiring(),
                         prepared.superseded(),
@@ -298,6 +307,7 @@ public class NotificationService {
                         prepared.failures(),
                         unsent,
                         prepared.overCap(),
+                        prepared.outside(),
                         prepared.rehearsing());
         List<NotificationMailer.Rendered> built = prepared.messages();
         return new DigestResult(
@@ -309,7 +319,30 @@ public class NotificationService {
                 note,
                 failures,
                 built.size() > DRY_RUN_PREVIEW_LIMIT ? built.subList(0, DRY_RUN_PREVIEW_LIMIT) : built,
-                prepared.overCap());
+                prepared.overCap(),
+                prepared.outside());
+    }
+
+    /**
+     * What the run says about the entries it told nobody about because they are outside the
+     * allowed base DNs, or null where there were none.
+     */
+    private static String outside(int outside) {
+        return outside == 0
+                ? null
+                : outside + " directory entr(ies) with something expiring are outside the allowed base DNs, "
+                        + "so nobody was told about them";
+    }
+
+    /** Whichever of these say something, as one note; null where none does. */
+    private static String sentences(String... parts) {
+        List<String> said = new ArrayList<>();
+        for (String part : parts) {
+            if (part != null && !part.isBlank()) {
+                said.add(part);
+            }
+        }
+        return said.isEmpty() ? null : String.join(". ", said);
     }
 
     /** What the run says when the per-run cap held messages back, or null where it did not. */
@@ -337,12 +370,13 @@ public class NotificationService {
             int leadDays,
             int built,
             int overCap,
+            int outside,
             List<Long> queued,
             List<NotificationMailer.Failure> failures,
             List<NotificationMailer.Rendered> messages) {
 
         static Prepared finished(DigestResult result) {
-            return new Prepared(result, result.dryRun(), 0, 0, 0, 0, 0, 0, 0, 0, List.of(), List.of(), List.of());
+            return new Prepared(result, result.dryRun(), 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), List.of(), List.of());
         }
     }
 
@@ -354,6 +388,8 @@ public class NotificationService {
      * @param nothingExpiring whether that was because nothing is expiring, which leaves no
      *     round-up saying anything true
      * @param complete whether both reads finished rather than stopping at the scan limit
+     * @param outside how many entries with something to report are outside the allowed base
+     *     DNs, and so have nobody told about them
      */
     private record Plan(
             DigestResult finished,
@@ -363,10 +399,11 @@ public class NotificationService {
             int expiring,
             int superseded,
             int leadDays,
+            int outside,
             List<Round> rounds) {
 
         static Plan finished(DigestResult result, boolean nothingExpiring, boolean complete) {
-            return new Plan(result, nothingExpiring, complete, null, 0, 0, 0, List.of());
+            return new Plan(result, nothingExpiring, complete, null, 0, 0, 0, 0, List.of());
         }
     }
 
@@ -408,6 +445,15 @@ public class NotificationService {
         if (!properties.isEnabled()) {
             return Plan.finished(nothing(dryRun, "Notifications are switched off in the configuration"), false, false);
         }
+        // Read once for the whole run: every entry is asked about against the same list.
+        AllowedBaseDnService.Scope scope = recipients.scope();
+        if (scope.isEmpty()) {
+            // Every run, not once per process: a deployment that has gone quiet should keep
+            // saying so. Nothing is read, written or cleared - round-ups already on the page
+            // stay as they are until a run with something on the list brings them up to date.
+            log.warn("Expiry digest{}: {}", dryRun ? " (dry run)" : "", AllowedBaseDnService.EMPTY_WARNING);
+            return Plan.finished(nothing(dryRun, AllowedBaseDnService.EMPTY_WARNING), false, false);
+        }
         Instant now = Instant.now(clock);
         // How far ahead to look is somebody's decision, made in the UI, and it may be
         // further than the window certificates are marked EXPIRING_SOON in.
@@ -420,14 +466,19 @@ public class NotificationService {
         FlushModeType flushMode = entityManager.getFlushMode();
         entityManager.setFlushMode(FlushModeType.COMMIT);
         try {
-            return plan(dryRun, digestSettings, now, leadDays, horizon);
+            return plan(dryRun, digestSettings, now, leadDays, horizon, scope);
         } finally {
             entityManager.setFlushMode(flushMode);
         }
     }
 
     private Plan plan(
-            boolean dryRun, NotificationProperties.Digest digestSettings, Instant now, int leadDays, Instant horizon) {
+            boolean dryRun,
+            NotificationProperties.Digest digestSettings,
+            Instant now,
+            int leadDays,
+            Instant horizon,
+            AllowedBaseDnService.Scope scope) {
         // Two reads, each to its own limit, and what is about to expire first. Read as one,
         // soonest first, the expired came first: a directory publishing more old
         // certificates than the limit filled the read with them, and what expires next week
@@ -493,13 +544,24 @@ public class NotificationService {
             types.putIfAbsent(key, type);
         }
 
+        // Entries outside the allowed base DNs have nobody told about them. Counted here,
+        // from the DN already in hand, so the run can say how many; NotificationRecipients
+        // is what actually refuses them, for this and every other way of being told.
+        int outside = 0;
+        for (Map.Entry<Long, AuditEvent.SubjectRef> entry : subjects.entrySet()) {
+            if (!scope.allows(entry.getValue().dn())) {
+                outside++;
+            }
+        }
+
         // Every server's points of contact at once: asked one server at a time, that was
         // several queries for each, and most of a large round-up's queries.
         Map<Long, List<NotificationRecipients.Recipient>> serverRecipients = recipients.forServers(
                 byEntry.keySet().stream()
                         .filter(key -> types.get(key) == OwnerType.SERVER)
                         .map(key -> subjects.get(key).id())
-                        .toList());
+                        .toList(),
+                scope);
 
         // Grouped by who has to do something about it, rather than by what is expiring:
         // one person with eight expiring certificates should get one email, not eight.
@@ -508,7 +570,7 @@ public class NotificationService {
             AuditEvent.SubjectRef subject = subjects.get(owned.getKey());
             OwnerType type = types.get(owned.getKey());
             List<NotificationRecipients.Recipient> entryRecipients = type == OwnerType.USER
-                    ? recipients.forUser(subject.id())
+                    ? recipients.forUser(subject.id(), scope)
                     : serverRecipients.getOrDefault(subject.id(), List.of());
             for (Credential credential : Credential.group(owned.getValue(), credentialProperties.getPairWindow())) {
                 for (NotificationRecipients.Recipient recipient : entryRecipients) {
@@ -518,7 +580,7 @@ public class NotificationService {
             }
         }
         return new Plan(null, false, complete, now, expiring.size() + replacedInQuery, superseded, leadDays,
-                List.copyOf(rounds.values()));
+                outside, List.copyOf(rounds.values()));
     }
 
     /**
@@ -594,6 +656,7 @@ public class NotificationService {
                 plan.leadDays(),
                 run.sent(),
                 run.overCap(),
+                plan.outside(),
                 queued,
                 run.failures(),
                 rehearsing ? run.rendered() : List.of());
@@ -684,6 +747,7 @@ public class NotificationService {
             List<NotificationMailer.Failure> failures,
             List<NotificationMailer.Failure> unsent,
             int overCap,
+            int outside,
             boolean rehearsing) {
 
         // First, because it is the answer that means somebody has something to fix, and the
@@ -701,6 +765,17 @@ public class NotificationService {
             return "All " + expiring + " certificate(s) expiring in the next " + leadDays
                     + " day(s) have already been published again, so nobody needs telling";
         }
+        if (told == 0 && outside > 0) {
+            return reported + " certificate(s) are expiring, but nobody was told: " + outside + " of the directory "
+                    + "entries they belong to are outside the allowed base DNs";
+        }
+        return sentences(
+                nothingBuiltBecause(reported, told, unaddressed, overCap, rehearsing),
+                outside(outside));
+    }
+
+    /** The rest of {@link #whyNothingWasBuilt}: somebody was owed a round-up, and still no message was built. */
+    private String nothingBuiltBecause(int reported, int told, int unaddressed, int overCap, boolean rehearsing) {
         if (told == 0) {
             return reported + " certificate(s) are expiring, but none of them has anybody to tell: "
                     + "no point of contact resolves to a person or an address";
@@ -938,6 +1013,8 @@ public class NotificationService {
      * @param notMailed messages not built this run because it reached
      *     {@code cert-alert.notifications.email.max-per-run}; those people are still told
      *     on the page
+     * @param outsideAllowedDns directory entries with something to report that nobody was
+     *     told about, because they are outside the allowed base DNs
      */
     public record DigestResult(
             int certificates,
@@ -948,11 +1025,12 @@ public class NotificationService {
             String note,
             List<NotificationMailer.Failure> failures,
             List<NotificationMailer.Rendered> messages,
-            int notMailed) {
+            int notMailed,
+            int outsideAllowedDns) {
 
         /** A run with nothing to do, which is still a run of one kind or the other. */
         static DigestResult nothing(boolean dryRun, boolean emailEnabled, String note) {
-            return new DigestResult(0, 0, 0, dryRun, emailEnabled, note, List.of(), List.of(), 0);
+            return new DigestResult(0, 0, 0, dryRun, emailEnabled, note, List.of(), List.of(), 0, 0);
         }
 
         /**
@@ -974,7 +1052,7 @@ public class NotificationService {
             return kept.size() == messages.size()
                     ? this
                     : new DigestResult(certificates, peopleTold, emailsSent, dryRun, emailEnabled, note, failures,
-                            List.copyOf(kept), notMailed);
+                            List.copyOf(kept), notMailed, outsideAllowedDns);
         }
 
         private static int length(String text) {
