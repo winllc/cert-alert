@@ -21,6 +21,6 @@ public class MetricsController {
 
     @GetMapping("/metrics")
     public Metrics metrics() {
-        return metricsService.gather();
+        return metricsService.current();
     }
 }
