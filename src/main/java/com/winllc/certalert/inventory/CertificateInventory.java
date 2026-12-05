@@ -8,9 +8,9 @@ import com.winllc.certalert.license.Licensing;
 import com.winllc.certalert.repository.CachedCertificateRepository;
 import com.winllc.certalert.service.ResourceNotFoundException;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
@@ -24,13 +24,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
+import java.util.function.Function;
+import org.springframework.beans.DirectFieldAccessor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The certificate inventory: every certificate the directory publishes, with who holds it,
@@ -45,20 +48,21 @@ public class CertificateInventory {
             Set.of("notAfter", "notBefore", "subjectDn", "issuerDn", "keySize", "keyAlgorithm", "hashAlgorithm", "status", "id",
                     "pqcReadiness", "pqcKey", "pqcMigrateBy");
 
-    /** Rows read before the persistence context is cleared, so an export's memory stays flat. */
-    private static final int CLEAR_EVERY = 500;
-
     private final CachedCertificateRepository certificates;
     private final EntityManager entityManager;
     private final Licensing licensing;
     private final Clock clock;
+    private final TransactionTemplate readOnly;
 
     public CertificateInventory(
-            CachedCertificateRepository certificates, EntityManager entityManager, Licensing licensing, Clock clock) {
+            CachedCertificateRepository certificates, EntityManager entityManager, Licensing licensing, Clock clock,
+            PlatformTransactionManager transactions) {
         this.certificates = certificates;
         this.entityManager = entityManager;
         this.licensing = licensing;
         this.clock = clock;
+        this.readOnly = new TransactionTemplate(transactions);
+        this.readOnly.setReadOnly(true);
     }
 
     /** Expiry first, by default: what an inventory is mostly read for. */
@@ -97,56 +101,138 @@ public class CertificateInventory {
     }
 
     /**
-     * Every matching certificate, in order, one at a time, at most {@code limit} of them. Read
-     * through a database cursor and handed on as it is read, so an export of a hundred
-     * thousand rows is never a hundred thousand rows in memory. A negative limit is none.
+     * Every matching certificate, in order, one at a time, at most {@code limit} of them. A
+     * negative limit is none. See {@link #forEachCertificate} for how they are read.
      */
-    @Transactional(readOnly = true)
     public long forEach(CertificateFilter filter, Sort sort, long limit, Consumer<CertificateInventoryRow> row) {
         Instant now = Instant.now(clock);
         boolean risks = risksShown();
-        return forEachCertificate(filter, sort, limit, certificate -> row.accept(CertificateInventoryRow.of(certificate, now, risks)));
+        return forEachCertificate(filter, sort, limit, certificate -> CertificateInventoryRow.of(certificate, now, risks), row);
     }
 
     /**
-     * The same walk, handing on the cached certificates themselves, owners attached, for an
-     * export that needs more of them than an inventory row carries (the post-quantum one).
+     * The same walk for an export that needs more of each certificate than an inventory row
+     * carries (the post-quantum one): {@code read} turns each cached certificate, owners
+     * attached, into what {@code row} is handed.
+     *
+     * <p>Read {@value #CHUNK} at a time, each in a short read-only transaction of its own that
+     * ends before the rows are handed on, and each following on from the last row of the one
+     * before by the sort's own columns (so no chunk counts or skips the rows before it). An
+     * export writes each row to whoever asked for it as fast as they read it: one held open
+     * through a cursor kept a pooled connection, and an open transaction, for as long as the
+     * slowest download took. {@code read} runs inside the transaction, so it may follow lazy
+     * associations; {@code row} runs outside it. Rows changed while an export runs are in it as
+     * they were when their chunk was read.
      */
-    @Transactional(readOnly = true)
-    public long forEachCertificate(CertificateFilter filter, Sort sort, long limit, Consumer<CachedCertificate> row) {
+    public <T> long forEachCertificate(
+            CertificateFilter filter, Sort sort, long limit, Function<CachedCertificate, T> read, Consumer<T> row) {
         if (limit == 0) {
             return 0;
         }
         Instant now = Instant.now(clock);
+        boolean risks = risksShown();
+        boolean projects = licensing.shows("projects");
+        List<Sort.Order> orders = keyed(sort);
+        long written = 0;
+        Object[] after = null;
+        while (limit < 0 || written < limit) {
+            int size = (int) (limit < 0 ? CHUNK : Math.min(CHUNK, limit - written));
+            Object[] from = after;
+            Chunk<T> chunk = readOnly.execute(status -> chunk(filter, now, risks, projects, orders, from, size, read));
+            for (T item : chunk.rows()) {
+                row.accept(item);
+            }
+            written += chunk.rows().size();
+            if (chunk.rows().size() < size) {
+                break;
+            }
+            after = chunk.last();
+        }
+        return written;
+    }
+
+    /** Rows read before they are handed on: one short transaction's worth. */
+    static final int CHUNK = 500;
+
+    private record Chunk<T>(List<T> rows, Object[] last) {}
+
+    /** The sort, ending in the id so that every row has a place of its own to follow on from. */
+    private static List<Sort.Order> keyed(Sort sort) {
+        List<Sort.Order> orders = new ArrayList<>();
+        for (Sort.Order order : sort) {
+            orders.add(order);
+            if (order.getProperty().equals("id")) {
+                return orders; // anything after a unique column changes nothing
+            }
+        }
+        orders.add(Sort.Order.asc("id"));
+        return orders;
+    }
+
+    private <T> Chunk<T> chunk(CertificateFilter filter, Instant now, boolean risks, boolean projects,
+                               List<Sort.Order> orders, Object[] after, int size, Function<CachedCertificate, T> read) {
         CriteriaBuilder builder = entityManager.getCriteriaBuilder();
         CriteriaQuery<CachedCertificate> query = builder.createQuery(CachedCertificate.class);
         Root<CachedCertificate> root = query.from(CachedCertificate.class);
-        Predicate predicate = specification(filter, now, true).toPredicate(root, query, builder);
+        Specification<CachedCertificate> specification = CertificateSpecifications.of(
+                filter == null ? CertificateFilter.NONE : filter, now, risks, projects, true);
+        List<Predicate> where = new ArrayList<>();
+        Predicate predicate = specification.toPredicate(root, query, builder);
         if (predicate != null) {
-            query.where(predicate);
+            where.add(predicate);
         }
-        List<Order> orders = new ArrayList<>();
-        for (Sort.Order order : sort) {
-            orders.add(order.isAscending() ? builder.asc(root.get(order.getProperty())) : builder.desc(root.get(order.getProperty())));
+        if (after != null) {
+            where.add(following(builder, root, orders, after));
         }
-        query.select(root).orderBy(orders);
-        TypedQuery<CachedCertificate> typed = entityManager.createQuery(query)
-                .setHint("org.hibernate.fetchSize", CLEAR_EVERY)
-                .setHint("org.hibernate.readOnly", true);
-        if (limit > 0 && limit < Integer.MAX_VALUE) {
-            typed.setMaxResults((int) limit);
+        List<Order> orderBy = new ArrayList<>();
+        for (Sort.Order order : orders) {
+            orderBy.add(order.isAscending() ? builder.asc(root.get(order.getProperty())) : builder.desc(root.get(order.getProperty())));
         }
-        long written = 0;
-        try (Stream<CachedCertificate> stream = typed.getResultStream()) {
-            var iterator = stream.iterator();
-            while (iterator.hasNext()) {
-                row.accept(iterator.next());
-                if (++written % CLEAR_EVERY == 0) {
-                    entityManager.clear();
-                }
+        query.select(root).where(where.toArray(Predicate[]::new)).orderBy(orderBy);
+        List<CachedCertificate> certificates = entityManager.createQuery(query)
+                .setHint("org.hibernate.readOnly", true)
+                .setMaxResults(size)
+                .getResultList();
+        List<T> rows = new ArrayList<>(certificates.size());
+        for (CachedCertificate certificate : certificates) {
+            rows.add(read.apply(certificate));
+        }
+        Object[] last = null;
+        if (!certificates.isEmpty()) {
+            DirectFieldAccessor fields = new DirectFieldAccessor(certificates.getLast());
+            last = orders.stream().map(order -> fields.getPropertyValue(order.getProperty())).toArray();
+        }
+        entityManager.clear(); // so a long export's memory stays flat
+        return new Chunk<>(rows, last);
+    }
+
+    /**
+     * The rows after {@code last} in the order given: equal on every column before one, and
+     * after it on that one. The configured null ordering puts nulls last whichever way a
+     * column is sorted (spring.jpa.properties.hibernate.order_by.default_null_ordering), so
+     * after a value come the larger (or smaller) ones and then the nulls, and after a null only
+     * the nulls.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Predicate following(CriteriaBuilder builder, Root<CachedCertificate> root,
+                                       List<Sort.Order> orders, Object[] last) {
+        List<Predicate> any = new ArrayList<>();
+        List<Predicate> equalSoFar = new ArrayList<>();
+        for (int i = 0; i < orders.size(); i++) {
+            Sort.Order order = orders.get(i);
+            Expression path = root.get(order.getProperty());
+            Comparable value = (Comparable) last[i];
+            if (value != null) {
+                Predicate beyond = order.isAscending() ? builder.greaterThan(path, value) : builder.lessThan(path, value);
+                List<Predicate> here = new ArrayList<>(equalSoFar);
+                here.add(builder.or(beyond, builder.isNull(path)));
+                any.add(builder.and(here.toArray(Predicate[]::new)));
+                equalSoFar.add(builder.equal(path, value));
+            } else {
+                equalSoFar.add(builder.isNull(path));
             }
         }
-        return written;
+        return builder.or(any.toArray(Predicate[]::new));
     }
 
     /** How the inventory stands: by state, by how soon, by owner. */

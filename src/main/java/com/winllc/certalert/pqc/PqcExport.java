@@ -94,9 +94,9 @@ public class PqcExport {
         long written;
         try {
             written = inventory.forEachCertificate(filter, Sort.by(Sort.Order.asc("pqcMigrateBy"), Sort.Order.asc("id")),
-                    limit, certificate -> {
+                    limit, certificate -> inventoryRow(certificate, policy), cells -> {
                         try {
-                            writer.row(inventoryRow(certificate, policy));
+                            writer.row(cells);
                         } catch (IOException e) {
                             throw new UncheckedIOException(e);
                         }
