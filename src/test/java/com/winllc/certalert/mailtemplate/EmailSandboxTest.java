@@ -224,6 +224,41 @@ class EmailSandboxTest {
         assertThat(Tripwire.TRIPPED).isFalse();
     }
 
+    /**
+     * Loops inside loops: forty deep over the sample's two entries is 2^40 trips round the
+     * innermost, in a few hundred characters. Checking it, previewing it and rendering it each
+     * stop with a reason, soon, rather than holding the thread for good.
+     */
+    @Test
+    void aTemplateThatDoesTooMuchIsStoppedNotRunForEver() {
+        String loops = "<th:block th:each=\"e : ${digest.entries}\">".repeat(40)
+                + "<p th:text=\"${digest.recipientName}\">x</p>" + "</th:block>".repeat(40);
+        String html = packagedHtml().replace("</body>", loops + "</body>");
+        assertThat(html).contains(loops);
+        long started = System.nanoTime();
+
+        assertThat(renderer.validate(new Draft(EmailTemplate.EXPIRING_USER, html, packagedText())))
+                .anySatisfy(problem -> assertThat(problem).contains("does too much"));
+        // As the preview page says it: Thymeleaf's innermost reason.
+        assertThatThrownBy(() -> renderer.preview(sample(), new Draft(EmailTemplate.EXPIRING_USER, html, packagedText())))
+                .satisfies(failure -> assertThat(EmailRenderer.describe(failure)).contains("does too much"));
+
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(60));
+    }
+
+    /** So is one that writes too much without evaluating anything. */
+    @Test
+    void soIsOneThatWritesTooMuch() {
+        java.io.Writer bounded = new RenderBudget.Bounded(java.io.Writer.nullWriter());
+        char[] chunk = new char[1024 * 1024];
+
+        assertThatThrownBy(() -> {
+            for (int i = 0; i < 64; i++) {
+                bounded.write(chunk, 0, chunk.length);
+            }
+        }).hasMessageContaining("does too much");
+    }
+
     @Test
     void aTemplateHasALimit() {
         String big = "<p>" + "x".repeat(SandboxPolicy.MAX_TEMPLATE_CHARS) + "</p>";
