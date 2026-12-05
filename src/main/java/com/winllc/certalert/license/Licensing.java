@@ -6,6 +6,7 @@ import com.enssolutions.license.LicenseState;
 import com.winllc.certalert.audit.LicenseAudit;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -31,6 +32,14 @@ import org.springframework.stereotype.Component;
  * so everything here asks it afresh: a license uploaded or renewed takes effect at once.
  * Every check is also shown to {@link LicenseAudit}, which records {@code license.mode-changed}
  * when the mode is not the one last recorded.
+ *
+ * <p>Only one thread at a time asks the manager, though. Its {@code current()} is synchronized
+ * and, every few seconds, reads the license state from the database while it holds that lock.
+ * When the connection pool is busy that read waits for a connection, and every request (the
+ * {@link LicenseInterceptor} asks on each one) would queue behind it, including the requests
+ * that would have got a connection. So a thread that finds another one already asking is
+ * given the check that thread last made instead of waiting for it. A check is at most as old
+ * as the slowest read in progress; one that changed is in force from the next check after it.
  */
 @Component("licensing")
 public class Licensing {
@@ -42,6 +51,11 @@ public class Licensing {
 
     /** Jobs that have already said they are standing down. */
     private final Set<String> standingDown = ConcurrentHashMap.newKeySet();
+
+    /** Held by the one thread asking the manager; see the class description. */
+    private final ReentrantLock asking = new ReentrantLock();
+    /** The check the manager last gave, for the threads that find it being asked. */
+    private volatile LicenseCheck last;
 
     public Licensing(LicenseManager licenses, ObjectProvider<LicenseAudit> audit) {
         this.licenses = licenses;
@@ -56,9 +70,30 @@ public class Licensing {
         return check();
     }
 
+    /**
+     * The license as the manager reads it, without showing it to the audit: for readers such as
+     * the metrics, whose thread must not be the one that records a mode change.
+     */
+    public LicenseCheck reading() {
+        LicenseCheck known = last;
+        if (known != null && !asking.tryLock()) {
+            return known; // another thread is asking; do not queue behind it
+        }
+        if (known == null) {
+            asking.lock(); // the first check of all: nothing to answer with but the manager's
+        }
+        try {
+            LicenseCheck check = licenses.current();
+            last = check;
+            return check;
+        } finally {
+            asking.unlock();
+        }
+    }
+
     /** The license as it stands, shown to the audit on the way past. */
     private LicenseCheck check() {
-        LicenseCheck check = licenses.current();
+        LicenseCheck check = reading();
         LicenseAudit recorder = audit.getIfAvailable();
         if (recorder != null) {
             recorder.observe(check);
