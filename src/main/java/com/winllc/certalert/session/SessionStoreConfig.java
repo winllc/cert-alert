@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.EnumSet;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import com.winllc.certalert.security.StaticAssetsConfig;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -110,14 +111,36 @@ public class SessionStoreConfig {
         return cookie;
     }
 
-    /**
-     * On every dispatch a session may be read in - an error page included - and ahead of
-     * the security filters, as Spring Boot registers it itself.
-     */
+    /** Spring Session's filter is registered by {@link #storedSessionsFilter}, around it; not by itself as well. */
     @Bean
     public FilterRegistrationBean<SessionRepositoryFilter<?>> sessionRepositoryFilterRegistration(
             SessionRepositoryFilter<?> filter) {
         FilterRegistrationBean<SessionRepositoryFilter<?>> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    /**
+     * Spring Session's filter, on every dispatch a session may be read in - an error page
+     * included - and ahead of the security filters, as Spring Boot registers it itself.
+     *
+     * <p>Except for what the pages are made of ({@link StaticAssetsConfig#isAsset}), which
+     * neither needs nor makes a session. Spring MVC looks in the session for flash attributes
+     * on every request it serves, and reading a stored session marks it used, which writes its
+     * row back at the end of the request: a dozen reads and writes of one row per page view,
+     * all at once. Passed by, those requests see the container's own sessions, which they
+     * never have.
+     */
+    @Bean
+    public FilterRegistrationBean<jakarta.servlet.Filter> storedSessionsFilter(SessionRepositoryFilter<?> filter) {
+        jakarta.servlet.Filter passingAssetsBy = (request, response, chain) -> {
+            if (request instanceof jakarta.servlet.http.HttpServletRequest http && StaticAssetsConfig.isAsset(http)) {
+                chain.doFilter(request, response);
+            } else {
+                filter.doFilter(request, response, chain);
+            }
+        };
+        FilterRegistrationBean<jakarta.servlet.Filter> registration = new FilterRegistrationBean<>(passingAssetsBy);
         registration.setDispatcherTypes(EnumSet.of(DispatcherType.REQUEST, DispatcherType.ERROR, DispatcherType.ASYNC));
         registration.setOrder(SessionRepositoryFilter.DEFAULT_ORDER);
         return registration;

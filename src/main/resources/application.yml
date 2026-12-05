@@ -53,6 +53,18 @@ spring:
   jackson:
     default-property-inclusion: non_null
 
+  # What the pages are made of: kept by the browser, which asks whether each has changed
+  # and is answered 304 by its content's ETag until a release changes it. Not by modification
+  # time, which is the same for every file of every release in a reproducibly built jar.
+  # Served on a filter chain of their own that never reads the session (StaticAssetsConfig).
+  # The pages themselves are never cached.
+  web:
+    resources:
+      cache:
+        use-last-modified: false
+        cachecontrol:
+          no-cache: true
+
   thymeleaf:
     # The pages only. The emails are rendered by an engine of their own, in a sandbox, from
     # whichever of an edit, a template directory and the jar has them: see EmailTemplateConfig.

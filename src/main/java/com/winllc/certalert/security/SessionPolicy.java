@@ -108,6 +108,13 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
      */
     static final Duration STORED_SLACK = Duration.ofMinutes(5);
 
+    /**
+     * How stale {@link #LAST_SEEN} may be before a request writes it again. Every request
+     * wrote it: one more row written per request, by each of a page's requests at once. The
+     * idle limit is enforced against it, so it may end a session up to this much later.
+     */
+    static final Duration LAST_SEEN_GRANULARITY = Duration.ofSeconds(30);
+
     private final EnsSecurityProperties properties;
     private final SessionAudit audit;
     private final Clock clock;
@@ -179,7 +186,10 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
                 audit.expired(authentication, session.getId(), "idle", request.getRemoteAddr());
                 return "idle";
             }
-            session.setAttribute(LAST_SEEN, now);
+            if (!(session.getAttribute(LAST_SEEN) instanceof Instant last)
+                    || !now.isBefore(last.plus(LAST_SEEN_GRANULARITY))) {
+                session.setAttribute(LAST_SEEN, now);
+            }
         }
         return null;
     }

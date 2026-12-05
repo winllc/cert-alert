@@ -68,7 +68,9 @@ public final class ConsentFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if (!banner.isEnabled() || acknowledged(request) || EXEMPT.matches(request)) {
+        // The path before the session: looking for a session reads it from the store, and with
+        // sessions in the database marks it used, which writes it back at the end of the request.
+        if (!banner.isEnabled() || EXEMPT.matches(request) || acknowledged(request)) {
             chain.doFilter(request, response);
             return;
         }

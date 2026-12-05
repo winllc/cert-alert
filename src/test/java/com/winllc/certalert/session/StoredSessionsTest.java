@@ -29,7 +29,6 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.session.Session;
 import org.springframework.session.FindByIndexNameSessionRepository;
-import org.springframework.session.web.http.SessionRepositoryFilter;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -68,8 +67,10 @@ class StoredSessionsTest {
     @SuppressWarnings("rawtypes")
     private FindByIndexNameSessionRepository sessions;
 
+    /** Spring Session's filter as the application registers it. */
     @Autowired
-    private SessionRepositoryFilter<?> sessionFilter;
+    @org.springframework.beans.factory.annotation.Qualifier("storedSessionsFilter")
+    private org.springframework.boot.web.servlet.FilterRegistrationBean<jakarta.servlet.Filter> sessionFilter;
 
     @Autowired
     private SessionSweeper sweeper;
@@ -126,7 +127,7 @@ class StoredSessionsTest {
      */
     private MockMvc replica() {
         return MockMvcBuilders.webAppContextSetup(context)
-                .addFilters(sessionFilter, new org.springframework.web.filter.RequestContextFilter())
+                .addFilters(sessionFilter.getFilter(), new org.springframework.web.filter.RequestContextFilter())
                 .apply(SecurityMockMvcConfigurers.springSecurity())
                 .build();
     }
@@ -209,6 +210,25 @@ class StoredSessionsTest {
         assertThat(expiries(head)).singleElement().satisfies(line -> assertThat(line)
                 .contains("\"reason\":\"idle\""));
     }
+
+    /** When the session was last used is written at most every half minute, not by every request. */
+    @Test
+    void whenASessionWasLastUsedIsNotWrittenByEveryRequest() throws Exception {
+        Browser browser = signIn(replica());
+        Object first = sessions.findById(browser.sessionId()).getAttribute(LAST_SEEN);
+
+        assertThat(browser.perform(replica(), get("/api/v1/stats/users")).getResponse().getStatus()).isEqualTo(200);
+        assertThat((Object) sessions.findById(browser.sessionId()).getAttribute(LAST_SEEN)).isEqualTo(first);
+
+        Session stored = sessions.findById(browser.sessionId());
+        stored.setAttribute(LAST_SEEN, Instant.now().minus(Duration.ofSeconds(31)));
+        save(stored);
+        assertThat(browser.perform(replica(), get("/api/v1/stats/users")).getResponse().getStatus()).isEqualTo(200);
+        assertThat((Instant) sessions.findById(browser.sessionId()).getAttribute(LAST_SEEN))
+                .isAfter(Instant.now().minus(Duration.ofSeconds(5)));
+    }
+
+    private static final String LAST_SEEN = "com.winllc.certalert.security.SessionPolicy.lastSeen";
 
     @Test
     void anExpiredSessionIsClearedAndRecordedAsIdle() throws Exception {
@@ -396,6 +416,33 @@ class StoredSessionsTest {
 
     private static String idOf(Cookie cookie) {
         return new String(Base64.getDecoder().decode(cookie.getValue()));
+    }
+
+    /**
+     * What a page is made of neither reads nor writes the stored session: a page's dozen
+     * asset requests each read it and wrote its row back, all at once - with a certificate,
+     * signing in on each of them as well.
+     */
+    @Test
+    void assetRequestsLeaveTheStoredSessionAlone() throws Exception {
+        MockMvc replica = replica();
+        MvcResult page = replica.perform(get("/users")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.x509(coraCertificate)))
+                .andReturn();
+        Cookie cookie = page.getResponse().getCookie("SESSION");
+        long head = auditStore.headSeq();
+        jdbc.update("UPDATE SPRING_SESSION SET LAST_ACCESS_TIME = 1");
+
+        for (String asset : List.of("/js/session-timeout.js", "/css/app.css", "/webjars/jquery/jquery.min.js")) {
+            MockHttpServletResponse served = replica.perform(get(asset).cookie(cookie)
+                            .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.x509(coraCertificate)))
+                    .andReturn().getResponse();
+            assertThat(served.getStatus()).as(asset).isEqualTo(200);
+            assertThat(served.getCookie("SESSION")).as(asset).isNull();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT LAST_ACCESS_TIME FROM SPRING_SESSION", Long.class)).isEqualTo(1L);
+        assertThat(auditStore.after(head, 1000)).isEmpty();
     }
 
     /**

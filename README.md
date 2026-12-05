@@ -3524,7 +3524,10 @@ More than one replica is supported. What makes it safe:
   request and OAuth2/SAML types, the flash map, its own principals); anything else - a
   deserialization gadget such as `java.util.PriorityQueue`, `java.rmi.*`, `java.net.URL` - is
   refused, logged, and reads as absent. A client certificate's authentication is kept without
-  the certificate.
+  the certificate. What the pages are made of (`/css`, `/js`, `/img`, `/webjars`) is served
+  without reading the session, and when a session was last used is written at most every 30
+  seconds, so a page view reads and writes its session row once per request it needs it for,
+  not once per asset.
 - **Jobs started by hand** are recorded in `job_run`, so the page can ask any replica how one
   is going.
 - **SAML sign-in requests** wait in the database (`saml_authn_request`), so the identity
