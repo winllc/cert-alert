@@ -6,6 +6,7 @@ import com.winllc.certalert.service.AlreadyExistsException;
 import com.winllc.certalert.service.ProbeUnavailableException;
 import com.winllc.certalert.service.ResourceNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -167,7 +168,17 @@ public class GlobalExceptionHandler {
      * one - a stack trace in a browser tells an attacker more than it tells the reader.
      */
     @ExceptionHandler(Exception.class)
-    public Object handleUnexpected(Exception e, HttpServletRequest request) {
+    public Object handleUnexpected(Exception e, HttpServletRequest request, HttpServletResponse response)
+            throws Exception {
+        if (response.isCommitted()) {
+            // A download that failed part way: the status and the first rows are sent already,
+            // and an answer written now would be appended to them and end the response cleanly
+            // - a short file that looks whole. Thrown on, it reaches the server, which closes
+            // the connection without ending the response, so the client sees a failed
+            // download. (Tomcat appends what it can of its error page first.)
+            log.error("Failed after the answer to {} had begun; ending the connection", request.getRequestURI(), e);
+            throw e;
+        }
         if (e instanceof ErrorResponse framework) {
             HttpStatus status = HttpStatus.valueOf(framework.getStatusCode().value());
             log.debug("{} while serving {}: {}", status, request.getRequestURI(), e.getMessage());
