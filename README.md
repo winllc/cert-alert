@@ -977,6 +977,7 @@ The DoD notice-and-consent banner (DISA STIG), shown before sign-in. Off by defa
 | `ENS_CONSENT_BANNER_TITLE` | `U.S. Government (USG) Information System (IS) Notice and Consent` | |
 | `ENS_CONSENT_BANNER_TEXT` | the standard DoD notice-and-consent text | Plain text: blank lines separate paragraphs, lines starting `- ` make a list. Shown as written, never as markup |
 | `ENS_CONSENT_BANNER_FILE` | — | Read the text from a file instead; wins over `_TEXT`. Read at startup, and a file that cannot be read stops the application starting |
+| `ENS_CONSENT_BANNER_PER_ADDRESS` | `10` | Agreements one client address may make a minute; beyond that, 429. Behind a proxy not listed in `ENS_X509_TRUSTED_PROXIES` every browser has the proxy's address and shares this: list the proxy, or raise it (the chart makes it `600` behind its ingress or route while `x509.trustedProxies` is empty) |
 
 **Enforced on the server, not just shown.** While it is on, every request from a browser
 session that has not pressed **I agree** is sent to `/consent` — before any sign-in filter
@@ -984,8 +985,8 @@ runs, so no sign-in of any kind succeeds first: not the form, not a client certi
 API call (`/api/**`) gets a 401 instead. The agreement is kept in the session, so signing out
 shows the banner again before the next sign-in. It is audited as `auth.consent-acknowledged`
 (category `authentication`, success, with the client's address) - once per session, and at
-most 10 times a minute from one client address; beyond that the agreement is refused (429),
-so the open form cannot be used to fill the audit trail.
+most `ENS_CONSENT_BANNER_PER_ADDRESS` (10) times a minute from one client address; beyond that
+the agreement is refused (429), so the open form cannot be used to fill the audit trail.
 
 Exempt, because they are not browser sessions or are what the banner is made of: `/consent`
 itself, `/css/**`, `/js/**`, `/img/**`, `/webjars/**`, `/favicon.ico`, `/error`, the health

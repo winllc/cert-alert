@@ -148,6 +148,12 @@ data:
   ENS_CONSENT_BANNER_ENABLED: {{ $v.consentBanner.enabled | quote }}
   {{- include "cert-alert.envLine" (dict "name" "ENS_CONSENT_BANNER_TITLE" "value" $v.consentBanner.title) }}
   {{- include "cert-alert.envLine" (dict "name" "ENS_CONSENT_BANNER_TEXT" "value" $v.consentBanner.text) }}
+  {{- if $v.consentBanner.perAddress }}
+  ENS_CONSENT_BANNER_PER_ADDRESS: {{ $v.consentBanner.perAddress | toString | quote }}
+  {{- else if and (or $v.ingress.enabled $v.route.enabled) (not $v.x509.trustedProxies) }}
+  # Every browser reaches the application from the ingress controller's address.
+  ENS_CONSENT_BANNER_PER_ADDRESS: "600"
+  {{- end }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_BANNER_ENABLED" "value" $v.banner.enabled) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_BANNER_TEXT" "value" $v.banner.text) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_BANNER_TEXT_COLOR" "value" $v.banner.textColor) }}

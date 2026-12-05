@@ -50,6 +50,14 @@ cert-alert {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}"
    WARNING: persistence.license.enabled=false - the license and installation id are lost
    with every pod restart. Evaluation only.
 {{- end }}
+{{- if and (or .Values.ingress.enabled .Values.route.enabled) (not .Values.x509.trustedProxies) }}
+
+Client addresses: x509.trustedProxies is empty, so behind the {{ if .Values.route.enabled }}route{{ else }}ingress{{ end }} every request comes
+from the controller's address: the audit trail records that address for everybody, and
+{{- if .Values.consentBanner.enabled }} the consent banner's per-address limit is shared by all browsers (ENS_CONSENT_BANNER_PER_ADDRESS
+is {{ .Values.consentBanner.perAddress | default "600" }} for that reason).{{ else }} anything limited per address is shared by all browsers.{{ end }}
+List the controller's pod network in x509.trustedProxies to see real client addresses.
+{{- end }}
 {{- if not (or .Values.webhooks.existingSecret (include "cert-alert.webhooks.secretKey" .)) }}
 
 Webhooks: no secret key, so their signing secrets and URLs are stored unencrypted. Set

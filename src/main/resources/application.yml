@@ -800,6 +800,10 @@ ens:
     title: ${ENS_CONSENT_BANNER_TITLE:}
     text: ${ENS_CONSENT_BANNER_TEXT:}
     file: ${ENS_CONSENT_BANNER_FILE:}
+    # Acknowledgments one client address may make a minute; beyond that, 429, so the open
+    # form cannot fill the audit trail. Behind a proxy not listed in ENS_X509_TRUSTED_PROXIES
+    # every browser has the proxy's address and shares this: list the proxy, or raise it.
+    per-address: ${ENS_CONSENT_BANNER_PER_ADDRESS:10}
 
   # The shared ENS audit trail (ens-audit/1): one JSON line per event, chained by SHA-256,
   # stored in the database and, optionally, sent on. Every product reads the same ENS_AUDIT_*

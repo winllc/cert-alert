@@ -128,8 +128,16 @@ public class AuthenticationAudit {
 
     private static final java.time.Duration FAILURE_WINDOW = java.time.Duration.ofMinutes(15);
 
-    private final java.util.Map<String, java.util.Deque<java.time.Instant>> failures =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    /** How many names' failures are kept; past that, the least recently failing are forgotten. */
+    static final int NAMES_KEPT = 10_000;
+
+    /**
+     * Each name's recent failures. Bounded by forgetting the least recently failing: emptying
+     * it when full, as it once did, let anybody spraying enough other names reset the count
+     * for the account they were actually trying.
+     */
+    private final com.winllc.certalert.RecentlySeen<String, java.util.Deque<java.time.Instant>> failures =
+            new com.winllc.certalert.RecentlySeen<>(NAMES_KEPT);
 
     private int recentFailures(String name) {
         // A single sign-on refused before anybody was named attempts no name; those are not
@@ -138,16 +146,17 @@ public class AuthenticationAudit {
             return 0;
         }
         java.time.Instant now = java.time.Instant.now();
-        java.util.Deque<java.time.Instant> times = failures.computeIfAbsent(
-                name.toLowerCase(Locale.ROOT), k -> new java.util.concurrent.ConcurrentLinkedDeque<>());
-        times.addLast(now);
-        while (!times.isEmpty() && times.peekFirst().isBefore(now.minus(FAILURE_WINDOW))) {
-            times.pollFirst();
-        }
-        if (failures.size() > 10_000) {
-            failures.clear();
-        }
-        return times.size();
+        int[] count = new int[1];
+        failures.compute(name.toLowerCase(Locale.ROOT), (key, held) -> {
+            java.util.Deque<java.time.Instant> recent = held == null ? new java.util.ArrayDeque<>() : held;
+            recent.addLast(now);
+            while (!recent.isEmpty() && recent.peekFirst().isBefore(now.minus(FAILURE_WINDOW))) {
+                recent.pollFirst();
+            }
+            count[0] = recent.size();
+            return recent;
+        });
+        return count[0];
     }
 
     /**
