@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,8 +75,15 @@ public class MailOutbox {
     /** The lock every send holds, on whichever replica. */
     static final String LOCK = "mail-outbox";
 
-    /** Messages sent per pass, so one pass after a long outage does not run unbounded. */
-    private static final int BATCH = 50;
+    /**
+     * Messages sent per pass, so one pass after a long outage does not run unbounded. A pass
+     * that had a full batch asks for another straight after, on the outbox's thread; in
+     * between, a round-up waiting to send its own messages gets its turn.
+     */
+    static final int BATCH = 50;
+
+    /** Tries at writing down that a message went, before saying it may go twice. */
+    private static final int MARK_SENT_ATTEMPTS = 3;
 
     private final OutboundEmailRepository outbox;
     private final NotificationRepository notifications;
@@ -86,7 +94,11 @@ public class MailOutbox {
     private final TransactionTemplate independent;
     private final JobLocks locks;
     private final EmailMarking marking;
-    private final ReentrantLock sending = new ReentrantLock();
+    /**
+     * Fair, so a round-up waiting in {@link #deliver} is let in ahead of the next background
+     * pass rather than waiting out a whole backlog.
+     */
+    private final ReentrantLock sending = new ReentrantLock(true);
     private final AtomicBoolean nudged = new AtomicBoolean();
     private final ExecutorService background = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "mail-outbox");
@@ -275,51 +287,64 @@ public class MailOutbox {
      * @return how many went
      */
     public int deliverDue() {
-        if (!sending.tryLock()) {
-            // Another pass is sending; it reads again until nothing is due, so whatever
-            // asked for this one is covered.
+        boolean free;
+        try {
+            // Not tryLock(): that barges past a round-up already waiting for its turn.
+            free = sending.tryLock(0, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return 0;
         }
+        if (!free) {
+            // Another pass, or a round-up, is sending; a pass that leaves anything due asks
+            // for another, so whatever asked for this one is covered.
+            return 0;
+        }
+        boolean more = false;
+        int sent;
         try {
-            return locks.runExclusively(LOCK, () -> {
-                int sent = 0;
+            int[] counts = locks.runExclusively(LOCK, () -> {
+                int went = 0;
                 int failedInARow = 0;
+                boolean full = false;
                 // Whatever a replica claimed and never finished, its lease over, goes back in.
                 independent.executeWithoutResult(status -> outbox.releaseLapsed(
                         OutboundEmail.State.SENDING, OutboundEmail.State.PENDING, Instant.now(clock)));
-                pass:
-                while (true) {
-                    List<Long> due = outbox.findDue(
-                            OutboundEmail.State.PENDING, Instant.now(clock), PageRequest.of(0, BATCH));
-                    if (due.isEmpty() || mailSender.isEmpty()) {
-                        if (!due.isEmpty()) {
-                            attempt(due.getFirst());
-                        }
-                        break;
-                    }
+                List<Long> due = outbox.findDue(
+                        OutboundEmail.State.PENDING, Instant.now(clock), PageRequest.of(0, BATCH));
+                if (!due.isEmpty() && mailSender.isEmpty()) {
+                    attempt(due.getFirst());
+                } else {
+                    full = due.size() == BATCH;
                     for (Long id : due) {
                         Attempt attempt = attempt(id);
                         if (attempt.sent()) {
-                            sent++;
+                            went++;
                             failedInARow = 0;
                         } else if (attempt.message() != null && ++failedInARow >= FAILURES_PER_PASS) {
                             // A mail server that is down fails every message the same way,
                             // each after a full timeout. The rest wait for the next pass.
-                            break pass;
+                            full = false;
+                            break;
                         }
-                    }
-                    if (due.size() < BATCH) {
-                        break;
                     }
                 }
                 independent.executeWithoutResult(status -> outbox.deleteFinishedBefore(
                         OutboundEmail.State.PENDING, OutboundEmail.State.SENDING,
                         Instant.now(clock).minus(properties.getKeep())));
-                return sent;
-            }).orElse(0);
+                return new int[] {went, full ? 1 : 0};
+            }).orElse(new int[] {0, 0});
+            sent = counts[0];
+            more = counts[1] == 1;
         } finally {
             sending.unlock();
         }
+        if (more && properties.isBackground()) {
+            // A full batch: there may be more. Asked for again rather than carried on with,
+            // so the lock is let go of in between.
+            nudge();
+        }
+        return sent;
     }
 
     @Scheduled(
@@ -428,13 +453,44 @@ public class MailOutbox {
             record(id, now, error);
             return new Attempt(message, false, error);
         }
-        independent.executeWithoutResult(status -> outbox.findById(id).ifPresent(row -> {
-            row.sent(now);
-            if (row.getNotificationId() != null) {
-                notifications.markEmailed(row.getNotificationId(), now);
-            }
-        }));
+        markSent(message, now);
         return new Attempt(message, true, null);
+    }
+
+    /**
+     * Writes down that it went. The mail server has it by now, so this is worth more than one
+     * try: left SENDING, the message goes back in the queue when its claim lapses and is sent
+     * again.
+     */
+    private void markSent(OutboundEmail message, Instant now) {
+        Long id = message.getId();
+        for (int attempt = 1; ; attempt++) {
+            try {
+                independent.executeWithoutResult(status -> outbox.findById(id).ifPresent(row -> {
+                    row.sent(now);
+                    if (row.getNotificationId() != null) {
+                        notifications.markEmailed(row.getNotificationId(), now);
+                    }
+                }));
+                return;
+            } catch (RuntimeException e) {
+                if (attempt >= MARK_SENT_ATTEMPTS) {
+                    log.error("The {} email \"{}\" to {} was sent, but could not be recorded as sent; it will be "
+                                    + "sent again when its claim lapses at {}",
+                            message.getKind(), message.getSubject(), message.getRecipients(), now.plus(CLAIM_LEASE), e);
+                    return;
+                }
+                try {
+                    Thread.sleep(500L * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    log.error("The {} email \"{}\" to {} was sent, but could not be recorded as sent; it will be "
+                                    + "sent again when its claim lapses at {}",
+                            message.getKind(), message.getSubject(), message.getRecipients(), now.plus(CLAIM_LEASE), e);
+                    return;
+                }
+            }
+        }
     }
 
     /** A failure: tried again later, or given up on once it is old enough. */

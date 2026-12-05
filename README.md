@@ -2538,7 +2538,13 @@ down loses nothing:
 - a newer round-up to the same address replaces one still waiting, so a mail server that comes
   back after a weekend delivers today's round-up rather than three;
 - after three days (`give-up-after`) a message is given up on, with an error in the log;
-- a notification is marked emailed when its message actually goes, not when it is queued.
+- a notification is marked emailed when its message actually goes, not when it is queued;
+- a background pass sends at most 50 messages and then asks for another, so a backlog after
+  an outage goes out a batch at a time and a round-up waiting to send its own is let in
+  between batches rather than after the whole backlog;
+- a message the mail server took but that could not then be recorded as sent (the database
+  failing at that moment) is tried three times over a few seconds; if it still cannot be, the
+  log says at ERROR that it will be sent again when its ten-minute claim lapses.
 
 A round-up run while the mail server is down says so on the notifications page — "could not
 be sent and are queued to try again", with the reason — rather than reporting them as sent.
