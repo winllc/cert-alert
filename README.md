@@ -3083,6 +3083,7 @@ endpoint probe has no schedule, so neither does this.
 | `cert-alert.pqc.standards-file` | (bundled) | A newer standards file |
 | `cert-alert.pqc.backfill-on-startup` | `true` | Classify what is cached once started |
 | `cert-alert.pqc.page-size` | `500` | Certificates per page when classifying |
+| `cert-alert.pqc.report-for` | `60s` | How long the report is kept once worked out; a new policy or endpoint test shows at once |
 | `cert-alert.pqc.endpoint-test.refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Never connected to |
 | `cert-alert.pqc.endpoint-test.cooldown` | `30s` | Between two tests of one server |
 | `cert-alert.pqc.endpoint-test.history` | `50` | Results kept per server |

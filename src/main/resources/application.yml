@@ -555,6 +555,10 @@ cert-alert:
     # refresh does the same, so off only delays it.
     backfill-on-startup: true
     page-size: 500
+    # How long the report (the Post-quantum page, /api/v1/pqc/summary) is kept once worked out:
+    # some twenty grouped counts over every certificate. A new policy or endpoint test shows at
+    # once, a sweep's reclassification within this. 0s works it out on every view.
+    report-for: 60s
     endpoint-test:
       # Never connected to, whatever a directory entry says: loopback, link-local (cloud
       # metadata), unspecified, multicast, broadcast. The probe's switch and timeouts

@@ -34,7 +34,24 @@ public class PqcProperties {
     /** Certificates classified per transaction by the backfill. */
     private int pageSize = 500;
 
+    /**
+     * How long the report - the Post-quantum page and {@code /api/v1/pqc/summary} - is kept
+     * once worked out. It is some twenty grouped counts over every cached certificate, so a
+     * page left refreshing, or several people looking at once, would each work it out again.
+     * A change of policy or a new endpoint test shows at once; a sweep's reclassification
+     * within this. Zero works it out on every view.
+     */
+    private Duration reportFor = Duration.ofSeconds(60);
+
     private final EndpointTest endpointTest = new EndpointTest();
+
+    public Duration getReportFor() {
+        return reportFor;
+    }
+
+    public void setReportFor(Duration reportFor) {
+        this.reportFor = reportFor;
+    }
 
     public String getFramework() {
         return framework;

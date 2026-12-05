@@ -17,6 +17,10 @@ public interface PqcEndpointTestRepository extends JpaRepository<PqcEndpointTest
 
     Optional<PqcEndpointTest> findFirstByServerIdOrderByTestedAtDescIdDesc(Long serverId);
 
+    /** The newest test's id, or null with none: a cheap way to tell that a test has been made. */
+    @Query("select max(t.id) from PqcEndpointTest t")
+    Long lastId();
+
     /** The newest test of each server that has been tested, server attached. */
     @Query("""
             select t from PqcEndpointTest t join fetch t.server s

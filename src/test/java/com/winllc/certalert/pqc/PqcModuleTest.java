@@ -230,6 +230,36 @@ class PqcModuleTest {
                 .andExpect(jsonPath("$.entities.servers[0].name").value("weak01"));
     }
 
+    /**
+     * The report is some twenty grouped counts over every certificate: worked out once and
+     * kept for a minute, but a new endpoint test, or a new policy, shows at once.
+     */
+    @Test
+    void theReportIsKeptForAMinuteUnlessWhatItSaysHasChanged(@Autowired PqcReportService reports) {
+        PqcReportService.Report first = reports.report();
+        assertThat(reports.report()).isSameAs(first);
+
+        endpointResults.deleteAll();
+        new com.winllc.certalert.demo.DemoPqcEndpointTests(servers, endpointTests, endpointResults, policies, transactionManager)
+                .seed();
+        PqcReportService.Report tested = reports.report();
+        assertThat(tested).isNotSameAs(first);
+        assertThat(tested.endpoints().recent()).isNotEmpty();
+        endpointResults.deleteAll();
+    }
+
+    @Test
+    void theEntitiesApiAnswersOneKindWithOnlyThatKind() throws Exception {
+        mockMvc.perform(get("/api/v1/pqc/entities").param("type", "Server").with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("weak01"))
+                .andExpect(jsonPath("$[?(@.type != 'server')]").isEmpty());
+        mockMvc.perform(get("/api/v1/pqc/entities").with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'server')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.type == 'organization')]").isNotEmpty());
+    }
+
     @Test
     void theInventoryFiltersByClassAndDueDate() throws Exception {
         mockMvc.perform(get("/api/v1/certificates").param("pqc", "QUANTUM_SAFE").with(user("reader").roles("USER")))
