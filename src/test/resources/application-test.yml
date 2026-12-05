@@ -29,6 +29,20 @@ cert-alert:
   cluster:
     scheduled-lock-at-least-for: 0s
 
+  # Notifications are sent only about entries under an allowed base DN, and nothing at all
+  # while there are none. The tests' entries live under these - the embedded directory's base,
+  # and the short DNs (uid=...,ou=people / cn=...,ou=servers, and the scale test's ou=scale) tests save directly - so the
+  # first context to start puts them on the shared database's list. A test about the list
+  # itself sets the list it needs and puts these back afterwards (AllowedBaseDns, in support).
+  notifications:
+    allowed-base-dns:
+      - ou=people
+      - ou=servers
+      - ou=scale
+      - dc=example,dc=test
+      - dc=example,dc=gov
+      - dc=example,dc=com
+
   # Tests send queued mail themselves (MailOutbox.deliver / deliverDue); nothing in the
   # background picks up another test's messages.
   mail:
