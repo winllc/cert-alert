@@ -40,6 +40,7 @@ public class RevocationChecker {
     private final CrlStore crls;
     private final IssuerCertificates issuers;
     private final RevocationProperties properties;
+    private final ResponderHealth responders = new ResponderHealth(java.time.Clock.systemUTC());
 
     public RevocationChecker(CrlStore crls, IssuerCertificates issuers, RevocationProperties properties) {
         this.crls = crls;
@@ -245,11 +246,41 @@ public class RevocationChecker {
      * One question to the responder the certificate names, asked through the same fetcher
      * as the lists - so it is held to the same addresses and timeouts - and answered through
      * the platform's path validator. See {@link OcspCheck}.
+     *
+     * <p>Not asked at all while it is resting after failing several times in a row (see
+     * {@link ResponderHealth}): a responder that has stopped answering would otherwise cost a
+     * full timeout per certificate, and a run over a large directory would never finish.
      */
     private Outcome checkOverOcsp(
             CachedCertificate certificate, X509Certificate leaf, X509Certificate issuer, String responder) {
-        Outcome outcome = OcspCheck.ask(
-                crls.fetcher(), leaf, issuer, responder, describeResponder(certificate, responder), new Date());
+        java.time.Instant resting = responders.restingUntil(responder);
+        if (resting != null) {
+            return Outcome.unknown("OCSP responder " + responder + " has not answered the last "
+                    + ResponderHealth.FAILURES_BEFORE_REST + " or more requests; not asked again until " + resting);
+        }
+        byte[] answer;
+        try {
+            answer = OcspCheck.send(crls.fetcher(), leaf, issuer, responder);
+        } catch (java.io.IOException | RuntimeException e) {
+            // A destination the policy refuses is not a responder that failed to answer, and
+            // is refused at once anyway; anything else is the responder not answering.
+            if (e instanceof FetchPolicy.RefusedDestinationException) {
+                responders.notAsked(responder);
+            } else {
+                responders.failed(responder);
+            }
+            return debugged(certificate, responder, OcspCheck.couldNotAsk(e));
+        } catch (java.security.GeneralSecurityException e) {
+            // The request could not be built: nothing was asked of the responder.
+            responders.notAsked(responder);
+            return debugged(certificate, responder, OcspCheck.couldNotAsk(e));
+        }
+        responders.answered(responder);
+        return debugged(certificate, responder, OcspCheck.judge(
+                answer, leaf, issuer, responder, describeResponder(certificate, responder), new Date()));
+    }
+
+    private static Outcome debugged(CachedCertificate certificate, String responder, Outcome outcome) {
         if (outcome.status() == RevocationStatus.UNKNOWN) {
             log.debug("OCSP check for {} at {}: {}", certificate.getSha256Fingerprint(), responder, outcome.detail());
         }

@@ -2058,6 +2058,12 @@ answering each certificate waits out the timeout before the next one begins. Res
 asked with the same `connect-timeout` and `read-timeout` as the lists, through the same
 client; the platform's own OCSP client, and its process-wide timeout property, are not used.
 
+A responder that has stopped answering is left alone, as a distribution point is: after five
+failures in a row it is not asked for five minutes, and the certificates that would have asked
+it are recorded as unanswered at once, saying so, rather than each waiting out a timeout. Then
+one request goes through to see whether it is back. Without that, a responder dropping packets
+costs a connect timeout per certificate, and a large directory's run never finishes.
+
 Only the asking happens off the job's own thread. Recording what came back, telling people
 and writing the audit trail all happen in order on the thread that owns the transaction, and
 a distribution point is still fetched once however many workers want it at the same moment —
