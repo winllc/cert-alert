@@ -176,7 +176,8 @@ public class GlobalExceptionHandler {
             // - a short file that looks whole. Thrown on, it reaches the server, which closes
             // the connection without ending the response, so the client sees a failed
             // download. (Tomcat appends what it can of its error page first.)
-            log.error("Failed after the answer to {} had begun; ending the connection", request.getRequestURI(), e);
+            log.error("Failed after the answer to {} had begun; ending the connection",
+                    request.getRequestURI().replaceAll("[\\r\\n]", "_"), e);
             throw e;
         }
         if (e instanceof ErrorResponse framework) {

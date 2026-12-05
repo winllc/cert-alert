@@ -76,19 +76,30 @@ public class Licensing {
      */
     public LicenseCheck reading() {
         LicenseCheck known = last;
-        if (known != null && !asking.tryLock()) {
-            return known; // another thread is asking; do not queue behind it
-        }
         if (known == null) {
-            asking.lock(); // the first check of all: nothing to answer with but the manager's
+            // The first check of all: nothing to answer with but the manager's.
+            asking.lock();
+            try {
+                return ask();
+            } finally {
+                asking.unlock();
+            }
         }
-        try {
-            LicenseCheck check = licenses.current();
-            last = check;
-            return check;
-        } finally {
-            asking.unlock();
+        if (asking.tryLock()) {
+            try {
+                return ask();
+            } finally {
+                asking.unlock();
+            }
         }
+        return known; // another thread is asking; do not queue behind it
+    }
+
+    /** Asks the manager, with {@link #asking} held, and keeps its answer for the others. */
+    private LicenseCheck ask() {
+        LicenseCheck check = licenses.current();
+        last = check;
+        return check;
     }
 
     /** The license as it stands, shown to the audit on the way past. */

@@ -62,8 +62,9 @@ public class StaticAssetsConfig {
         SecurityHeaders.apply(http, ens.getCsp().isReportOnly());
         http.securityMatcher(PATHS)
                 .headers(headers -> headers.cacheControl(cache -> cache.disable()))
-                // Only reads are served here; a token would be looked for in the session.
-                .csrf(csrf -> csrf.disable())
+                // CSRF protection stays on: only GET and HEAD are allowed here, which it never
+                // checks, and its token is loaded only when something asks for it, so these reads
+                // still never touch the session.
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(context -> context.securityContextRepository(new RequestAttributeSecurityContextRepository()))
                 .requestCache(cache -> cache.disable())
