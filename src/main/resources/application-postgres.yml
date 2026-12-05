@@ -21,6 +21,13 @@ spring:
       # WARN with the stack), to find what is holding them. Off (0) by default: a sweep's
       # page or a round-up may legitimately hold one for a minute or two.
       leak-detection-threshold: ${CERT_ALERT_DB_LEAK_DETECTION_MS:0}
+      # Every session in UTC, whatever the JVM's time zone (which the driver otherwise gives
+      # the session). Four columns are TIMESTAMP without a time zone (revocation_checked_at,
+      # revoked_at, revocation_found_at, cleanup_attempted_at): an instant written to one is
+      # converted to the session's local time, and read back as though that were UTC, so on a
+      # server whose zone is not UTC they drifted by its offset - the cleanup's revoked-after
+      # cutoff and the staleness figures with them. Columns with a time zone are unaffected.
+      connection-init-sql: SET TIME ZONE 'UTC'
   flyway:
     postgresql:
       # Flyway's lock against two replicas migrating at once, held for the session rather
