@@ -2521,11 +2521,13 @@ current: for a person the round-up asks only whether it was replaced.
 
 #### When the mail server is down
 
-Nothing is sent from inside a database transaction. A round-up's messages, and the alert
-channel's, are written to an outbox table (`outbound_email`) in the same transaction as the
-notifications or the sweep that produced them, and sent once that has committed — the
-round-up straight away, so the page can say what went; an alert by a background thread a
-moment later. A mail server that is slow therefore holds no transaction open, and one that is
+Nothing is sent from inside a database transaction. A round-up's messages are written to an
+outbox table (`outbound_email`) in the same transaction as the notifications that produced
+them; an alert's, once the sweep or refresh page that raised it has committed, in a short
+transaction of its own (each alert channel gets one, so a channel that fails cannot roll the
+page or the other channels back). Both are sent once that has committed — the round-up
+straight away, so the page can say what went; an alert by a background thread a moment
+later. A mail server that is slow therefore holds no transaction open, and one that is
 down loses nothing:
 
 - a message that cannot be sent stays queued and is tried again a minute later, then two,
@@ -3309,7 +3311,8 @@ integration), **Slack** (an incoming-webhook `text` message) and **Microsoft Tea
 Adaptive Card message for a Teams workflow's "When a webhook request is received").
 
 **Delivery.** An event is written to `webhook_delivery` in the same transaction as whatever
-raised it and posted after the commit, by one replica (claimed in the database, under a
+raised it (for an expiry alert, a transaction of its own once the page that raised the alert
+has committed) and posted after the commit, by one replica (claimed in the database, under a
 lock), with a 5-second connect and 10-second read timeout. A 2xx is delivered (read from the answer's status line and headers, so a receiver that keeps
 the connection open after answering is not taken for one that did not answer); anything else -
 a timeout, a 5xx, a redirect (never followed) - is retried after `retry-initial` (1 minute),
