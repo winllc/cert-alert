@@ -538,6 +538,9 @@ cert-alert:
     default-port: 443
     connect-timeout: 5s
     read-timeout: 5s
+    # Never connected to, whatever a directory entry's serverURL says: loopback, link-local
+    # (cloud metadata), unspecified, multicast and broadcast. Remove an entry to allow it.
+    refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
 
   # Post-quantum compliance (licensed as risk analysis, risky-names; the TLS test as
   # endpoint-checks). The dates and algorithms are not here: they are in the standards file,

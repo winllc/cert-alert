@@ -2007,6 +2007,14 @@ contact, an administrator of a project it belongs to, or an administrator. Set
 `cert-alert.probe.enabled: false` to remove it entirely on a network where reaching a
 server from here is not something this application should be doing.
 
+The host comes from the directory entry and the port from whoever asks, so the host is
+resolved once, every address it resolves to is checked against `cert-alert.probe.refused-networks`
+— loopback, link-local (cloud metadata), unspecified, multicast and broadcast, the same list
+as the post-quantum test's — and the connection is made to the address checked. An entry
+naming one of those is answered "refused" without anything being opened. **This is new:**
+before, the probe connected wherever the entry pointed, `localhost` included; remove a range
+from the list to allow it again.
+
 ### Revocation
 
 Everything else here reads a date off a certificate. Revocation is the one fact about a
@@ -4010,6 +4018,7 @@ The endpoint probe, under `cert-alert.probe`:
 | `default-port`    | `443`   | Offered when the entry's URL names no port            |
 | `connect-timeout` | `5s`    | How long to wait for the connection                   |
 | `read-timeout`    | `5s`    | How long to wait for the handshake                    |
+| `refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Addresses never connected to, whatever the entry says |
 
 Access, under `cert-alert.security`:
 
