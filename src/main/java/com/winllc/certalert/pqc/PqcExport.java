@@ -207,32 +207,36 @@ public class PqcExport {
         PqcPolicy policy = policies.current();
         PqcReportService.Report report = reports.report();
         Instant now = Instant.now(clock);
-        try (PdfReportWriter pdf = new PdfReportWriter(out, REPORT_TITLE, certificateExport.marking(), now)) {
-            pdf.title(REPORT_TITLE);
-            Map<String, String> details = new LinkedHashMap<>();
-            for (Map.Entry<String, String> entry : about(by, policy).entrySet()) {
-                if (entry.getKey().equals("Exported")) {
-                    details.put("Exported (UTC)", REPORT_EXPORTED.format(now));
-                } else {
-                    details.put(entry.getKey(), entry.getValue());
-                }
+        // Closed only once it is whole: a report cut short by an error must not end in a trailer
+        // that makes what was written look like the whole of it.
+        PdfReportWriter pdf = new PdfReportWriter(out, REPORT_TITLE, certificateExport.marking(), now);
+        pdf.title(REPORT_TITLE);
+        Map<String, String> details = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : about(by, policy).entrySet()) {
+            if (entry.getKey().equals("Exported")) {
+                details.put("Exported (UTC)", REPORT_EXPORTED.format(now));
+            } else {
+                details.put(entry.getKey(), entry.getValue());
             }
-            details.put("Filters", filters(filter));
-            details.put("Certificates listed", matching > limit
-                    ? "Truncated: the first " + count(limit) + " of " + count(matching) + " matching certificates, the most one"
-                            + " export holds (cert-alert.exports.max-rows)"
-                    : count(matching) + " matching the filters");
-            pdf.details(details);
-            if (!"Verified".equals(report.policy().weakestStatus())) {
-                pdf.note(report.policy().name() + ": some of this framework's dates or algorithms are marked "
-                        + report.policy().weakestStatus().toLowerCase(Locale.ROOT) + " in the standards file."
-                        + (report.policy().note() == null ? "" : " " + report.policy().note()));
-            }
-
-            summary(pdf, report);
-            entities(pdf);
-            return certificates(pdf, filter, limit, policy);
         }
+        details.put("Filters", filters(filter));
+        details.put("Certificates listed", matching > limit
+                ? "Truncated: the first " + count(limit) + " of " + count(matching) + " matching certificates, the most one"
+                        + " export holds (cert-alert.exports.max-rows)"
+                : count(matching) + " matching the filters");
+        pdf.details(details);
+        String weakest = report.policy().weakestStatus();
+        if (weakest != null && !"Verified".equals(weakest)) {
+            pdf.note(report.policy().name() + ": some of this framework's dates or algorithms are marked "
+                    + weakest.toLowerCase(Locale.ROOT) + " in the standards file."
+                    + (report.policy().note() == null ? "" : " " + report.policy().note()));
+        }
+
+        summary(pdf, report);
+        entities(pdf);
+        long written = certificates(pdf, filter, limit, policy);
+        pdf.close();
+        return written;
     }
 
     /** The page's headline counts, by class and by milestone, over every certificate. */
