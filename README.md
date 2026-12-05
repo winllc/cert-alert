@@ -3584,7 +3584,8 @@ before it. The rule for this repository's migrations:
    with the directory or with time (`cached_certificate`, `directory_user_identifier`,
    `notification`, `audit_event`) is built `CONCURRENTLY` on PostgreSQL, which cannot run in a
    transaction: such a migration is a Java one in `src/main/java/db/migration` with
-   `canExecuteInTransaction()` false, as V42 is, and builds the index the ordinary way on H2.
+   `canExecuteInTransaction()` false, as V42 is, and builds the index the ordinary way on H2
+   (or, for an expression index such as V43's `lower(dn)`, which H2 cannot build, not at all).
    For it, Flyway's own lock is held for the session (`spring.flyway.postgresql.transactional-lock:
    false` in `application-postgres.yml`); in a transaction it would wait for the index build and
    the build for it, for ever. A new `CHECK` or foreign key on such a table is added `NOT VALID`

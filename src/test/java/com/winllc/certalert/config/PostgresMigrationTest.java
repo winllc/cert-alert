@@ -41,7 +41,8 @@ class PostgresMigrationTest {
                             + "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ? AND i.indisvalid",
                     String.class, schema);
             assertThat(valid).contains("idx_user_identifier_user", "idx_server_poc_server",
-                    "idx_notification_address", "idx_notification_kind");
+                    "idx_notification_address", "idx_notification_kind",
+                    "idx_directory_user_lower_dn", "idx_directory_server_lower_dn");
         } finally {
             jdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
