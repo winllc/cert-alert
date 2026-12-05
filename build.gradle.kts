@@ -123,6 +123,9 @@ dependencies {
     testImplementation("org.springframework.security:spring-security-test")
     // Test-only: mints certificates with exact expiry offsets for the sync tests.
     testImplementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
+    // Test-only: parses the post-quantum PDF report and extracts its text, to prove the
+    // hand-written writer's output is a well-formed PDF. Nothing of it ships.
+    testImplementation("org.apache.pdfbox:pdfbox:3.0.8")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
