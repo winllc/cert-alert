@@ -14,8 +14,10 @@ import com.winllc.certalert.web.dto.UserAddresses;
 import com.winllc.certalert.web.dto.UserEmailAliasRow;
 import jakarta.validation.Valid;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -60,8 +62,10 @@ public class UserAddressController {
     @Transactional(readOnly = true)
     public UserAddresses addresses(@PathVariable Long id, Authentication authentication) {
         DirectoryUser user = userRepository.findById(id).orElseThrow(() -> ResourceNotFoundException.user(id));
-        List<UserEmailAliasRow> added = aliasService.list(id).stream()
-                .map(alias -> UserEmailAliasRow.from(alias, sharedWith(alias, id)))
+        List<UserEmailAlias> aliases = aliasService.list(id);
+        Map<String, Integer> others = othersAnswering(aliases.stream().map(UserEmailAlias::getAddress).toList(), id);
+        List<UserEmailAliasRow> added = aliases.stream()
+                .map(alias -> UserEmailAliasRow.from(alias, others.getOrDefault(alias.getAddress(), 0)))
                 .toList();
         return new UserAddresses(published(user), added, mayEdit(authentication));
     }
@@ -105,6 +109,20 @@ public class UserAddressController {
     }
 
     /** How many other people answer to the same address; for a list, that is the point of it. */
+    /** How many people other than this one answer to each address, all in one query. */
+    private Map<String, Integer> othersAnswering(List<String> addresses, Long userId) {
+        Map<String, Integer> others = new HashMap<>();
+        if (addresses.isEmpty()) {
+            return others;
+        }
+        for (UserEmailAliasRepository.AliasAddress pair : aliasRepository.findUserIdsByAddressIn(addresses)) {
+            if (!pair.getUserId().equals(userId)) {
+                others.merge(pair.getAddress(), 1, Integer::sum);
+            }
+        }
+        return others;
+    }
+
     private int sharedWith(UserEmailAlias alias, Long userId) {
         return (int) aliasRepository.findUserIdsByAddress(alias.getAddress()).stream()
                 .filter(other -> !other.equals(userId))
