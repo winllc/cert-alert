@@ -606,6 +606,10 @@
             row.child('<div class="cert-detail text-secondary">Loading…</div>').show();
             $.getJSON(config.detailUrl(row.data()))
                 .done(function (certificates) {
+                    // Closed again while it loaded: it stays closed, as the button says.
+                    if (!row.child.isShown()) {
+                        return;
+                    }
                     var prefix = config.detailPrefix ? config.detailPrefix(row.data()) : '';
                     var suffix = config.detailSuffix ? config.detailSuffix(row.data()) : '';
                     row.child(renderCertificates(certificates, row.data(), config.entryFields, prefix, suffix))
@@ -615,7 +619,7 @@
                     }
                 })
                 .fail(function (xhr) {
-                    if (handleUnauthorized(xhr)) {
+                    if (handleUnauthorized(xhr) || !row.child.isShown()) {
                         return;
                     }
                     row.child('<div class="cert-detail text-secondary">Could not load certificate details.</div>')
