@@ -215,6 +215,10 @@ class PqcModuleTest {
                 .contains("https://doi.org/10.6028/NIST.IR.8547")
                 .contains("ML-DSA-65")
                 .contains("id=\"pqc-table\"")
+                // The PDF report is offered beside the inventory's files, as a form that carries the filters and the CSRF token.
+                .containsPattern("<form method=\"post\" action=\"/api/v1/pqc/export/report\" id=\"pqc-report-export\"\\s+"
+                        + "class=\"d-none pqc-export-form\"><input type=\"hidden\" name=\"_csrf\"")
+                .contains("form=\"pqc-report-export\"")
                 // A reader is not offered the policy form.
                 .doesNotContain("id=\"pqc-policy-form\"");
     }
