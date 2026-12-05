@@ -72,7 +72,8 @@ class NoTransactionAcrossNetworkTest {
         servers.deleteAll();
         DirectoryServer server = new DirectoryServer("cn=net01,ou=servers");
         server.setCommonName("net01");
-        server.setServerUrl("https://net01.example.gov");
+        // An address, not a name: the probe resolves what it connects to, and the test has no DNS.
+        server.setServerUrl("https://192.0.2.10");
         server.markSynced(Instant.now());
         serverId = servers.save(server).getId();
         definitionId = attributes.create("lifeCycleStatus", "Life cycle", null, ServerAttributeType.TEXT, false,
@@ -93,7 +94,7 @@ class NoTransactionAcrossNetworkTest {
         doAnswer(call -> {
             record();
             throw new EndpointProbeException("Connection refused");
-        }).when(tls).probe(anyString(), anyInt());
+        }).when(tls).probe(any(java.net.InetAddress.class), anyString(), anyInt());
     }
 
     private void record() {
