@@ -464,6 +464,76 @@ class StoredSessionsTest {
         assertThat((Object) sessions.findById(browser.sessionId()).getAttribute("added.together")).isEqualTo("second");
     }
 
+    /**
+     * A session another request ended while this one used it - a sign-out, a session pushed
+     * out, the sweeper - cannot be saved (on PostgreSQL, the attributes' foreign key refuses
+     * what this request added). That is logged and dropped, once: Spring Session saves a
+     * request's session as its response is committed, again as it ends, and again for an error
+     * page, and each of those used to try the same changes again and fail again.
+     */
+    @Test
+    void aSessionEndedUnderARequestIsTriedOnceAndDroppedQuietly() throws Exception {
+        Browser browser = signIn(replica());
+        java.util.concurrent.atomic.AtomicInteger saves = new java.util.concurrent.atomic.AtomicInteger();
+        SessionStoreConfig.SavedOnce<Session> savedOnce = new SessionStoreConfig.SavedOnce<>(failing(saves,
+                new org.springframework.dao.DataIntegrityViolationException("spring_session_attributes_fk")));
+        Session session = savedOnce.findById(browser.sessionId());
+        jdbc.update("DELETE FROM SPRING_SESSION");
+        session.setAttribute("added.after.it.ended", "value");
+
+        savedOnce.save(session);
+        savedOnce.save(session);
+        savedOnce.save(session);
+
+        assertThat(saves).hasValue(1);
+    }
+
+    /** Any other failure is thrown - once, not again for the same changes. */
+    @Test
+    void aSessionThatCannotBeSavedFailsOnce() throws Exception {
+        Browser browser = signIn(replica());
+        java.util.concurrent.atomic.AtomicInteger saves = new java.util.concurrent.atomic.AtomicInteger();
+        SessionStoreConfig.SavedOnce<Session> savedOnce = new SessionStoreConfig.SavedOnce<>(failing(saves,
+                new org.springframework.dao.QueryTimeoutException("slow")));
+        Session session = savedOnce.findById(browser.sessionId());
+        session.setAttribute("added", "value");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> savedOnce.save(session))
+                .isInstanceOf(org.springframework.dao.QueryTimeoutException.class);
+        savedOnce.save(session);
+        savedOnce.save(session);
+
+        assertThat(saves).hasValue(1);
+    }
+
+    /** The stored sessions, but every save fails with {@code failure}. */
+    @SuppressWarnings("unchecked")
+    private org.springframework.session.SessionRepository<Session> failing(
+            java.util.concurrent.atomic.AtomicInteger saves, RuntimeException failure) {
+        return new org.springframework.session.SessionRepository<>() {
+            @Override
+            public Session createSession() {
+                return (Session) sessions.createSession();
+            }
+
+            @Override
+            public void save(Session session) {
+                saves.incrementAndGet();
+                throw failure;
+            }
+
+            @Override
+            public Session findById(String id) {
+                return sessions.findById(id);
+            }
+
+            @Override
+            public void deleteById(String id) {
+                sessions.deleteById(id);
+            }
+        };
+    }
+
     @SuppressWarnings("unchecked")
     private void save(Session session) {
         sessions.save(session);
