@@ -193,6 +193,34 @@ class RolesTest {
         assertThat(auditStore.after(head, 1000)).anySatisfy(event -> assertThat(event.action()).isEqualTo("access.denied"));
     }
 
+    /**
+     * Where anybody signed in may manage a server's contacts and probe it, an auditor still
+     * may not, so the page does not offer them what would only be refused.
+     */
+    @Test
+    void anAuditorIsNotOfferedWhatTheyMayNotDo(
+            @Autowired com.winllc.certalert.repository.DirectoryServerRepository servers) throws Exception {
+        com.winllc.certalert.domain.DirectoryServer server =
+                new com.winllc.certalert.domain.DirectoryServer("cn=roles-probe,ou=servers");
+        server.setCommonName("roles-probe");
+        server.setServerUrl("https://192.0.2.20");
+        server.markSynced(java.time.Instant.now());
+        Long id = servers.save(server).getId();
+        try {
+            MockHttpSession audrey = signIn("audrey");
+            MockHttpSession olga = signIn("olga");
+
+            assertThat(mockMvc.perform(get("/servers/" + id).session(olga)).andReturn().getResponse()
+                    .getContentAsString()).contains("id=\"endpoint-probe\"");
+            assertThat(mockMvc.perform(get("/servers/" + id).session(audrey)).andReturn().getResponse()
+                    .getContentAsString()).doesNotContain("id=\"endpoint-probe\"");
+            mockMvc.perform(get("/api/v1/servers/" + id + "/contacts").session(audrey))
+                    .andExpect(jsonPath("$.editable").value(false));
+        } finally {
+            servers.deleteById(id);
+        }
+    }
+
     @Test
     void anAdministratorsGroupMakesAnAdministrator() throws Exception {
         MockHttpSession gail = signIn("gail");

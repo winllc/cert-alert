@@ -61,6 +61,11 @@ public class ServerAccessPolicy {
         if (serverId == null || authentication == null || !authentication.isAuthenticated()) {
             return false;
         }
+        // An auditor reads everything and changes nothing (ReadOnlyRoleFilter refuses the
+        // request whatever this says), so nothing is offered to them that would be refused.
+        if (ReadOnlyRoleFilter.isReadOnly(authentication)) {
+            return false;
+        }
         if (SignedInDirectoryUser.isAdmin(authentication)
                 || properties.getContactEditors() == SecurityProperties.ContactEditors.AUTHENTICATED) {
             return true;
