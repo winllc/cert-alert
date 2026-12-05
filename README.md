@@ -2915,6 +2915,11 @@ for.
 | `GET`  | `/api/v1/servers/{id}/audit`        | A server's history, `?page=&size=`       |
 | `POST` | `/api/v1/datatables/audit`          | One entry's history as a search table, `?subjectType=&subjectId=&action=` |
 
+The three `?page=&size=` lists go back 10,000 records: a page that would start
+further in is answered 400. The database reaches page *n* by counting past every
+row before it, and nobody reads that far a page at a time; the search table
+above, and the exports, are the way to the rest.
+
 Errors come back as RFC 7807 problem details. Actuator is at `/actuator`
 (`health`, `info`, `metrics`, `loggers`); the LDAP health indicator reports the
 directory connection.
