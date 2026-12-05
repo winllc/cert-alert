@@ -19,6 +19,7 @@ import jakarta.persistence.UniqueConstraint;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import org.hibernate.annotations.BatchSize;
 
 /**
  * An attribute an administrator decided this deployment keeps about its servers.
@@ -70,7 +71,12 @@ public class ServerAttributeDefinition {
     @Column(name = "display_order", nullable = false)
     private int displayOrder;
 
-    /** What a choice attribute may be set to, in the order the drop-down lists them. */
+    /**
+     * What a choice attribute may be set to, in the order the drop-down lists them. Batched,
+     * so reading every definition for a page reads their options in one query rather than
+     * one per definition.
+     */
+    @BatchSize(size = 200)
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(
             name = "server_attribute_option",
