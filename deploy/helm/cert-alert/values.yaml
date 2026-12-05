@@ -473,6 +473,12 @@ mail:
   starttls: null
 
 notifications:
+  # CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0, _1, ...: base DNs to start the allowed list
+  # with. Notifications are sent only about people and servers under an allowed base DN, and
+  # NOTHING IS SENT WHILE THE LIST IS EMPTY. Applied only when the list is empty at startup;
+  # manage it on the notifications page after that. For example:
+  #   allowedBaseDns: ["ou=servers,dc=example,dc=gov", "ou=people,dc=example,dc=gov"]
+  allowedBaseDns: []
   email:
     # CERT_ALERT_NOTIFICATIONS_EMAIL_ENABLED. The daily round-up to each certificate's
     # points of contact.

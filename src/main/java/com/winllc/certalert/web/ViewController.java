@@ -15,6 +15,7 @@ import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.security.ServerAccessPolicy;
 import com.winllc.certalert.security.SignedInDirectoryUser;
 import com.winllc.certalert.security.sso.SsoSignIn;
+import com.winllc.certalert.service.AllowedBaseDnService;
 import com.winllc.certalert.service.CertificateIssuance;
 import com.winllc.certalert.service.EndpointAddress;
 import com.winllc.certalert.service.ProjectService;
@@ -53,6 +54,7 @@ public class ViewController {
     private final SignedInDirectoryUser signedIn;
     private final Licensing licensing;
     private final EmailTemplateService emailTemplates;
+    private final AllowedBaseDnService allowedBaseDns;
     private final Clock clock;
 
     public ViewController(
@@ -66,6 +68,7 @@ public class ViewController {
             SignedInDirectoryUser signedIn,
             Licensing licensing,
             EmailTemplateService emailTemplates,
+            AllowedBaseDnService allowedBaseDns,
             Clock clock) {
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
@@ -77,6 +80,7 @@ public class ViewController {
         this.signedIn = signedIn;
         this.licensing = licensing;
         this.emailTemplates = emailTemplates;
+        this.allowedBaseDns = allowedBaseDns;
         this.clock = clock;
     }
 
@@ -207,8 +211,14 @@ public class ViewController {
         return "email-templates";
     }
 
+    /**
+     * @param model says whether the allowed base DN list is empty, so the warning that
+     *     nothing is being sent is on the page as it arrives rather than once a script has
+     *     asked
+     */
     @GetMapping("/notifications")
-    public String notifications() {
+    public String notifications(Model model) {
+        model.addAttribute("allowedDnsEmpty", allowedBaseDns.isEmpty());
         return "notifications";
     }
 

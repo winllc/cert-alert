@@ -69,6 +69,11 @@ cert-alert:
   # visitor cannot start any of these - but the schedules would run them unasked, and a
   # demo that emails real people or deletes certificates out of a directory is not a demo.
   notifications:
+    # The whole generated directory. Notifications are sent only about entries under an
+    # allowed base DN, and a visitor cannot add one - nothing in a demo can be changed - so
+    # without this the notifications page would stay empty and say why.
+    allowed-base-dns:
+      - dc=example,dc=test
     email:
       # Off, so nothing reaches anybody's inbox. That is the setting that stops mail.
       enabled: false

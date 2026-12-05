@@ -2422,6 +2422,50 @@ directory's `serverPOC` values resolved to people, which now includes group addr
 the contacts added here. An address nobody has claimed is still a recipient by email; it
 just has nobody to show a notification to.
 
+#### Allowed base DNs: who is notified about at all
+
+> **Nothing is sent while the list is empty** — no email, and nothing on the notifications
+> page, about anybody. A new installation and an upgraded one both start that way. Add a base
+> DN on the notifications page (or start the list with `cert-alert.notifications.allowed-base-dns`)
+> before relying on notifications.
+
+Administrators keep a list of **allowed base DNs** on the notifications page. Notifications —
+the round-up, the alerts as certificates cross into a bad state, revocations — are sent only
+about an entry, a person or a server, whose DN is one of them or is under one. For an allowed
+entry nothing else changes: every point of contact is told, including addresses with nobody
+behind them, the project administrators, and the person themselves for their own certificate,
+wherever their own entries are. An entry outside the list has nobody told about it.
+
+The list is matched against the entry the certificate belongs to, never against the people
+being told. DNs are compared a component at a time: case and the spaces around `=` and `,` do
+not matter, an escaped comma is part of a value, and `cn=x,ou=OtherServers,dc=example,dc=gov`
+is not under `ou=Servers,dc=example,dc=gov` however its text ends. The same base spelled
+twice is refused (409); something that is not a DN is refused with what is wrong with it (400).
+
+Anybody signed in can see the list, who added each base and when, and how many servers and
+people are outside it (an indication, counted on the DN as the directory spells it). Only an
+administrator can add or remove one, and each change is audited (`allowed-base-dn.added`,
+`allowed-base-dn.removed`). A change applies to the next notification on every replica:
+nothing caches it.
+
+While the list is empty it is hard to miss: a warning in the log at startup and at every
+round-up, a red warning at the top of the notifications page, a notice under the navigation
+bar on every page an administrator opens, and a round-up or rehearsal that reports *why*
+nothing went. A round-up that leaves entries out says how many, in its result and in the log.
+Round-ups already on the page are left alone while the list is empty.
+
+`cert-alert.notifications.allowed-base-dns` (empty by default) starts the list when it is empty
+at startup, and is never applied again, so a base removed on the page stays removed. In the
+environment it is one variable per base DN, numbered from 0 —
+`CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0=ou=servers,dc=example,dc=gov` — since a DN holds
+commas; the Helm chart's `notifications.allowedBaseDns` list renders them. The demo and `dev`
+profiles start it with their sample directory's base.
+
+Sending yourself a test of an email template is not affected: it goes to the administrator
+asking, and is not about an entry. The alert channels (`cert-alert.alerts.*`, the log and
+webhooks) are not affected either: they tell a fixed list of operators and integrations about
+everything, not an entry's points of contact.
+
 Nobody hears the same thing twice. A transition alert is not raised again for the same
 certificate in the same state inside `cert-alert.notifications.repeat-after` (a week by
 default) — a nightly sweep and a certificate that stays expiring for a month would otherwise
@@ -2958,6 +3002,9 @@ for.
 | `POST` | `/api/v1/notifications/digest`      | Run the expiry round-up now, `?dryRun=true` to rehearse it |
 | `GET`  | `/api/v1/notifications/settings`    | How far ahead the round-up looks         |
 | `PUT`  | `/api/v1/notifications/settings`    | Set it, `{"leadDays": 45}`               |
+| `GET`  | `/api/v1/notifications/allowed-dns`  | The allowed base DNs, and how many entries are outside them |
+| `POST` | `/api/v1/notifications/allowed-dns`  | Add one, `{"dn": "ou=servers,dc=example,dc=gov"}`; administrators only |
+| `DELETE` | `/api/v1/notifications/allowed-dns/{id}` | Remove one; administrators only |
 | `GET`  | `/api/v1/users/{id}/addresses`      | Both lists of addresses                  |
 | `POST` | `/api/v1/users/{id}/addresses`      | Add one: `{"address":…,"kind":"GROUP"}`  |
 | `DELETE` | `/api/v1/users/{id}/addresses/{aliasId}` | Remove one                       |
@@ -4033,6 +4080,13 @@ accepts a connection and then says nothing holds whatever was talking to it for 
 They are `spring.ldap.base-environment` and `spring.mail.properties` entries, so either map can
 also be set directly.
 
+Who is notified about, under `cert-alert.notifications` (see [Allowed base
+DNs](#allowed-base-dns-who-is-notified-about-at-all)):
+
+| Property | Default | Purpose |
+|---|---|---|
+| `allowed-base-dns` | `[]` | Starts the allowed base DN list when it is empty at startup. **Nothing is notified while the list is empty.** `CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0`, `_1`, ... in the environment |
+
 Email that cannot be sent yet, under `cert-alert.mail.outbox` (see [When the mail server is
 down](#when-the-mail-server-is-down)):
 
@@ -4130,6 +4184,23 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### Notifications stop until a base DN is allowed
+
+**After this upgrade nobody is notified about anything** — no round-up, no alert on the page, no
+email to a point of contact — until an administrator adds at least one allowed base DN on the
+notifications page. Notifications are now sent only about people and servers under an allowed
+base DN, and the list starts empty (migration V44 adds `allowed_base_dn`). The log warns at
+startup and at every round-up while it is empty, and administrators see a notice on every
+page.
+
+To carry on as before, add the base of each part of the directory you are answerable for —
+for example `ou=servers,dc=example,dc=gov` and `ou=people,dc=example,dc=gov` — or set
+`cert-alert.notifications.allowed-base-dns` (Helm `notifications.allowedBaseDns`, or
+`CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0`, `_1`, ...) before upgrading, so the list is
+started as it comes up. Who is told about an allowed entry is unchanged. The alert channels to
+operators and webhooks are unaffected. See [Allowed base
+DNs](#allowed-base-dns-who-is-notified-about-at-all).
 
 ### The client's address behind a proxy, and the chart's trusted proxies
 

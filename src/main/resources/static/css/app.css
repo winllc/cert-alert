@@ -511,6 +511,8 @@ tr.notification-unread td:first-child {
 .bg-indigo-lt { color: #3b3fa0 !important; }
 .bg-pink-lt { color: #9a1f55 !important; }
 .bg-secondary-lt { color: #4a525b !important; }
+/* Tabler's danger alert, likewise: its red on its own tint is 4.2:1. */
+.alert-danger { --tblr-alert-color: #a51d1d; color: #a51d1d; }
 .text-green { color: #1d7330 !important; }
 .text-yellow { color: #8a5700 !important; }
 .text-orange { color: #8a4300 !important; }

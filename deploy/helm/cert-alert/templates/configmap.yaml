@@ -129,6 +129,10 @@ data:
   {{- include "cert-alert.envLine" (dict "name" "SPRING_MAIL_USERNAME" "value" $v.mail.username) }}
   {{- include "cert-alert.envLine" (dict "name" "SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH" "value" $v.mail.smtpAuth) }}
   {{- include "cert-alert.envLine" (dict "name" "SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE" "value" $v.mail.starttls) }}
+  {{- /* One variable per base DN: a DN holds commas, so they cannot share one. */}}
+  {{- range $i, $dn := $v.notifications.allowedBaseDns }}
+  CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_{{ $i }}: {{ $dn | quote }}
+  {{- end }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_NOTIFICATIONS_EMAIL_ENABLED" "value" $v.notifications.email.enabled) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_NOTIFICATIONS_EMAIL_FROM" "value" $v.notifications.email.from) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_EMAIL_DRY_RUN" "value" $v.notifications.email.dryRun) }}

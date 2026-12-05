@@ -31,6 +31,18 @@
 
         <div class="page-body">
             <div class="container-xl">
+                <!--/* Before anything else on the page: with no base DN allowed, nothing below
+                       will ever be added to, for anybody. */-->
+                <div class="alert alert-danger mb-3" id="allowed-dns-empty-banner" role="alert"
+                     th:classappend="${allowedDnsEmpty} ? '' : 'd-none'">
+                    <div class="fw-medium">No notifications are being sent to anybody</div>
+                    <div>
+                        No allowed base DNs are set, so nobody is told about any certificate, by email or here.
+                        <a href="#allowed-dns" th:text="${isAdmin} ? 'Add a base DN below.' : 'See allowed base DNs below.'">
+                            See allowed base DNs below.</a>
+                    </div>
+                </div>
+
                 <div class="card">
                     <div class="table-responsive">
                         <table class="table card-table table-vcenter">
@@ -108,6 +120,65 @@
                         <!--/* What a run of the round-up reports: a sentence, under the
                                controls that started it rather than squeezed beside them. */-->
                         <div id="notifications-digest-status" class="text-secondary small mt-2" role="status"></div>
+                    </div>
+                </div>
+
+                <!--/*
+                  Which parts of the directory anybody is told about at all. Everybody sees
+                  the list, because it decides whether they hear about their own certificate;
+                  administrators add and remove base DNs. Empty means nothing is sent.
+                */-->
+                <div class="card mb-3" id="allowed-dns" tabindex="-1" th:data-editable="${isAdmin}">
+                    <div class="card-header">
+                        <h2 class="card-title">Allowed base DNs</h2>
+                    </div>
+                    <div class="card-body">
+                        <p class="mb-3">
+                            Notifications are sent only about entries under these base DNs, to all of their
+                            points of contact.
+                        </p>
+                        <div class="alert alert-danger" id="allowed-dns-empty"
+                             th:classappend="${allowedDnsEmpty} ? '' : 'd-none'">
+                            Nothing is on the list, so no notifications are sent to anybody.
+                            <th:block th:if="${isAdmin}">Add the base DN of each part of the directory whose
+                                certificates should be notified about.</th:block>
+                            <th:block th:unless="${isAdmin}">An administrator has to add one.</th:block>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-vcenter mb-0" aria-describedby="allowed-dns-outside">
+                                <caption class="visually-hidden">Allowed base DNs</caption>
+                                <thead>
+                                <tr>
+                                    <th scope="col">Base DN</th>
+                                    <th scope="col">Added by</th>
+                                    <th scope="col">Added</th>
+                                    <th scope="col" th:if="${isAdmin}"><span class="visually-hidden">Actions</span></th>
+                                </tr>
+                                </thead>
+                                <tbody id="allowed-dns-body">
+                                <tr><td th:colspan="${isAdmin} ? 4 : 3" class="text-secondary">Loading…</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <!--/* What the list leaves out, so its effect can be seen before it is felt. */-->
+                        <div class="text-secondary small mt-2" id="allowed-dns-outside"></div>
+
+                        <form th:if="${isAdmin}" id="allowed-dn-form" class="row g-2 align-items-end mt-3" novalidate>
+                            <div class="col-12 col-md">
+                                <label class="form-label" for="allowed-dn-input">Add a base DN</label>
+                                <input type="text" class="form-control mono" id="allowed-dn-input" name="dn"
+                                       maxlength="512" autocomplete="off" spellcheck="false"
+                                       placeholder="ou=servers,dc=example,dc=gov" aria-describedby="allowed-dn-help">
+                            </div>
+                            <div class="col-auto">
+                                <button type="submit" class="btn btn-primary" id="allowed-dn-add">Add</button>
+                            </div>
+                            <div class="col-12 form-hint" id="allowed-dn-help">
+                                A person or server is included when its DN is this one or is under it. Case and the
+                                spaces around commas do not matter.
+                            </div>
+                        </form>
+                        <div id="allowed-dns-status" class="small mt-2" role="status"></div>
                     </div>
                 </div>
 

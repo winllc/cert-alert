@@ -183,6 +183,7 @@ and a CA.
 | `mail.host` / `.port` / `.username` | `""` / `null` / `""` | `SPRING_MAIL_HOST` / `_PORT` / `_USERNAME` |
 | `mail.password` | `""` | `SPRING_MAIL_PASSWORD` (or `existingSecret` + `existingSecretKey`, `mail-password`) |
 | `mail.smtpAuth` / `mail.starttls` | `null` | `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` / `..._STARTTLS_ENABLE` |
+| `notifications.allowedBaseDns` | `[]` | `CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0`, `_1`, ...: starts the allowed base DN list when it is empty. **Nothing is notified while the list is empty.** |
 | `notifications.email.enabled` / `.from` / `.dryRun` | `null` / `""` / `null` | `CERT_ALERT_NOTIFICATIONS_EMAIL_ENABLED` / `_FROM`, `CERT_ALERT_EMAIL_DRY_RUN` |
 | `notifications.email.templatesConfigMap` | `""` | A ConfigMap of `expiring-user.html`/`.txt`, `expiring-server.html`/`.txt`; sets `CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY` |
 | `alerts.email.enabled` / `.from` / `.to` | `null` / `""` / `[]` | `CERT_ALERT_ALERTS_EMAIL_ENABLED` / `_FROM` / `_TO` |

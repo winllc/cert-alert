@@ -336,10 +336,15 @@ public class EmailTemplateService {
             throw new IllegalStateException("No mail server is configured (spring.mail.host), so there is nothing to "
                     + "send a test with");
         }
-        String address = directoryUserId == null ? null : recipients.forUser(directoryUserId).stream()
+        // The person asking, wherever their own entry is. The allowed base DNs decide who is
+        // told about an entry's certificates; a test is not about an entry, it is the
+        // template sent to the administrator trying it, so they do not apply. Asked through
+        // the filtered lookup, an administrator outside the list - or anybody, while the list
+        // is empty, which is exactly when the templates are being got ready - could not send
+        // themselves one.
+        String address = recipients.person(directoryUserId)
                 .map(NotificationRecipients.Recipient::address)
                 .filter(candidate -> candidate != null && !candidate.isBlank())
-                .findFirst()
                 .orElse(null);
         if (address == null) {
             throw new IllegalArgumentException("The directory publishes no email address for you, so there is "

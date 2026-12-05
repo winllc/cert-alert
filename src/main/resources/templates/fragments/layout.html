@@ -97,8 +97,9 @@
         th:with="evaluation=${license != null and license.showEvaluationBanner()},
                  renewal=${isAdmin == true and license != null and license.showRenewalWarning()},
                  readOnly=${license != null and license.mode().name() == 'READ_ONLY'},
+                 silenced=${notificationsSilenced == true},
                  adminPage=${active == 'admin' or active == 'integrations' or active == 'audit' or active == 'email-templates'}"
-        th:classappend="(${demo} or ${evaluation} or ${renewal} or ${readOnly}) ? 'has-demo-strip'" data-bs-theme="dark">
+        th:classappend="(${demo} or ${evaluation} or ${renewal} or ${readOnly} or ${silenced}) ? 'has-demo-strip'" data-bs-theme="dark">
     <!--/* The first thing the keyboard reaches: past the bar, to the page itself. */-->
     <a class="skip-link visually-hidden-focusable" href="#main-content">Skip to main content</a>
     <div class="container-xl">
@@ -220,7 +221,7 @@
            to be able to tell what they are looking at without pressing anything to find
            out. One strip under the bar, however many of them apply, rather than a strip
            each: they are part of the bar, not one more thing on the page. */-->
-    <div th:if="${demo == true or evaluation or readOnly or renewal}" class="demo-strip w-100" role="region"
+    <div th:if="${demo == true or evaluation or readOnly or renewal or silenced}" class="demo-strip w-100" role="region"
          aria-label="About this copy">
         <span th:if="${demo}" class="demo-strip-item" id="demo-notice-strip">
             <span class="badge bg-azure-lt me-1">Demo</span>
@@ -247,6 +248,13 @@
                       th:text="'The license expires in ' + ${license.daysLeft().orElse(0L)} + ' day'
                                + (${license.daysLeft().orElse(0L)} == 1 ? '' : 's') + '.'"></th:block>
             <a th:href="@{/admin/license}" class="text-reset ms-1">Renew it</a>
+        </span>
+        <!--/* Nobody is told anything while no base DN is allowed - the state an upgrade
+               leaves every deployment in. Administrators only: they are who can fix it. */-->
+        <span th:if="${silenced}" class="demo-strip-item" id="notifications-silenced">
+            <span class="badge bg-red-lt me-1">Notifications</span>
+            No allowed base DNs are set, so nobody is notified about any certificate.
+            <a th:href="@{/notifications} + '#allowed-dns'" class="text-reset ms-1">Add one</a>
         </span>
     </div>
 </header>

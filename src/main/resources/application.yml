@@ -615,6 +615,17 @@ cert-alert:
   # round-up of what is expiring goes to them by email.
   notifications:
     enabled: true
+    # Notifications go out only about entries - people and servers - whose DN is one of these
+    # base DNs or is under one, and then to all of that entry's points of contact. NOTHING IS
+    # SENT WHILE THE LIST IS EMPTY, which it is after an upgrade: the log says so at startup
+    # and at every round-up, and the pages say so to administrators.
+    #
+    # The list is managed on the notifications page. This only starts it: it is applied when
+    # the list is empty at startup, and never again, so a base removed on the page stays
+    # removed. In the environment, one variable per base DN, numbered from 0:
+    #   CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0=ou=servers,dc=example,dc=gov
+    #   CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_1=ou=people,dc=example,dc=gov
+    allowed-base-dns: []
     # Nobody hears the same thing twice inside this. A nightly sweep and a certificate that
     # stays expiring for a month would otherwise mean thirty notifications.
     repeat-after: 7d
