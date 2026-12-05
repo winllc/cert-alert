@@ -1,5 +1,6 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.domain.OwnerType;
 import com.winllc.certalert.domain.RevocationStatus;
 import com.winllc.certalert.ldap.LdapProperties;
@@ -120,6 +121,8 @@ public class CertificateCleanupService {
         try {
             Map<Owner, List<Long>> byOwner = candidates(settings, now);
             for (Map.Entry<Owner, List<Long>> owner : byOwner.entrySet()) {
+                // Between entries: a run whose lock was lost stops rather than overlap another.
+                JobLocks.ensureHeld();
                 CertificateCleanupProcessor.Outcome outcome =
                         processor.clean(owner.getKey().type(), owner.getKey().id(), owner.getValue(), actor, now);
                 removed += outcome.removed();

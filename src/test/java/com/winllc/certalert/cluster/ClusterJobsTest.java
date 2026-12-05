@@ -245,6 +245,48 @@ class ClusterJobsTest {
         assertThat(runs.findById(id).orElseThrow().getState()).isEqualTo(JobRun.State.SUCCEEDED);
     }
 
+    /**
+     * A renewal the database refuses - another replica has the lock now - stops the job at
+     * its next page, rather than letting it carry on alongside the other run.
+     */
+    @Test
+    void aJobWhoseLockIsLostIsToldSo() {
+        ClusterProperties shortLived = new ClusterProperties();
+        shortLived.setLockAtMostFor(Duration.ofSeconds(2));
+        JobLocks quick = new JobLocks(dataSource, shortLived, Duration.ofSeconds(1));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        try {
+            java.util.concurrent.atomic.AtomicReference<RuntimeException> stopped = new java.util.concurrent.atomic.AtomicReference<>();
+            boolean ran = quick.runExclusively("test-lost-lock", () -> {
+                JobLocks.ensureHeld();
+                jdbc.update("UPDATE shedlock SET locked_by = 'another replica' WHERE name = 'test-lost-lock'");
+                Instant deadline = Instant.now().plusSeconds(10);
+                while (Instant.now().isBefore(deadline)) {
+                    try {
+                        JobLocks.ensureHeld();
+                        Thread.sleep(50);
+                    } catch (JobLocks.LockLostException e) {
+                        stopped.set(e);
+                        return;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            });
+            assertThat(ran).isTrue();
+            assertThat(stopped.get()).isNotNull().hasMessageContaining("test-lost-lock");
+            // Not released: it is the other replica's now.
+            assertThat(jdbc.queryForObject("SELECT locked_by FROM shedlock WHERE name = 'test-lost-lock'", String.class))
+                    .isEqualTo("another replica");
+            // Nothing held, nothing to lose.
+            JobLocks.ensureHeld();
+        } finally {
+            jdbc.update("DELETE FROM shedlock WHERE name = 'test-lost-lock'");
+            quick.stop();
+        }
+    }
+
     private void awaitFinished(String id) {
         Instant deadline = Instant.now().plusSeconds(30);
         while (runs.findById(id).map(run -> !run.getState().finished()).orElse(true)) {

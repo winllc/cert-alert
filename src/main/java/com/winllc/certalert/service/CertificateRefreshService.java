@@ -3,6 +3,7 @@ package com.winllc.certalert.service;
 import com.winllc.certalert.config.CertAlertProperties;
 import com.winllc.certalert.domain.SyncJob;
 import com.winllc.certalert.pqc.PqcClassificationService;
+import com.winllc.certalert.cluster.JobLocks;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -60,6 +61,8 @@ public class CertificateRefreshService {
         long cursor = 0;
         try {
             while (true) {
+                // Between pages: a run whose lock was lost stops rather than overlap another.
+                JobLocks.ensureHeld();
                 CertificateRefreshPageProcessor.RefreshPage page =
                         pageProcessor.refreshPage(horizon, cursor, now, PAGE_SIZE);
                 if (page.examined() == 0) {

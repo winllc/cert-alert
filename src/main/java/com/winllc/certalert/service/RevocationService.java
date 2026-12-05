@@ -1,5 +1,6 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.config.RevocationProperties;
 import com.winllc.certalert.domain.OwnerType;
 import com.winllc.certalert.revocation.CrlStore;
@@ -82,6 +83,8 @@ public class RevocationService {
         for (OwnerType type : OwnerType.values()) {
             long cursor = 0;
             while (true) {
+                // Between pages: a run whose lock was lost stops rather than overlap another.
+                JobLocks.ensureHeld();
                 RevocationPageProcessor.Page page = pageProcessor.check(type, cursor, PAGE_SIZE, now);
                 if (page.entries() == 0) {
                     break;

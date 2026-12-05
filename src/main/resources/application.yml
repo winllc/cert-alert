@@ -443,7 +443,8 @@ cert-alert:
   # by hand answers 202 and is asked after at /api/v1/jobs/{id} (job_run).
   cluster:
     # How long a job's lock lasts before it is renewed (at half this, while the job runs).
-    # A replica that dies holding one releases it after this long.
+    # A replica that dies holding one releases it after this long. A job whose lock could not
+    # be renewed in time stops at its next page rather than run alongside another replica.
     lock-at-most-for: ${CERT_ALERT_CLUSTER_LOCK_AT_MOST_FOR:10m}
     # How long a run started by hand is kept for the page to ask after.
     run-retention: 7d
