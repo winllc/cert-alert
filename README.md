@@ -3693,6 +3693,11 @@ discarded changes the connector never reached, the cache is missing them and no 
 further reading will find them — so that triggers a full sweep rather than carrying on
 quietly wrong. It is counted in `gapsDetected` either way.
 
+That sweep, and the first-run import, take the same `users` and `servers` locks as the
+scheduled and manual sweeps and are audited as jobs like them. Where one of those is already
+running, on this replica or another, the connector waits for it to finish (asking again every
+`poll-interval`) and then sweeps, rather than reading the tree alongside it.
+
 Every change number read is re-checked against the cursor rather than trusted from the
 filter, because `changeNumber>=N` depends on the directory having that attribute indexed
 with an integer ordering rule; where it does not, the comparison quietly becomes a string

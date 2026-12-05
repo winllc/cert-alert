@@ -3,6 +3,7 @@ package com.winllc.certalert.service;
 import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.audit.JobAudit;
 import com.winllc.certalert.domain.ChangelogCursor;
+import com.winllc.certalert.domain.SyncJob;
 import com.winllc.certalert.ldap.ChangelogBounds;
 import com.winllc.certalert.ldap.ChangelogEntry;
 import com.winllc.certalert.ldap.ChangelogProperties;
@@ -13,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -282,19 +284,45 @@ public class ChangelogConnector implements SmartLifecycle {
     /**
      * Reads the directory in full, on this thread.
      *
-     * <p>It is the same sweep the schedule runs, so it is recorded as a sync run and
-     * attributed like one. On a large directory it takes a while, and the poll loop waits
-     * for it: there is nothing useful to apply on top of a cache that is not there yet.
+     * <p>It is the same sweep the schedule runs, under the same locks, so it is recorded as a
+     * sync run and a job and attributed like one. On a large directory it takes a while, and
+     * the poll loop waits for it: there is nothing useful to apply on top of a cache that is
+     * not there yet.
      */
     private void fullSweep(String reason) {
         log.warn(reason);
-        syncService.syncUsers();
+        sweep(SyncJob.USERS, "user sweep", syncService::syncUsers);
         // Shutdown interrupts the worker; between the two sweeps is a place to notice,
         // rather than making a stop wait out a second read of the tree.
         if (Thread.currentThread().isInterrupted()) {
             throw new IllegalStateException("Interrupted between sweeps");
         }
-        syncService.syncServers();
+        sweep(SyncJob.SERVERS, "server sweep", syncService::syncServers);
+    }
+
+    /**
+     * One sweep, under the lock the scheduled and manual sweeps take.
+     *
+     * <p>Without it a gap recovery or a first start could read the tree alongside the 02:00
+     * sweep or a "Sync directory" - twice the load on the directory, both inserting the same
+     * new entries, and both seeing the same certificate change status and alerting on it. A
+     * sweep already running is waited out, a poll interval at a time, and this one run after
+     * it rather than skipped: the one running may have read the entries before the changes
+     * this connector lost.
+     */
+    private void sweep(SyncJob job, String name, Supplier<?> work) {
+        boolean waiting = false;
+        while (!locks.runExclusively(job.lockName(), () -> {
+            jobs.run(name, work);
+        })) {
+            if (!waiting) {
+                log.info("Waiting for the {} already running to finish before running another", name);
+                waiting = true;
+            }
+            if (!sleep(properties.getPollInterval())) {
+                throw new IllegalStateException("Interrupted waiting for the " + name);
+            }
+        }
     }
 
     // --- cursor persistence ------------------------------------------------------------
