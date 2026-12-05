@@ -93,64 +93,94 @@ public class AuditRetention {
         if (ceiling <= 0) {
             return 0;
         }
-        Range range = transaction.execute(status -> {
-            Object[] bounds = (Object[]) entityManager.createQuery(
-                            "select min(e.seq), max(e.seq), count(e) from AuditEvent e "
-                                    + "where e.seq <= :ceiling and e.occurredAt < :cutoff")
-                    .setParameter("ceiling", ceiling)
-                    .setParameter("cutoff", cutoff)
-                    .getSingleResult();
-            if (bounds[0] == null) {
-                return null;
-            }
-            long from = ((Number) bounds[0]).longValue();
-            long to = ((Number) bounds[1]).longValue();
-            // Only an unbroken run from the oldest retained event, so the trail is always a
-            // contiguous stretch of the chain with one anchor.
-            Long first = store.firstSeq();
-            long upTo = to;
-            Long gap = entityManager.createQuery(
-                            "select min(e.seq) from AuditEvent e where e.seq <= :to and e.occurredAt >= :cutoff",
-                            Long.class)
-                    .setParameter("to", to)
-                    .setParameter("cutoff", cutoff)
-                    .getSingleResult();
-            if (gap != null) {
-                upTo = gap - 1;
-            }
-            if (first == null || upTo < first) {
-                return null;
-            }
-            String hash = entityManager.createQuery("select e.hash from AuditEvent e where e.seq = :upTo", String.class)
-                    .setParameter("upTo", upTo)
-                    .getResultStream().findFirst().orElse(null);
-            int removed = entityManager.createQuery("delete from AuditEvent e where e.seq <= :upTo")
-                    .setParameter("upTo", upTo)
-                    .executeUpdate();
-            // What verification anchors on, in the same transaction as the delete.
-            entityManager.createQuery("update AuditChainHead h set h.prunedThroughSeq = :upTo, "
-                            + "h.prunedThroughHash = :hash where h.id = :id and h.prunedThroughSeq < :upTo")
-                    .setParameter("upTo", upTo)
-                    .setParameter("hash", hash)
-                    .setParameter("id", AuditChainHead.ID)
-                    .executeUpdate();
-            return new Range(first, upTo, removed);
-        });
-        if (range == null || range.removed() == 0) {
+        Long first = store.firstSeq();
+        Long last = transaction.execute(status -> lastPrunable(ceiling, cutoff));
+        if (first == null || last == null || last < first) {
             return 0;
         }
-        log.info("Pruned {} audit event(s), seq {} to {}, older than {} day(s)", range.removed(), range.from(),
-                range.to(), days);
+        // A chunk at a time, each its own transaction: the first run after retention is turned
+        // on (or after a forwarder that had stalled catches up) can have millions of events to
+        // remove, lines of up to 100 KB each. One statement for all of them held its locks and
+        // its transaction for as long as that took, and a run that failed rolled back
+        // everything and failed the same way the next day. Each chunk moves the anchor that
+        // verification starts from with it, so the trail is whole after every one.
+        long from = first;
+        long through = from - 1;
+        int removed = 0;
+        try {
+            while (through < last) {
+                long upTo = Math.min(through + chunk, last);
+                Chunk done = transaction.execute(status -> removeThrough(upTo));
+                if (done == null) {
+                    break;
+                }
+                removed += done.removed();
+                through = done.through();
+            }
+        } finally {
+            if (removed > 0) {
+                recordPruned(removed, from, through, days, cutoff);
+            }
+        }
+        return removed;
+    }
+
+    /** Events removed per transaction. */
+    int chunk = 5_000;
+
+    /**
+     * The newest event that may go: no newer than {@code ceiling}, and before the first event at
+     * or after the cutoff, so that what is pruned is an unbroken run from the oldest retained
+     * event and the trail stays one contiguous stretch of the chain with one anchor.
+     */
+    private Long lastPrunable(long ceiling, Instant cutoff) {
+        Long gap = entityManager.createQuery(
+                        "select min(e.seq) from AuditEvent e where e.seq <= :ceiling and e.occurredAt >= :cutoff",
+                        Long.class)
+                .setParameter("ceiling", ceiling)
+                .setParameter("cutoff", cutoff)
+                .getSingleResult();
+        long upTo = gap == null ? ceiling : gap - 1;
+        return entityManager.createQuery("select max(e.seq) from AuditEvent e where e.seq <= :upTo", Long.class)
+                .setParameter("upTo", upTo)
+                .getSingleResult();
+    }
+
+    /** Removes the events up to {@code upTo}, and moves the anchor to the last of them. */
+    private Chunk removeThrough(long upTo) {
+        Object[] newest = entityManager.createQuery(
+                        "select e.seq, e.hash from AuditEvent e where e.seq <= :upTo order by e.seq desc", Object[].class)
+                .setParameter("upTo", upTo)
+                .setMaxResults(1)
+                .getResultStream().findFirst().orElse(null);
+        if (newest == null) {
+            return null;
+        }
+        long through = ((Number) newest[0]).longValue();
+        int removed = entityManager.createQuery("delete from AuditEvent e where e.seq <= :through")
+                .setParameter("through", through)
+                .executeUpdate();
+        // What verification anchors on, in the same transaction as the delete.
+        entityManager.createQuery("update AuditChainHead h set h.prunedThroughSeq = :through, "
+                        + "h.prunedThroughHash = :hash where h.id = :id and h.prunedThroughSeq < :through")
+                .setParameter("through", through)
+                .setParameter("hash", newest[1])
+                .setParameter("id", AuditChainHead.ID)
+                .executeUpdate();
+        return new Chunk(through, removed);
+    }
+
+    private record Chunk(long through, int removed) {}
+
+    private void recordPruned(int removed, long from, long to, int days, Instant cutoff) {
+        log.info("Pruned {} audit event(s), seq {} to {}, older than {} day(s)", removed, from, to, days);
         audit.recordQuietly(AuditRecord.of(AuditRecord.Category.AUDIT, "audit.pruned")
                 .actor(AuditRecord.Actor.system("audit retention"))
                 .severity(AuditRecord.Severity.NOTICE)
-                .detail("count", range.removed())
-                .detail("fromSeq", range.from())
-                .detail("toSeq", range.to())
+                .detail("count", removed)
+                .detail("fromSeq", from)
+                .detail("toSeq", to)
                 .detail("retentionDays", days)
                 .detail("cutoff", AuditFormat.time(cutoff)));
-        return range.removed();
     }
-
-    private record Range(long from, long to, int removed) {}
 }

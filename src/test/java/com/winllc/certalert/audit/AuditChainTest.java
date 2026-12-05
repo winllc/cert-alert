@@ -265,6 +265,35 @@ class AuditChainTest {
         assertThat(store.actions()).doesNotContain(novel);
     }
 
+    /** A large backlog goes a chunk at a time, the anchor moving with each, as one record. */
+    @Test
+    void pruningGoesAChunkAtATime() {
+        Instant old = Instant.now().minus(Duration.ofDays(40));
+        long head = store.headSeq();
+        for (int i = 0; i < 7; i++) {
+            audit.record(event("test.old").time(old.plusSeconds(i)));
+        }
+        audit.record(event("test.recent"));
+        properties.setRetentionDays(30);
+        int chunkBefore = retention.chunk;
+        retention.chunk = 2;
+        try {
+            assertThat(retention.prune()).isEqualTo(7);
+        } finally {
+            retention.chunk = chunkBefore;
+        }
+
+        assertThat(store.firstSeq()).isEqualTo(head + 8);
+        assertThat(store.chainState().prunedThroughSeq()).isEqualTo(head + 7);
+        AuditVerifier.Result result = verifier.verify();
+        assertThat(result.intact()).as(result.summary()).isTrue();
+        List<StoredEvent> pruned = store.after(head + 8, 10).stream()
+                .filter(e -> e.action().equals("audit.pruned")).toList();
+        assertThat(pruned).singleElement().satisfies(e -> assertThat(e.line())
+                .contains("\"count\":7", "\"fromSeq\":" + (head + 1), "\"toSeq\":" + (head + 7)));
+        repository.deleteAll();
+    }
+
     @Test
     void pruningNeverRemovesTheNewestEvent() {
         Instant old = Instant.now().minus(Duration.ofDays(40));
