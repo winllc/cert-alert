@@ -180,9 +180,28 @@ class EmailSandboxTest {
                 Arguments.of("itself, unnamed", "<div th:fragment=\"loop\"><div th:replace=\":: loop\"></div></div>",
                         "cannot insert from itself"),
                 Arguments.of("unescaped output", "<p th:utext=\"${digest.headline}\">x</p>", "th:utext"),
+                // Thymeleaf reads attribute names without regard to case (see below).
+                Arguments.of("unescaped output, in capitals", "<p TH:UTEXT=\"${digest.headline}\">x</p>", "th:utext"),
+                Arguments.of("unescaped output, data- and in capitals", "<p DATA-TH-UTEXT=\"${digest.headline}\">x</p>",
+                        "th:utext"),
+                Arguments.of("itself, in mixed case", "<div Th:Insert=\"email/expiring-user :: x\"></div>",
+                        "only email/fragments"),
                 Arguments.of("unescaped inlining", "<p>[(${digest.headline})]</p>", "unescaped"),
                 Arguments.of("a property only reflection has", "<p th:text=\"${digest.class}\">x</p>", "class"),
                 Arguments.of("an unclosed expression", "<p th:text=\"${digest.headline\">x</p>", "never closed"));
+    }
+
+    /**
+     * Why the policy reads attribute names in any case: Thymeleaf does, in HTML. Checked
+     * against the engine itself, so an upgrade that changed it would say so here.
+     */
+    @Test
+    void thymeleafReadsAttributeNamesInAnyCase() {
+        org.thymeleaf.TemplateEngine engine = new org.thymeleaf.spring6.SpringTemplateEngine();
+        engine.setTemplateResolver(new org.thymeleaf.templateresolver.StringTemplateResolver());
+
+        assertThat(engine.process("<p TH:UTEXT=\"'<b>x</b>'\">y</p>", new org.thymeleaf.context.Context()))
+                .isEqualTo("<p><b>x</b></p>");
     }
 
     @ParameterizedTest(name = "{0}")
@@ -203,6 +222,41 @@ class EmailSandboxTest {
         assertThat(problems).anySatisfy(problem -> assertThat(problem).startsWith("Plain text: ").contains("types"));
         assertThat(problems).anySatisfy(problem -> assertThat(problem).contains("only email/fragments"));
         assertThat(Tripwire.TRIPPED).isFalse();
+    }
+
+    /**
+     * Loops inside loops: forty deep over the sample's two entries is 2^40 trips round the
+     * innermost, in a few hundred characters. Checking it, previewing it and rendering it each
+     * stop with a reason, soon, rather than holding the thread for good.
+     */
+    @Test
+    void aTemplateThatDoesTooMuchIsStoppedNotRunForEver() {
+        String loops = "<th:block th:each=\"e : ${digest.entries}\">".repeat(40)
+                + "<p th:text=\"${digest.recipientName}\">x</p>" + "</th:block>".repeat(40);
+        String html = packagedHtml().replace("</body>", loops + "</body>");
+        assertThat(html).contains(loops);
+        long started = System.nanoTime();
+
+        assertThat(renderer.validate(new Draft(EmailTemplate.EXPIRING_USER, html, packagedText())))
+                .anySatisfy(problem -> assertThat(problem).contains("does too much"));
+        // As the preview page says it: Thymeleaf's innermost reason.
+        assertThatThrownBy(() -> renderer.preview(sample(), new Draft(EmailTemplate.EXPIRING_USER, html, packagedText())))
+                .satisfies(failure -> assertThat(EmailRenderer.describe(failure)).contains("does too much"));
+
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(60));
+    }
+
+    /** So is one that writes too much without evaluating anything. */
+    @Test
+    void soIsOneThatWritesTooMuch() {
+        java.io.Writer bounded = new RenderBudget.Bounded(java.io.Writer.nullWriter());
+        char[] chunk = new char[1024 * 1024];
+
+        assertThatThrownBy(() -> {
+            for (int i = 0; i < 64; i++) {
+                bounded.write(chunk, 0, chunk.length);
+            }
+        }).hasMessageContaining("does too much");
     }
 
     @Test

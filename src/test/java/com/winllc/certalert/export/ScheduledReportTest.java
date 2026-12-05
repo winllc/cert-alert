@@ -104,6 +104,12 @@ class ScheduledReportTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private com.winllc.certalert.cluster.JobRuns runs;
+
+    @Autowired
+    private com.winllc.certalert.cluster.JobLocks locks;
+
     private MockMvc mockMvc;
     private static int people;
 
@@ -247,6 +253,71 @@ class ScheduledReportTest {
         assertThat(reports.runDue()).isZero();
         assertThat(reportEmails()).isZero();
         assertThat(reports.find(id).getLastError()).contains("pki@example.gov is outside");
+    }
+
+    /**
+     * "Send now" used to send on the request thread and answer 200 whatever happened, and the
+     * page said "Queued to send." over a send that had been refused.
+     */
+    @Test
+    void sendNowRunsInTheBackgroundAndTheRunSaysWhetherItWent() throws Exception {
+        Authentication owner = administrator();
+        Long id = schedule(owner);
+
+        assertThat(sendNow(owner, id).state()).isEqualTo(com.winllc.certalert.cluster.JobRun.State.SUCCEEDED);
+        assertThat(reportEmails()).isEqualTo(1);
+
+        directory.modify(dnOf(owner), "memberOf");
+        com.winllc.certalert.cluster.JobRunView refused = sendNow(administrator(), id);
+        assertThat(refused.state()).isEqualTo(com.winllc.certalert.cluster.JobRun.State.FAILED);
+        assertThat(refused.error()).contains("no longer an administrator");
+        assertThat(reportEmails()).isEqualTo(1);
+    }
+
+    /** One send of a report at a time, whoever started it: no second email to the recipients. */
+    @Test
+    void aReportBeingSentIsNotSentAgainAlongsideIt() throws Exception {
+        Authentication owner = administrator();
+        Long id = schedule(owner);
+        due(id);
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread sending = new Thread(() -> locks.runExclusively(ScheduledReports.lockFor(id), () -> {
+            held.countDown();
+            try {
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        sending.start();
+        try {
+            assertThat(held.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            assertThat(reports.runDue()).isZero();
+            assertThat(sendNow(owner, id).state()).isEqualTo(com.winllc.certalert.cluster.JobRun.State.SKIPPED);
+            assertThat(reportEmails()).isZero();
+        } finally {
+            release.countDown();
+            sending.join(10_000);
+        }
+    }
+
+    private com.winllc.certalert.cluster.JobRunView sendNow(Authentication who, Long id) throws Exception {
+        String accepted = mockMvc.perform(post(ScheduledReportController.PATH + "/" + id + "/send")
+                        .with(authentication(who)).with(csrf()))
+                .andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        String runId = accepted.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (System.currentTimeMillis() < deadline) {
+            com.winllc.certalert.cluster.JobRunView run = runs.find(runId).orElseThrow();
+            if (run.finished()) {
+                return run;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("The send did not finish");
     }
 
     private static Map<String, String> unzip(byte[] bytes) throws Exception {

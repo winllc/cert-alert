@@ -1,6 +1,7 @@
 package com.winllc.certalert.security;
 
 import com.winllc.certalert.mailtemplate.web.EmailTemplateAdminController;
+import com.winllc.certalert.pqc.web.PqcExportController;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -47,6 +48,10 @@ public final class ReadOnlyRoleFilter extends OncePerRequestFilter {
             // The inventory as a file: a POST only to carry the CSRF token and be audited; it
             // returns what an auditor may already read row by row.
             PathPatternRequestMatcher.withDefaults().matcher("/api/v1/certificates/export"),
+            // The post-quantum inventory, entity summary and PDF report as files, for the same reason.
+            PathPatternRequestMatcher.withDefaults().matcher(PqcExportController.INVENTORY),
+            PathPatternRequestMatcher.withDefaults().matcher(PqcExportController.ENTITIES),
+            PathPatternRequestMatcher.withDefaults().matcher(PqcExportController.REPORT),
             // An email template rendered, as saved or as drafted: nothing is saved or sent.
             PathPatternRequestMatcher.withDefaults().matcher(EmailTemplateAdminController.PREVIEW),
             PathPatternRequestMatcher.withDefaults().matcher("/login"),

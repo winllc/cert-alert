@@ -32,7 +32,15 @@ public interface UserEmailAliasRepository extends JpaRepository<UserEmailAlias, 
     @Query("select distinct a.user.id from UserEmailAlias a where a.address = :address")
     List<Long> findUserIdsByAddress(@Param("address") String address);
 
-    /** Projection for {@link #findAddressesByUserIdIn}. */
+    /**
+     * Who answers to each of these addresses, as pairs. A person's addresses page shows,
+     * for every address they have, how many others share it; one query for all of them,
+     * not one per address.
+     */
+    @Query("select distinct a.user.id as userId, a.address as address from UserEmailAlias a where a.address in :addresses")
+    List<AliasAddress> findUserIdsByAddressIn(@Param("addresses") Collection<String> addresses);
+
+    /** Projection for {@link #findAddressesByUserIdIn} and {@link #findUserIdsByAddressIn}. */
     interface AliasAddress {
         Long getUserId();
 

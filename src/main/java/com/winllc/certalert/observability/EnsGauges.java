@@ -99,13 +99,13 @@ public class EnsGauges implements MeterBinder {
     }
 
     private LicenseState.Mode licenseMode() {
-        // The manager's own reading: asking through Licensing would record a mode change from
-        // the scrape thread, which is the audit scheduler's job.
-        return licensing.manager().current().mode();
+        // A reading without the audit: a check through Licensing would record a mode change
+        // from the scrape thread, which is the audit scheduler's job.
+        return licensing.reading().mode();
     }
 
     private double daysRemaining() {
-        LicenseCheck check = licensing.manager().current();
+        LicenseCheck check = licensing.reading();
         Optional<Long> days = check.daysLeft();
         return days.map(Long::doubleValue).orElse(Double.NaN);
     }

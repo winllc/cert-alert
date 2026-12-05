@@ -79,10 +79,7 @@ public class LdapEntryReader {
             return Optional.empty();
         }
 
-        SearchControls controls = new SearchControls();
-        controls.setSearchScope(SearchControls.OBJECT_SCOPE);
-        controls.setReturningAttributes(attributes);
-        controls.setCountLimit(1);
+        SearchControls controls = OneEntry.controls(attributes);
 
         List<T> found = ldapTemplate.search(dn, filter, controls, (ContextMapper<T>) ctx -> {
             try {

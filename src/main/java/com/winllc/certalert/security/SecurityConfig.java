@@ -203,6 +203,13 @@ public class SecurityConfig {
                 // editing one server's contacts. Reading it stays open to anyone signed in.
                 .requestMatchers(HttpMethod.PUT, "/api/v1/notifications/settings")
                 .hasRole("ADMIN")
+                // Which parts of the directory are notified about at all is the same kind of
+                // decision, and a wider one: taking a base off the list silences everybody
+                // under it. Reading the list stays open to anyone signed in.
+                .requestMatchers(HttpMethod.POST, "/api/v1/notifications/allowed-dns")
+                .hasRole("ADMIN")
+                .requestMatchers(HttpMethod.DELETE, "/api/v1/notifications/allowed-dns/**")
+                .hasRole("ADMIN")
                 // A server's points of contact are managed by the people associated with
                 // that server - its contacts, and the members of a project it belongs to -
                 // as well as by administrators. That is a question about one server rather
@@ -252,7 +259,7 @@ public class SecurityConfig {
 
         // Not back to a page the person signing in may not read (see SignInSuccessHandler),
         // whichever way they signed in.
-        SignInSuccessHandler signInSuccess = new SignInSuccessHandler(privileges);
+        SignInSuccessHandler signInSuccess = new SignInSuccessHandler(privileges, sessionPolicy);
 
         // OpenID Connect and SAML, each only where it is configured.
         sso.apply(http, authenticationEvents, signInSuccess);

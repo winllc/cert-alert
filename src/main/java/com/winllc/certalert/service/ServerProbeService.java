@@ -6,7 +6,10 @@ import com.winllc.certalert.domain.AuditEvent;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.domain.ProbeFinding;
+import com.winllc.certalert.net.AddressRange;
 import com.winllc.certalert.repository.DirectoryServerRepository;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateParsingException;
 import java.security.cert.X509Certificate;
@@ -22,7 +25,6 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Asks a server what certificate it is actually serving, and compares the answer with what
@@ -48,6 +50,7 @@ public class ServerProbeService {
     private final AuditService audit;
     private final ProbeProperties properties;
     private final Clock clock;
+    private final List<AddressRange> refused;
 
     public ServerProbeService(
             DirectoryServerRepository servers,
@@ -60,6 +63,11 @@ public class ServerProbeService {
         this.audit = audit;
         this.properties = properties;
         this.clock = clock;
+        this.refused = properties.getRefusedNetworks().stream()
+                .filter(range -> range != null && !range.isBlank())
+                .map(String::trim)
+                .map(AddressRange::parse)
+                .toList();
     }
 
     /** What the endpoint presented, and what is wrong with it. */
@@ -106,7 +114,9 @@ public class ServerProbeService {
      * @throws ProbeUnavailableException if probing is switched off, or the entry says
      *     nothing about where the server is
      */
-    @Transactional
+    // No transaction around the whole: the handshake can take ten seconds and more, and a
+    // pooled database connection held for it is one nobody else can have. The server (with
+    // its certificates) is read in a short one, and the audit record written in another.
     public Result probe(Long serverId, Integer port, String actor) {
         if (!properties.isEnabled()) {
             throw new ProbeUnavailableException(
@@ -131,7 +141,10 @@ public class ServerProbeService {
 
         Result result;
         try {
-            TlsEndpointProbe.Handshake handshake = probe.probe(address.host(), address.port());
+            // Resolved once, checked, and connected to as checked: a name looked up again to
+            // connect could answer differently the second time.
+            InetAddress checked = resolveAndCheck(address.host());
+            TlsEndpointProbe.Handshake handshake = probe.probe(checked, address.host(), address.port());
             result = describe(address, handshake, server.getCertificates(), latest.orElse(null), expected, now);
         } catch (EndpointProbeException e) {
             log.info("Probe of {} for '{}' failed: {}", address, server.getDn(), e.getMessage());
@@ -144,6 +157,26 @@ public class ServerProbeService {
                 .by(actor)
                 .forCertificate(result.presented() == null ? null : result.presented().sha256Fingerprint()));
         return result;
+    }
+
+    /** The first address the name resolves to, once every one of them has been checked. */
+    private InetAddress resolveAndCheck(String host) {
+        InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(host);
+        } catch (UnknownHostException e) {
+            throw new EndpointProbeException("'%s' does not resolve".formatted(host), e);
+        }
+        for (InetAddress resolved : addresses) {
+            for (AddressRange range : refused) {
+                if (range.matches(resolved)) {
+                    throw new EndpointProbeException(
+                            "%s resolves to %s, in %s, which cert-alert.probe.refused-networks refuses"
+                                    .formatted(host, resolved.getHostAddress(), range));
+                }
+            }
+        }
+        return addresses[0];
     }
 
     /** The port the page offers before anybody changes it. */

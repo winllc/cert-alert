@@ -174,9 +174,12 @@
                 return;
             }
             $status.text('Saved. Classifying every certificate under the new policy…');
+            // As long as any job is waited for (CertAlert.JOB_WAIT); the page then shows what
+            // has been classified so far.
+            var giveUpAt = Date.now() + (window.CertAlert.JOB_WAIT || 2 * 60 * 60 * 1000);
             (function ask(delay) {
                 $.getJSON(run.statusUrl).done(function (state) {
-                    if (!state.finished) {
+                    if (!state.finished && Date.now() < giveUpAt) {
                         window.setTimeout(function () { ask(Math.min(delay * 1.5, 5000)); }, delay);
                         return;
                     }

@@ -1,5 +1,6 @@
 package com.winllc.certalert.web;
 
+import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.cluster.JobRunController;
 import com.winllc.certalert.cluster.JobRuns;
 import com.winllc.certalert.scheduling.DirectoryJobScheduler;
@@ -7,18 +8,21 @@ import org.springframework.http.ResponseEntity;
 import com.winllc.certalert.license.RequiresFeature;
 import com.winllc.certalert.config.NotificationProperties;
 import com.winllc.certalert.security.SignedInDirectoryUser;
+import com.winllc.certalert.service.AllowedBaseDnService;
 import com.winllc.certalert.service.AuditActors;
 import com.winllc.certalert.service.NotificationService;
 import com.winllc.certalert.service.NotificationSettingsService;
+import com.winllc.certalert.web.dto.AllowedBaseDnRequest;
+import com.winllc.certalert.web.dto.AllowedBaseDnsView;
 import com.winllc.certalert.web.dto.NotificationRow;
 import com.winllc.certalert.web.dto.NotificationSettingsRequest;
 import com.winllc.certalert.web.dto.NotificationSettingsView;
 import com.winllc.certalert.web.dto.PageResponse;
 import java.util.List;
 import java.util.Map;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Somebody's own notifications.
@@ -44,11 +49,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class NotificationController {
 
     private final JobRuns runs;
+    private final JobLocks locks;
 
     /** What a background rehearsal is called on the run, and the lock that keeps it to one at a time. */
     static final String DRY_RUN_JOB = "expiry digest dry run";
 
-    private static final String DRY_RUN_LOCK = "expiry-digest-dry-run";
+    static final String DRY_RUN_LOCK = "expiry-digest-dry-run";
 
     /**
      * How much message text a background rehearsal's answer carries: it is kept on the run
@@ -62,18 +68,23 @@ public class NotificationController {
 
     private final NotificationService notificationService;
     private final NotificationSettingsService settingsService;
+    private final AllowedBaseDnService allowedBaseDns;
     private final NotificationProperties properties;
     private final SignedInDirectoryUser signedIn;
 
     public NotificationController(
             NotificationService notificationService,
             NotificationSettingsService settingsService,
+            AllowedBaseDnService allowedBaseDns,
             NotificationProperties properties,
             SignedInDirectoryUser signedIn,
-            JobRuns runs) {
+            JobRuns runs,
+            JobLocks locks) {
         this.runs = runs;
+        this.locks = locks;
         this.notificationService = notificationService;
         this.settingsService = settingsService;
+        this.allowedBaseDns = allowedBaseDns;
         this.properties = properties;
         this.signedIn = signedIn;
     }
@@ -88,9 +99,8 @@ public class NotificationController {
         if (userId == null) {
             return new PageResponse<>(List.of(), 0, size, 0, 0, true, true);
         }
-        int bounded = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         return PageResponse.of(
-                notificationService.forRecipient(userId, PageRequest.of(Math.max(page, 0), bounded)),
+                notificationService.forRecipient(userId, PageLimits.of(page, size, MAX_PAGE_SIZE)),
                 NotificationRow::from);
     }
 
@@ -138,6 +148,37 @@ public class NotificationController {
     }
 
     /**
+     * The base DNs notifications are sent about, and how many servers and people are outside
+     * them. Anybody signed in may read it - it decides whether they are told about their own
+     * certificate at all - and administrators may change it.
+     */
+    @GetMapping("/allowed-dns")
+    public AllowedBaseDnsView allowedDns(Authentication authentication) {
+        return AllowedBaseDnsView.of(allowedBaseDns.list(), allowedBaseDns.outside(), isAdmin(authentication));
+    }
+
+    /**
+     * Adds a base DN. Administrators only; see SecurityConfig. 400 where it is not a DN, 409
+     * where it is on the list already.
+     */
+    @PostMapping("/allowed-dns")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AllowedBaseDnsView.Entry addAllowedDn(@RequestBody AllowedBaseDnRequest request) {
+        if (request == null || request.dn() == null) {
+            throw new IllegalArgumentException("A base DN is required, for example ou=servers,dc=example,dc=com");
+        }
+        return AllowedBaseDnsView.Entry.of(
+                allowedBaseDns.add(request.dn(), AuditActors.current(AuditActors.SYSTEM)));
+    }
+
+    /** Takes a base DN off the list. Administrators only; see SecurityConfig. */
+    @DeleteMapping("/allowed-dns/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeAllowedDn(@PathVariable long id) {
+        allowedBaseDns.remove(id, AuditActors.current(AuditActors.SYSTEM));
+    }
+
+    /**
      * Runs the round-up now rather than waiting for the schedule. Administrators only.
      *
      * @param dryRun build every message and send none, and write nothing down - what a
@@ -161,7 +202,12 @@ public class NotificationController {
                     () -> notificationService.digest(true).withPreviewsWithin(DRY_RUN_RESULT_CHARS)));
         }
         if (dryRun) {
-            return ResponseEntity.ok(notificationService.digest(true));
+            // Answered straight away, but under the same lock as one in the background: a
+            // rehearsal plans and renders the round-up for the whole directory, and a token
+            // allowed to run jobs could otherwise start one per request, side by side.
+            return ResponseEntity.ok(locks.runExclusively(DRY_RUN_LOCK, () -> notificationService.digest(true))
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                            "A rehearsal of the round-up is already running; try again when it has finished")));
         }
         return JobRunController.accepted(runs, "expiry digest", step -> step.exclusive(
                 DirectoryJobScheduler.EXPIRY_DIGEST, "expiry digest", () -> notificationService.digest(false)));

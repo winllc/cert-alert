@@ -361,8 +361,14 @@
                                 <div class="dropdown-menu dropdown-menu-end" aria-labelledby="pqc-export-toggle">
                                     <button type="submit" class="dropdown-item" form="pqc-inventory-export" name="format" value="csv">CSV</button>
                                     <button type="submit" class="dropdown-item" form="pqc-inventory-export" name="format" value="xlsx">Excel</button>
+                                    <div class="dropdown-divider"></div>
+                                    <!--/* The whole report - summary, entities and these certificates - as one PDF. */-->
+                                    <button type="submit" class="dropdown-item" form="pqc-report-export"
+                                            id="pqc-report-export-button">PDF report</button>
                                 </div>
                                 <form method="post" th:action="@{/api/v1/pqc/export/certificates}" id="pqc-inventory-export"
+                                      class="d-none pqc-export-form"></form>
+                                <form method="post" th:action="@{/api/v1/pqc/export/report}" id="pqc-report-export"
                                       class="d-none pqc-export-form"></form>
                             </div>
                         </div>

@@ -6,7 +6,28 @@ spring:
     password: ${CERT_ALERT_DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
     hikari:
+      # Every user of the database shares these: each request (its session, with the jdbc
+      # session store below), the scheduled jobs (CERT_ALERT_SCHEDULER_THREADS, 8), the two
+      # workers that run jobs started by hand, the outboxes and the audit writer. Ten serve a
+      # replica with a few dozen people at once; give a busy one the scheduler threads plus
+      # ten or so. Times the replicas, it must stay under PostgreSQL's
+      # max_connections (100 by default) with room for the administrators.
       maximum-pool-size: ${CERT_ALERT_DB_POOL_SIZE:10}
+      # How long a request waits for a connection before it is answered with an error. The
+      # pool's own default is 30 seconds, by which time the person has given up, a probe has
+      # timed out, and every other thread is waiting in the same queue.
+      connection-timeout: ${CERT_ALERT_DB_CONNECTION_TIMEOUT_MS:10000}
+      # Milliseconds a connection may be held before the pool logs where it was taken (a
+      # WARN with the stack), to find what is holding them. Off (0) by default: a sweep's
+      # page or a round-up may legitimately hold one for a minute or two.
+      leak-detection-threshold: ${CERT_ALERT_DB_LEAK_DETECTION_MS:0}
+      # Every session in UTC, whatever the JVM's time zone (which the driver otherwise gives
+      # the session). Four columns are TIMESTAMP without a time zone (revocation_checked_at,
+      # revoked_at, revocation_found_at, cleanup_attempted_at): an instant written to one is
+      # converted to the session's local time, and read back as though that were UTC, so on a
+      # server whose zone is not UTC they drifted by its offset - the cleanup's revoked-after
+      # cutoff and the staleness figures with them. Columns with a time zone are unaffected.
+      connection-init-sql: SET TIME ZONE 'UTC'
 
 cert-alert:
   session:

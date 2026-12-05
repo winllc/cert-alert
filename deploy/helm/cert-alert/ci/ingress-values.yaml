@@ -28,6 +28,9 @@ mail:
   smtpAuth: true
   starttls: true
 notifications:
+  allowedBaseDns:
+    - ou=servers,dc=example,dc=gov
+    - "ou=people, dc=example,dc=gov"
   email:
     enabled: true
     from: cert-alert@example.gov

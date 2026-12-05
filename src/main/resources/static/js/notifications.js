@@ -151,6 +151,138 @@
     }
 
     /**
+     * The allowed base DNs: which parts of the directory anybody is told about at all.
+     *
+     * <p>Everybody sees the list; administrators get a remove button on each row and the
+     * form under it. Empty is the case that matters most - nothing is sent to anybody - so it
+     * is said at the top of the page as well as here.
+     */
+    function allowedStatus(text, isError) {
+        $('#allowed-dns-status').text(text || '').toggleClass('text-danger', !!isError);
+    }
+
+    function plural(count, one, many) {
+        return count + ' ' + (count === 1 ? one : many);
+    }
+
+    function showAllowedDns(view) {
+        var editable = $('#allowed-dns').data('editable') === true && view.editable && !readOnly;
+        var columns = $('#allowed-dns thead th').length;
+        var $body = $('#allowed-dns-body');
+        if (!view.entries.length) {
+            $body.html('<tr><td colspan="' + columns + '" class="text-secondary">No base DNs are allowed.</td></tr>');
+        } else {
+            $body.html(view.entries.map(function (entry) {
+                var remove = editable
+                    ? '<td class="text-end"><button type="button" class="btn btn-sm allowed-dn-remove"'
+                        + ' data-id="' + CertAlert.escapeHtml(entry.id) + '"'
+                        + ' aria-label="Remove ' + CertAlert.escapeHtml(entry.dn) + '">Remove</button></td>'
+                    : (columns > 3 ? '<td></td>' : '');
+                return '<tr>'
+                    + '<td class="mono text-break">' + CertAlert.escapeHtml(entry.dn) + '</td>'
+                    + '<td>' + CertAlert.text(entry.addedBy) + '</td>'
+                    + '<td class="mono">' + CertAlert.escapeHtml(moment(entry.addedAt)) + '</td>'
+                    + remove
+                    + '</tr>';
+            }).join(''));
+        }
+        $('#allowed-dns-empty, #allowed-dns-empty-banner').toggleClass('d-none', !view.empty);
+        $('#allowed-dns-outside').text(view.empty
+            ? 'All ' + plural(view.outsideServers, 'server', 'servers') + ' and '
+                + plural(view.outsidePeople, 'person', 'people') + ' are outside the list.'
+            : plural(view.outsideServers, 'server', 'servers') + ' and '
+                + plural(view.outsidePeople, 'person', 'people')
+                + ' are outside these base DNs, so nobody is told about their certificates.');
+
+        $body.find('.allowed-dn-remove').on('click', function () {
+            removeAllowedDn($(this).data('id'), view.entries.length === 1);
+        });
+    }
+
+    function loadAllowedDns() {
+        if ($('#allowed-dns').length === 0) {
+            return $.Deferred().resolve().promise();
+        }
+        return $.getJSON('/api/v1/notifications/allowed-dns')
+            .done(showAllowedDns)
+            .fail(function (xhr) {
+                if (CertAlert.handleUnauthorized(xhr)) {
+                    return;
+                }
+                $('#allowed-dns-body').html('<tr><td colspan="' + $('#allowed-dns thead th').length
+                    + '" class="text-secondary">Could not load the allowed base DNs.</td></tr>');
+            });
+    }
+
+    /** What went wrong, in the server's words where it said any: a 400 says what is wrong with the DN. */
+    function refusal(xhr, fallback) {
+        var detail = xhr.responseJSON && (xhr.responseJSON.detail || xhr.responseJSON.title);
+        if (xhr.status === 403 && !detail) {
+            return 'Only an administrator can change this.';
+        }
+        return detail || fallback;
+    }
+
+    function addAllowedDn(event) {
+        event.preventDefault();
+        var $input = $('#allowed-dn-input');
+        var dn = $.trim($input.val());
+        if (!dn) {
+            allowedStatus('Type a base DN to add, for example ou=servers,dc=example,dc=gov.', true);
+            $input.attr('aria-invalid', 'true').trigger('focus');
+            return;
+        }
+        var $button = $('#allowed-dn-add').prop('disabled', true);
+        $.ajax({
+            url: '/api/v1/notifications/allowed-dns',
+            type: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify({dn: dn})
+        })
+            .done(function (entry) {
+                $input.val('').removeAttr('aria-invalid');
+                loadAllowedDns().done(function () {
+                    allowedStatus('Added ' + entry.dn + '. Entries under it are notified about from now on.');
+                });
+            })
+            .fail(function (xhr) {
+                if (xhr.status === 401) {
+                    CertAlert.handleUnauthorized(xhr);
+                    return;
+                }
+                $input.attr('aria-invalid', 'true').trigger('focus');
+                allowedStatus(refusal(xhr, 'Could not add that base DN.'), true);
+            })
+            .always(function () {
+                $button.prop('disabled', false);
+            });
+    }
+
+    function removeAllowedDn(id, last) {
+        // The last one is the one that stops everything, so it is asked about first.
+        if (last && !window.confirm('This is the last allowed base DN. Without it no notifications are sent '
+                + 'to anybody. Remove it?')) {
+            return;
+        }
+        $.ajax({url: '/api/v1/notifications/allowed-dns/' + encodeURIComponent(id), type: 'DELETE'})
+            .done(function () {
+                loadAllowedDns().done(function () {
+                    allowedStatus(last
+                        ? 'Removed. Nothing is on the list now, so no notifications are sent to anybody.'
+                        : 'Removed. Entries only under that base DN are no longer notified about.');
+                    $('#allowed-dns').trigger('focus');
+                });
+            })
+            .fail(function (xhr) {
+                if (xhr.status === 401) {
+                    CertAlert.handleUnauthorized(xhr);
+                    return;
+                }
+                allowedStatus(refusal(xhr, 'Could not remove that base DN.'), true);
+            });
+    }
+
+    /**
      * What a dry run built. The plain-text half is shown because it is the one somebody can
      * read at a glance and check the wording of; the HTML is what most clients will render,
      * so it is offered beside it rather than instead.
@@ -257,7 +389,10 @@
             return;
         }
         loadSettings();
+        loadAllowedDns();
         loadPage(0);
+
+        $('#allowed-dn-form').on('submit', addAllowedDn);
 
         $('#notification-lead-save').on('click', saveSettings);
         $('#notification-lead-days').on('keydown', function (event) {
@@ -287,7 +422,11 @@
                     $('#notifications-digest-status').text(
                         result.certificates + ' expiring, ' + result.peopleTold + ' would be told, '
                         + result.emailsSent + ' email(s) would be sent'
-                        + (result.emailsSent && !result.emailEnabled ? ' — once email is switched on' : ''));
+                        + (result.emailsSent && !result.emailEnabled ? ' — once email is switched on' : '')
+                        + (result.outsideAllowedDns
+                            ? '; ' + plural(result.outsideAllowedDns, 'entry', 'entries')
+                                + ' outside the allowed base DNs left out'
+                            : ''));
                     showDryRun(result);
                 })
                 .fail(function (xhr) {

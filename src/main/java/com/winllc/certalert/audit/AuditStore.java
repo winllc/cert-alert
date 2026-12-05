@@ -97,9 +97,13 @@ public class AuditStore {
      * below the last one handed over), so events appended meanwhile shift nothing, and no batch
      * counts the matches.
      *
+     * <p>Each batch is read in a short transaction of its own, and handed over outside it: the
+     * consumer is an export writing to a client that may be slow or stalled, and a transaction
+     * held open for the whole download would hold a pooled connection, and PostgreSQL's cleanup
+     * of dead rows, for as long as that took.
+     *
      * @return how many were handed over
      */
-    @Transactional(readOnly = true)
     public int forEach(AuditQuery query, long upToSeq, int limit, Consumer<AuditEvent> consumer) {
         int handed = 0;
         long below = upToSeq + 1;
@@ -114,7 +118,6 @@ public class AuditStore {
                 consumer.accept(event);
                 handed++;
             }
-            batch.forEach(entityManager::detach);
             if (batch.size() < size) {
                 break;
             }

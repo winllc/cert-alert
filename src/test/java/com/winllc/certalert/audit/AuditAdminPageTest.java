@@ -167,6 +167,32 @@ class AuditAdminPageTest {
         assertThat(store.after(head, 10).getFirst().line()).contains("\"intact\":true", "\"outcome\":\"success\"");
     }
 
+    /** A full scan of the trail at a time: another press while one runs is turned away. */
+    @Test
+    void oneVerificationRunsAtATime(@Autowired com.winllc.certalert.cluster.JobLocks locks) throws Exception {
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch finish = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CompletableFuture<Boolean> elsewhere = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                locks.runExclusively(AuditAdminController.VERIFY_LOCK, () -> {
+                    running.countDown();
+                    try {
+                        finish.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+        try {
+            assertThat(running.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            mockMvc.perform(post("/api/v1/admin/audit/verify").with(admin()).with(csrf()))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("being verified already")));
+        } finally {
+            finish.countDown();
+        }
+        assertThat(elsewhere.get(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        mockMvc.perform(post("/api/v1/admin/audit/verify").with(admin()).with(csrf())).andExpect(status().isOk());
+    }
+
     @Test
     void theDeliveryPanelListsEveryOutput() throws Exception {
         mockMvc.perform(get("/api/v1/admin/audit/delivery").with(admin()))

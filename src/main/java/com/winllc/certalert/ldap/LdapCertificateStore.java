@@ -48,10 +48,7 @@ public class LdapCertificateStore {
      *     does hands back a string
      */
     public List<byte[]> read(String dn, String attribute) {
-        SearchControls controls = new SearchControls();
-        controls.setSearchScope(SearchControls.OBJECT_SCOPE);
-        controls.setReturningAttributes(new String[] {requested(attribute)});
-        controls.setCountLimit(1);
+        SearchControls controls = OneEntry.controls(new String[] {requested(attribute)});
 
         List<List<byte[]>> found = template.search(dn, "(objectClass=*)", controls,
                 (ContextMapper<List<byte[]>>) ctx -> {

@@ -17,9 +17,10 @@ import org.springframework.stereotype.Component;
  * license is not in full effect, the channel stands aside and the other channels still
  * deliver.
  *
- * <p>The message is queued in the {@link MailOutbox}, in the transaction of the sweep that
- * raised the alert, and sent once that commits: an alert is "sent" here when it is safely
- * queued, and a mail server that is down delays it rather than losing it.
+ * <p>The message is queued in the {@link MailOutbox} once the sweep that raised the alert has
+ * committed, in a transaction of its own, and sent once that commits: an alert is "sent"
+ * here when it is safely queued, and a mail server that is down delays it rather than losing
+ * it.
  */
 @Component
 @ConditionalOnProperty(prefix = "cert-alert.alerts.email", name = "enabled", havingValue = "true")

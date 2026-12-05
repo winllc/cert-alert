@@ -320,6 +320,22 @@ class MailOutboxTest {
         assertThat(mailSender.askedInsideATransaction).isFalse();
     }
 
+    /**
+     * After an outage the backlog is sent a batch per pass, not in one pass that holds the
+     * lock - and a round-up waiting to send its own messages - for as long as it takes.
+     */
+    @Test
+    void onePassSendsOneBatch() {
+        for (int i = 0; i < MailOutbox.BATCH + 10; i++) {
+            outbox.queue(new OutboundEmail(OutboundEmail.Kind.ALERT, "cert-alert@example.gov",
+                    List.of("backlog" + i + "@example.gov"), "Backlog " + i, "Waiting", null, null, null, Instant.now()));
+        }
+
+        assertThat(outbox.deliverDue()).isEqualTo(MailOutbox.BATCH);
+        assertThat(outbox.pending()).isEqualTo(10);
+        assertThat(outbox.deliverDue()).isEqualTo(10);
+    }
+
     @Test
     void retriesBackOffUpToACeiling() {
         Duration initial = Duration.ofMinutes(1);

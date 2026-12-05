@@ -134,11 +134,13 @@ try {
     }
   }
 
-  // The Post-quantum page with what it folds away opened: the filters, the sources and the
-  // policy form, which axe cannot see while they are collapsed.
+  // The Post-quantum page with what it folds away opened: the filters, the sources, the
+  // policy form and - last, as another click would close it - the inventory's export menu with
+  // its PDF report, which axe cannot see while they are collapsed.
   await page.goto(base + '/pqc', { waitUntil: 'domcontentloaded' });
   await settle(page);
-  for (const selector of ['#pqc-filters-toggle', 'button[aria-controls="pqc-sources"]', 'button[aria-controls="pqc-policy-panel"]']) {
+  for (const selector of ['#pqc-filters-toggle', 'button[aria-controls="pqc-sources"]', 'button[aria-controls="pqc-policy-panel"]',
+    '#pqc-export-toggle']) {
     const toggle = await page.$(selector);
     if (toggle) {
       await toggle.click();

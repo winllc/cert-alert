@@ -1,15 +1,15 @@
 package com.winllc.certalert.web;
 
+import com.winllc.certalert.RecentlySeen;
 import com.winllc.certalert.audit.AuditLog;
 import com.winllc.certalert.audit.AuditRecord;
 import com.winllc.certalert.security.ConsentBanner;
 import com.winllc.certalert.security.ConsentFilter;
+import com.winllc.certalert.security.EnsSecurityProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -24,23 +24,35 @@ import org.springframework.web.server.ResponseStatusException;
 @Controller
 public class ConsentController {
 
-    /** Acknowledgments one client address may make in {@link #WINDOW}; beyond that, 429. */
+    /**
+     * Acknowledgments one client address may make in {@link #WINDOW} unless
+     * {@code ENS_CONSENT_BANNER_PER_ADDRESS} says otherwise; beyond that, 429.
+     */
     public static final int PER_ADDRESS = 10;
+
+    /** How many addresses' windows are kept; past that, the least recently used are forgotten. */
+    static final int ADDRESSES_KEPT = 10_000;
 
     static final Duration WINDOW = Duration.ofMinutes(1);
 
     private final ConsentBanner banner;
     private final AuditLog audit;
     private final Clock clock;
+    private final int perAddress;
 
     private record Window(Instant start, int count) {}
 
-    private final Map<String, Window> recent = new ConcurrentHashMap<>();
+    /**
+     * Each address's window. Bounded by forgetting the least recently used: emptying it when
+     * full, as it once did, let anybody posting from enough addresses reset every window.
+     */
+    private final RecentlySeen<String, Window> recent = new RecentlySeen<>(ADDRESSES_KEPT);
 
-    public ConsentController(ConsentBanner banner, AuditLog audit, Clock clock) {
+    public ConsentController(ConsentBanner banner, AuditLog audit, Clock clock, EnsSecurityProperties properties) {
         this.banner = banner;
         this.audit = audit;
         this.clock = clock;
+        this.perAddress = properties.getConsentBanner().getPerAddress();
     }
 
     @GetMapping(ConsentFilter.PATH)
@@ -59,7 +71,8 @@ public class ConsentController {
      * <p>Recorded before the session is marked, and in the audit log's strict mode: an
      * acknowledgment that cannot be audited is not one. Anybody may post here, so a session
      * that has already agreed is not recorded again, and one client address may agree only
-     * {@link #PER_ADDRESS} times a minute: beyond that it is refused, not left unrecorded.
+     * {@code ENS_CONSENT_BANNER_PER_ADDRESS} times a minute: beyond that it is refused, not left
+     * unrecorded.
      */
     @PostMapping(ConsentFilter.PATH)
     public String acknowledge(HttpServletRequest request) {
@@ -77,13 +90,10 @@ public class ConsentController {
 
     private boolean withinLimit(String address) {
         Instant now = Instant.now(clock);
-        if (recent.size() > 10_000) {
-            recent.clear();
-        }
         Window window = recent.compute(address == null ? "" : address, (key, held) ->
                 held == null || !now.isBefore(held.start().plus(WINDOW))
                         ? new Window(now, 1)
                         : new Window(held.start(), held.count() + 1));
-        return window.count() <= PER_ADDRESS;
+        return window.count() <= perAddress;
     }
 }

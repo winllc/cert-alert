@@ -35,6 +35,8 @@ data:
   CERT_ALERT_DB_NAME: {{ $v.database.name | quote }}
   CERT_ALERT_DB_USER: {{ $v.database.username | quote }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_DB_POOL_SIZE" "value" $v.database.poolSize) }}
+  {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_DB_CONNECTION_TIMEOUT_MS" "value" $v.database.connectionTimeoutMs) }}
+  {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_DB_LEAK_DETECTION_MS" "value" $v.database.leakDetectionMs) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_SCHEDULER_THREADS" "value" $v.schedulerThreads) }}
   # Directory.
   CERT_ALERT_LDAP_URL: {{ required "ldap.url is required: the directory to read, e.g. ldaps://directory.example.gov:636" $v.ldap.url | quote }}
@@ -127,6 +129,10 @@ data:
   {{- include "cert-alert.envLine" (dict "name" "SPRING_MAIL_USERNAME" "value" $v.mail.username) }}
   {{- include "cert-alert.envLine" (dict "name" "SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH" "value" $v.mail.smtpAuth) }}
   {{- include "cert-alert.envLine" (dict "name" "SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE" "value" $v.mail.starttls) }}
+  {{- /* One variable per base DN: a DN holds commas, so they cannot share one. */}}
+  {{- range $i, $dn := $v.notifications.allowedBaseDns }}
+  CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_{{ $i }}: {{ $dn | quote }}
+  {{- end }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_NOTIFICATIONS_EMAIL_ENABLED" "value" $v.notifications.email.enabled) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_NOTIFICATIONS_EMAIL_FROM" "value" $v.notifications.email.from) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_EMAIL_DRY_RUN" "value" $v.notifications.email.dryRun) }}
@@ -148,6 +154,12 @@ data:
   ENS_CONSENT_BANNER_ENABLED: {{ $v.consentBanner.enabled | quote }}
   {{- include "cert-alert.envLine" (dict "name" "ENS_CONSENT_BANNER_TITLE" "value" $v.consentBanner.title) }}
   {{- include "cert-alert.envLine" (dict "name" "ENS_CONSENT_BANNER_TEXT" "value" $v.consentBanner.text) }}
+  {{- if $v.consentBanner.perAddress }}
+  ENS_CONSENT_BANNER_PER_ADDRESS: {{ $v.consentBanner.perAddress | toString | quote }}
+  {{- else if and (or $v.ingress.enabled $v.route.enabled) (not $v.x509.trustedProxies) }}
+  # Every browser reaches the application from the ingress controller's address.
+  ENS_CONSENT_BANNER_PER_ADDRESS: "600"
+  {{- end }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_BANNER_ENABLED" "value" $v.banner.enabled) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_BANNER_TEXT" "value" $v.banner.text) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_BANNER_TEXT_COLOR" "value" $v.banner.textColor) }}

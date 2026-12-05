@@ -74,9 +74,10 @@ public class WebhookNotifications implements AlertNotifier {
         return active;
     }
 
-    /** Forgets whether an endpoint is enabled, after one is added or changed. */
+    /** Forgets whether an endpoint is enabled, and which, after one is added or changed. */
     void endpointsChanged() {
         activeCheckedAt = Instant.EPOCH;
+        publisher.endpointsChanged();
     }
 
     @Override

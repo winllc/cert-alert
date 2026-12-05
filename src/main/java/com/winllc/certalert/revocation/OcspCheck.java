@@ -61,11 +61,34 @@ final class OcspCheck {
             Date at) {
         byte[] answer;
         try {
-            answer = fetcher.post(
-                    responder, "application/ocsp-request", request(leaf, issuer), "application/ocsp-response");
+            answer = send(fetcher, leaf, issuer, responder);
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
-            return RevocationChecker.Outcome.unknown("OCSP could not be asked: " + describe(e));
+            return couldNotAsk(e);
         }
+        return judge(answer, leaf, issuer, responder, where, at);
+    }
+
+    /**
+     * The asking alone: the request built and posted, and the responder's bytes back.
+     *
+     * @throws IOException where the responder could not be reached or did not answer
+     * @throws GeneralSecurityException where the request could not be built, which is
+     *     nothing to do with the responder
+     */
+    static byte[] send(RevocationFetcher fetcher, X509Certificate leaf, X509Certificate issuer, String responder)
+            throws IOException, GeneralSecurityException {
+        return fetcher.post(
+                responder, "application/ocsp-request", request(leaf, issuer), "application/ocsp-response");
+    }
+
+    /** Why there is no answer, where the question could not be put. */
+    static RevocationChecker.Outcome couldNotAsk(Exception e) {
+        return RevocationChecker.Outcome.unknown("OCSP could not be asked: " + describe(e));
+    }
+
+    /** The answer checked, by the platform's path validator. */
+    static RevocationChecker.Outcome judge(
+            byte[] answer, X509Certificate leaf, X509Certificate issuer, String responder, String where, Date at) {
         try {
             CertPathValidator validator = CertPathValidator.getInstance("PKIX");
             PKIXRevocationChecker checker = (PKIXRevocationChecker) validator.getRevocationChecker();

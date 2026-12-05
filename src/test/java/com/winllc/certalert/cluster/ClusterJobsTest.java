@@ -188,6 +188,120 @@ class ClusterJobsTest {
         assertThat(run.getError()).contains("stopped");
     }
 
+    /**
+     * A run waiting behind two long ones is still this replica's: housekeeping must not mark
+     * it failed while it waits, and one that has been marked failed must not then run.
+     */
+    @Test
+    void aRunWaitingForAWorkerIsNotFailedAndAFailedOneDoesNotRun() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch bothBusy = new CountDownLatch(2);
+        java.util.concurrent.atomic.AtomicInteger lateRuns = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            for (int i = 0; i < 2; i++) {
+                jobRuns.submit("long job", step -> {
+                    bothBusy.countDown();
+                    await(release);
+                    return java.util.Map.of();
+                });
+            }
+            assertThat(bothBusy.await(10, TimeUnit.SECONDS)).isTrue();
+            String waitingId = jobRuns.submit("waiting job", step -> java.util.Map.of()).id();
+            String failedId = jobRuns.submit("late job", step -> {
+                lateRuns.incrementAndGet();
+                return java.util.Map.of();
+            }).id();
+
+            // Long enough ago that, unbeaten, both would count as abandoned.
+            org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+            Instant longAgo = Instant.now().minus(Duration.ofHours(1));
+            jdbc.update("UPDATE job_run SET heartbeat_at = ? WHERE id = ?", java.sql.Timestamp.from(longAgo), waitingId);
+            jobRuns.housekeeping();
+            assertThat(runs.findById(waitingId).orElseThrow().getState()).isEqualTo(JobRun.State.QUEUED);
+
+            // As another replica's housekeeping would leave it had this one stopped beating.
+            jdbc.update("UPDATE job_run SET state = 'FAILED' WHERE id = ?", failedId);
+            release.countDown();
+            awaitFinished(waitingId);
+            Thread.sleep(200);
+            assertThat(runs.findById(failedId).orElseThrow().getState()).isEqualTo(JobRun.State.FAILED);
+            assertThat(lateRuns).hasValue(0);
+        } finally {
+            release.countDown();
+        }
+    }
+
+    /** A run whose record could not be written gives its place in the queue back. */
+    @Test
+    void aRunThatCouldNotBeRecordedDoesNotKeepItsPlaceInTheQueue() {
+        // Longer than the column, so every insert is refused.
+        String tooLong = "x".repeat(200);
+        for (int i = 0; i < 30; i++) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> jobRuns.submit(tooLong, step -> java.util.Map.of()))
+                    .isNotInstanceOf(java.util.concurrent.RejectedExecutionException.class);
+        }
+        String id = jobRuns.submit("after the failures", step -> java.util.Map.of()).id();
+        awaitFinished(id);
+        assertThat(runs.findById(id).orElseThrow().getState()).isEqualTo(JobRun.State.SUCCEEDED);
+    }
+
+    /**
+     * A renewal the database refuses - another replica has the lock now - stops the job at
+     * its next page, rather than letting it carry on alongside the other run.
+     */
+    @Test
+    void aJobWhoseLockIsLostIsToldSo() {
+        ClusterProperties shortLived = new ClusterProperties();
+        shortLived.setLockAtMostFor(Duration.ofSeconds(2));
+        JobLocks quick = new JobLocks(dataSource, shortLived, Duration.ofSeconds(1));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        try {
+            java.util.concurrent.atomic.AtomicReference<RuntimeException> stopped = new java.util.concurrent.atomic.AtomicReference<>();
+            boolean ran = quick.runExclusively("test-lost-lock", () -> {
+                JobLocks.ensureHeld();
+                jdbc.update("UPDATE shedlock SET locked_by = 'another replica' WHERE name = 'test-lost-lock'");
+                Instant deadline = Instant.now().plusSeconds(10);
+                while (Instant.now().isBefore(deadline)) {
+                    try {
+                        JobLocks.ensureHeld();
+                        Thread.sleep(50);
+                    } catch (JobLocks.LockLostException e) {
+                        stopped.set(e);
+                        return;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            });
+            assertThat(ran).isTrue();
+            assertThat(stopped.get()).isNotNull().hasMessageContaining("test-lost-lock");
+            // Not released: it is the other replica's now.
+            assertThat(jdbc.queryForObject("SELECT locked_by FROM shedlock WHERE name = 'test-lost-lock'", String.class))
+                    .isEqualTo("another replica");
+            // Nothing held, nothing to lose.
+            JobLocks.ensureHeld();
+        } finally {
+            jdbc.update("DELETE FROM shedlock WHERE name = 'test-lost-lock'");
+            quick.stop();
+        }
+    }
+
+    private void awaitFinished(String id) {
+        Instant deadline = Instant.now().plusSeconds(30);
+        while (runs.findById(id).map(run -> !run.getState().finished()).orElse(true)) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("The run " + id + " did not finish");
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     @Test
     void scheduledJobsShareMoreThanOneThread() {
         // One thread would let a long sweep hold up the outboxes, the audit flush and the rest.

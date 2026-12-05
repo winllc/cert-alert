@@ -679,6 +679,20 @@
             "null"
           ]
         },
+        "connectionTimeoutMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 250
+        },
+        "leakDetectionMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
         "embedded": {
           "type": "object",
           "properties": {
@@ -793,6 +807,14 @@
     "notifications": {
       "type": "object",
       "properties": {
+        "allowedBaseDns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
         "email": {
           "type": "object",
           "properties": {

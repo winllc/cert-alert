@@ -2,10 +2,14 @@ package com.winllc.certalert.export;
 
 import com.winllc.certalert.api.ApiTokenAuthentication;
 import com.winllc.certalert.audit.AuditContext;
+import com.winllc.certalert.cluster.JobRunController;
+import com.winllc.certalert.cluster.JobRunView;
+import com.winllc.certalert.cluster.JobRuns;
 import com.winllc.certalert.security.SignedInDirectoryUser;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,9 +31,11 @@ public class ScheduledReportController {
     public static final String PATH = "/api/v1/admin/reports";
 
     private final ScheduledReports reports;
+    private final JobRuns runs;
 
-    public ScheduledReportController(ScheduledReports reports) {
+    public ScheduledReportController(ScheduledReports reports, JobRuns runs) {
         this.reports = reports;
+        this.runs = runs;
     }
 
     public record ReportRow(
@@ -78,12 +84,27 @@ public class ScheduledReportController {
         return ReportRow.of(reports.enable(id, request.enabled()));
     }
 
-    /** Sends it now, outside its schedule - to check what the recipients will get. */
+    /**
+     * Sends it now, outside its schedule - to check what the recipients will get.
+     *
+     * <p>In the background, as a run to ask after, like every job started by hand: building
+     * the file reads up to {@code report-max-rows} rows and holds up to 15 MB. Under the
+     * report's own lock, so a second press while it is being sent, by hand or by the
+     * schedule, does nothing rather than sending it twice. A send that fails - a recipient
+     * outside the allowed domains, an owner who is no longer an administrator, a file too
+     * large - fails the run, with the reason the report row records.
+     */
     @PostMapping(PATH + "/{id}/send")
-    public ReportRow sendNow(@PathVariable Long id, Authentication authentication) {
+    public ResponseEntity<JobRunView> sendNow(@PathVariable Long id, Authentication authentication) {
         requireAdministrator(authentication);
-        reports.send(id);
-        return ReportRow.of(reports.find(id));
+        reports.find(id);
+        return JobRunController.accepted(runs, "scheduled report", step ->
+                step.exclusive(ScheduledReports.lockFor(id), "scheduled report", () -> {
+                    if (!reports.send(id)) {
+                        throw new IllegalStateException(reports.find(id).getLastError());
+                    }
+                    return ReportRow.of(reports.find(id));
+                }));
     }
 
     @DeleteMapping(PATH + "/{id}")

@@ -204,6 +204,10 @@ public final class RevocationFetcher {
         // The encoding adds a little to the list itself; this is a bound, not an exact size.
         options.setMaxMessageSize((int) Math.min(Integer.MAX_VALUE, maxBytes + 64 * 1024));
         options.setFollowReferrals(false);
+        // Connected to the addresses the policy checked, not to whatever the name says when
+        // the connection asks again: a name in a certificate is somebody else's, and can be
+        // pointed at loopback or a metadata address between the two lookups.
+        options.setNameResolver(new Pinned(ldapUrl.getHost(), policy.resolveChecked(ldapUrl.getHost())));
         boolean secure = "ldaps".equalsIgnoreCase(uri.getScheme());
         SocketFactory sockets = SocketFactory.getDefault();
         if (secure) {
@@ -231,6 +235,36 @@ public final class RevocationFetcher {
             throw new IOException("No certificateRevocationList at " + url);
         } catch (LDAPException e) {
             throw new IOException("Could not read " + url + ": " + e.getExceptionMessage(), e);
+        }
+    }
+
+    /** Answers for one name only, with the addresses already checked for it. */
+    private static final class Pinned extends com.unboundid.ldap.sdk.NameResolver {
+
+        private final String host;
+        private final java.net.InetAddress[] addresses;
+
+        Pinned(String host, java.net.InetAddress[] addresses) {
+            this.host = host;
+            this.addresses = addresses.clone();
+        }
+
+        @Override
+        public java.net.InetAddress getByName(String name) throws java.net.UnknownHostException {
+            return getAllByName(name)[0];
+        }
+
+        @Override
+        public java.net.InetAddress[] getAllByName(String name) throws java.net.UnknownHostException {
+            if (name == null || !name.equalsIgnoreCase(host)) {
+                throw new java.net.UnknownHostException(name + " was not checked for this fetch");
+            }
+            return addresses.clone();
+        }
+
+        @Override
+        public void toString(StringBuilder buffer) {
+            buffer.append("Pinned(").append(host).append(')');
         }
     }
 

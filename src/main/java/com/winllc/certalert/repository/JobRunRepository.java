@@ -19,6 +19,23 @@ public interface JobRunRepository extends JpaRepository<JobRun, String> {
     @Query("update JobRun r set r.heartbeatAt = :now where r.id in :ids")
     int beat(@Param("ids") Collection<String> ids, @Param("now") Instant now);
 
+    /**
+     * Moves a run from waiting to running, if it is still waiting: one already failed by
+     * housekeeping stays failed rather than coming back to life.
+     *
+     * @return 1 where it was started, 0 where it was no longer waiting
+     */
+    @Modifying
+    @Query("""
+            update JobRun r set r.state = :running, r.startedAt = :now, r.heartbeatAt = :now
+            where r.id = :id and r.state = :queued
+            """)
+    int start(
+            @Param("id") String id,
+            @Param("queued") JobRun.State queued,
+            @Param("running") JobRun.State running,
+            @Param("now") Instant now);
+
     /** Runs whose replica has stopped saying it is working on them. */
     @Modifying
     @Query("""

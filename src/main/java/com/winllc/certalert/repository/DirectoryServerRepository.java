@@ -40,6 +40,13 @@ public interface DirectoryServerRepository extends DataTablesRepository<Director
     List<Object[]> findPocsByServerIdIn(@Param("ids") Collection<Long> ids);
 
     /**
+     * These servers' DNs, as {@code [serverId, dn]}, without loading the servers: what
+     * deciding whether anybody is told about them needs.
+     */
+    @Query("select s.id, s.dn from DirectoryServer s where s.id in :ids")
+    List<Object[]> findDnsByIdIn(@Param("ids") Collection<Long> ids);
+
+    /**
      * What the next prune would delete, named well enough to audit. Read before the bulk
      * delete, because afterwards there is nothing left to name.
      */
@@ -63,10 +70,18 @@ public interface DirectoryServerRepository extends DataTablesRepository<Director
     @Query("select max(s.lastSyncedAt) from DirectoryServer s where s.lastSyncedAt < :cutoff")
     Instant findNewestSyncedBefore(@Param("cutoff") Instant cutoff);
 
-    /** Used by the prune job; the cascade takes the certificates and contacts with it. */
+    /**
+     * The prune's delete, of the entries it has just named and only those still unseen: one
+     * seen again since it was named is left where it is. The cascade takes the certificates and contacts
+     * with it.
+     */
     @Modifying
-    @Query("delete from DirectoryServer s where s.lastSyncedAt < :cutoff")
-    int deleteByLastSyncedAtBefore(@Param("cutoff") Instant cutoff);
+    @Query("delete from DirectoryServer s where s.id in :ids and s.lastSyncedAt < :cutoff")
+    int deleteUnseenIn(@Param("ids") Collection<Long> ids, @Param("cutoff") Instant cutoff);
+
+    /** Which of these are still here: after the prune's delete, those it left. */
+    @Query("select s.id from DirectoryServer s where s.id in :ids")
+    List<Long> findIdsIn(@Param("ids") Collection<Long> ids);
 
     /**
      * The certificate roll-up across every entry, as one grouped query rather than a count

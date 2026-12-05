@@ -168,7 +168,9 @@ and a CA.
 | `database.username` | `certalert` | `CERT_ALERT_DB_USER` | |
 | `database.password` | `""` | `CERT_ALERT_DB_PASSWORD` | Or `existingSecret` + `existingSecretKey` (`db-password`). Embedded with neither: generated once, kept across upgrades |
 | `database.params` | `""` | | Appended to the JDBC URL, e.g. `sslmode=verify-full` |
-| `database.poolSize` | `null` | `CERT_ALERT_DB_POOL_SIZE` | |
+| `database.poolSize` | `null` | `CERT_ALERT_DB_POOL_SIZE` | Connections per replica (10). For a busy replica, `schedulerThreads` plus ten or so; times `replicaCount`, under the database's `max_connections` |
+| `database.connectionTimeoutMs` | `null` | `CERT_ALERT_DB_CONNECTION_TIMEOUT_MS` | How long a request waits for a connection (10000) |
+| `database.leakDetectionMs` | `null` | `CERT_ALERT_DB_LEAK_DETECTION_MS` | Log where a connection held this long was taken (0, off) |
 | `database.embedded.enabled` | `false` | | **Evaluation only, no backups**: one PostgreSQL pod with a PVC |
 | `database.embedded.image.*` | `docker.io/library/postgres:17.11-alpine` | | The release bundle's PostgreSQL |
 | `database.embedded.persistence.*` | `8Gi`, `ReadWriteOnce` | | `size`, `storageClass`, `accessModes` |
@@ -181,6 +183,7 @@ and a CA.
 | `mail.host` / `.port` / `.username` | `""` / `null` / `""` | `SPRING_MAIL_HOST` / `_PORT` / `_USERNAME` |
 | `mail.password` | `""` | `SPRING_MAIL_PASSWORD` (or `existingSecret` + `existingSecretKey`, `mail-password`) |
 | `mail.smtpAuth` / `mail.starttls` | `null` | `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` / `..._STARTTLS_ENABLE` |
+| `notifications.allowedBaseDns` | `[]` | `CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0`, `_1`, ...: starts the allowed base DN list when it is empty. **Nothing is notified while the list is empty.** |
 | `notifications.email.enabled` / `.from` / `.dryRun` | `null` / `""` / `null` | `CERT_ALERT_NOTIFICATIONS_EMAIL_ENABLED` / `_FROM`, `CERT_ALERT_EMAIL_DRY_RUN` |
 | `notifications.email.templatesConfigMap` | `""` | A ConfigMap of `expiring-user.html`/`.txt`, `expiring-server.html`/`.txt`; sets `CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY` |
 | `alerts.email.enabled` / `.from` / `.to` | `null` / `""` / `[]` | `CERT_ALERT_ALERTS_EMAIL_ENABLED` / `_FROM` / `_TO` |

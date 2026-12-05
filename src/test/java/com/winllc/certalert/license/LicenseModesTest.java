@@ -227,6 +227,13 @@ class LicenseModesTest {
             mockMvc.perform(get("/api/v1/changelog").with(reader()))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.feature").value("changelog-sync"));
+            // The post-quantum report and its exports are risk analysis.
+            for (String export : new String[] {
+                "/api/v1/pqc/export/certificates", "/api/v1/pqc/export/entities", "/api/v1/pqc/export/report"}) {
+                mockMvc.perform(post(export).with(reader()).with(csrf()))
+                        .andExpect(status().isForbidden())
+                        .andExpect(jsonPath("$.feature").value("risky-names"));
+            }
         }
 
         @Test

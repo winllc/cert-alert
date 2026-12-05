@@ -29,7 +29,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiresFeature("risky-names")
 public class PqcDataTablesController {
 
-    private static final int MAX_LENGTH_FLOOR = 1;
+    /** The drill-down table's columns (pqc.js); the holder and the reason are worked out, not stored. */
+    static final Map<String, String> COLUMNS = Map.of(
+            "subjectDn", "subjectDn",
+            "pqcReadiness", "pqcReadiness",
+            "pqcKey", "pqcKey",
+            "pqcSignature", "pqcSignature",
+            "pqcMigrateBy", "pqcMigrateBy",
+            "notAfter", "notAfter");
 
     private final PqcReportRepository certificates;
     private final CertificateInventory inventory;
@@ -90,21 +97,8 @@ public class PqcDataTablesController {
 
     @PostMapping("/api/v1/datatables/pqc/certificates")
     public DataTablesOutput<Row> certificates(@Valid @RequestBody DataTablesInput input, CertificateFilter filter) {
-        Integer length = input.getLength();
-        if (length == null || length < MAX_LENGTH_FLOOR) {
-            throw new IllegalArgumentException("A table page has to ask for at least one row");
-        }
-        if (length > apiProperties.getMaxPageSize()) {
-            input.setLength(apiProperties.getMaxPageSize());
-        }
-        Map<String, ?> panes = input.getSearchPanes();
-        if (panes != null && !panes.isEmpty()) {
-            throw new IllegalArgumentException("SearchPanes are not supported");
-        }
-        DataTablesOutput<Row> output = certificates.findAll(input, inventory.specificationFor(filter), null, Row::of);
-        if (output.getError() != null) {
-            throw new IllegalStateException("The table could not be read: " + output.getError());
-        }
-        return output;
+        com.winllc.certalert.web.DataTablesRequests.bounded(input, apiProperties.getMaxPageSize(), COLUMNS);
+        return com.winllc.certalert.web.DataTablesRequests.checked(
+                certificates.findAll(input, inventory.specificationFor(filter), null, Row::of));
     }
 }

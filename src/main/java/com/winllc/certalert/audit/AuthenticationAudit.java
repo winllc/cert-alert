@@ -37,7 +37,8 @@ import org.springframework.stereotype.Component;
  * certificate subject a minute, with a count, through {@link AccessDenials}' sibling below.
  *
  * <p>A client certificate is checked on every request, but recorded as a sign-in once per
- * session (see {@link #alreadySignedIn}).
+ * session (see {@link #alreadySignedIn}), and without a session at most once a minute per
+ * person and address ({@link #CERTIFICATE_SIGN_IN_WINDOW}).
  *
  * <p>A certificate the directory does publish but that has been revoked, or is out of date,
  * is refused the same way and recorded with that as its reason and the certificate's
@@ -48,6 +49,7 @@ import org.springframework.stereotype.Component;
 public class AuthenticationAudit {
 
     private final AuditLog audit;
+    private final java.time.Clock clock;
     private final FailureCollapser certificateFailures;
     private final org.springframework.beans.factory.ObjectProvider<EnsMetrics> metrics;
 
@@ -56,6 +58,7 @@ public class AuthenticationAudit {
             java.time.Clock clock,
             org.springframework.beans.factory.ObjectProvider<EnsMetrics> metrics) {
         this.audit = audit;
+        this.clock = clock;
         this.certificateFailures = new FailureCollapser(audit, clock);
         this.metrics = metrics;
     }
@@ -76,6 +79,18 @@ public class AuthenticationAudit {
         if (alreadySignedIn(authentication)) {
             return;
         }
+        HttpServletRequest request = AuditContext.request();
+        String certificateFrom = "x509".equals(methodOf(authentication)) ? certificateKey(authentication) : null;
+        if (certificateFrom != null && request != null && request.getSession(false) == null
+                && recentlyRecorded(certificateFrom)) {
+            // Recorded if this request goes on to make a session, when that is taken on.
+            request.setAttribute(PENDING_SIGN_IN, (Runnable) () -> record(authentication, certificateFrom));
+            return;
+        }
+        record(authentication, certificateFrom);
+    }
+
+    private void record(Authentication authentication, String certificateFrom) {
         count(methodOf(authentication), true);
         AuditRecord record = AuditRecord.of(AuditRecord.Category.AUTHENTICATION, "auth.login")
                 .actor(AuditContext.actorOf(authentication))
@@ -85,6 +100,41 @@ public class AuthenticationAudit {
         } catch (RuntimeException e) {
             throw new InternalAuthenticationServiceException("The sign-in could not be audited", e);
         }
+        if (certificateFrom != null) {
+            certificateSignIns.compute(certificateFrom, (key, held) -> java.time.Instant.now(clock));
+        }
+    }
+
+    /**
+     * A certificate signs in on every request it comes with. Where the request has a session,
+     * that records it once ({@link #alreadySignedIn}); one with none - a script calling the API
+     * with a certificate and no cookie - was recorded as a sign-in on every request, each one a
+     * write through the audit chain's lock. So without a session a certificate sign-in is
+     * recorded at most once a minute for one person from one address. A request among those
+     * that makes a session is recorded as it is taken on ({@link #PENDING_SIGN_IN}), so every
+     * session's sign-in is recorded still.
+     */
+    static final java.time.Duration CERTIFICATE_SIGN_IN_WINDOW = java.time.Duration.ofMinutes(1);
+
+    /**
+     * A request attribute: the recording of a certificate sign-in passed over for having no
+     * session, run by the session policy if the request makes one and takes it on.
+     */
+    public static final String PENDING_SIGN_IN = AuthenticationAudit.class.getName() + ".pendingSignIn";
+
+    private final com.winllc.certalert.RecentlySeen<String, java.time.Instant> certificateSignIns =
+            new com.winllc.certalert.RecentlySeen<>(NAMES_KEPT);
+
+    private boolean recentlyRecorded(String key) {
+        java.time.Instant last = certificateSignIns.get(key);
+        return last != null && java.time.Instant.now(clock).isBefore(last.plus(CERTIFICATE_SIGN_IN_WINDOW));
+    }
+
+    /** One person from one address. */
+    private static String certificateKey(Authentication authentication) {
+        HttpServletRequest request = AuditContext.request();
+        return String.valueOf(authentication.getName()).toLowerCase(Locale.ROOT) + "|"
+                + (request == null ? "" : request.getRemoteAddr());
     }
 
     @EventListener
@@ -128,8 +178,16 @@ public class AuthenticationAudit {
 
     private static final java.time.Duration FAILURE_WINDOW = java.time.Duration.ofMinutes(15);
 
-    private final java.util.Map<String, java.util.Deque<java.time.Instant>> failures =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    /** How many names' failures are kept; past that, the least recently failing are forgotten. */
+    static final int NAMES_KEPT = 10_000;
+
+    /**
+     * Each name's recent failures. Bounded by forgetting the least recently failing: emptying
+     * it when full, as it once did, let anybody spraying enough other names reset the count
+     * for the account they were actually trying.
+     */
+    private final com.winllc.certalert.RecentlySeen<String, java.util.Deque<java.time.Instant>> failures =
+            new com.winllc.certalert.RecentlySeen<>(NAMES_KEPT);
 
     private int recentFailures(String name) {
         // A single sign-on refused before anybody was named attempts no name; those are not
@@ -138,16 +196,17 @@ public class AuthenticationAudit {
             return 0;
         }
         java.time.Instant now = java.time.Instant.now();
-        java.util.Deque<java.time.Instant> times = failures.computeIfAbsent(
-                name.toLowerCase(Locale.ROOT), k -> new java.util.concurrent.ConcurrentLinkedDeque<>());
-        times.addLast(now);
-        while (!times.isEmpty() && times.peekFirst().isBefore(now.minus(FAILURE_WINDOW))) {
-            times.pollFirst();
-        }
-        if (failures.size() > 10_000) {
-            failures.clear();
-        }
-        return times.size();
+        int[] count = new int[1];
+        failures.compute(name.toLowerCase(Locale.ROOT), (key, held) -> {
+            java.util.Deque<java.time.Instant> recent = held == null ? new java.util.ArrayDeque<>() : held;
+            recent.addLast(now);
+            while (!recent.isEmpty() && recent.peekFirst().isBefore(now.minus(FAILURE_WINDOW))) {
+                recent.pollFirst();
+            }
+            count[0] = recent.size();
+            return recent;
+        });
+        return count[0];
     }
 
     /**

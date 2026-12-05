@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +32,14 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>What cannot be resolved to a person is still a recipient, as an address. A server
  * whose only contact is a distribution list nobody has claimed can be written to; it just
  * has nobody to show a notification to when they sign in.
+ *
+ * <p>All of that applies only to an entry under one of the allowed base DNs (see
+ * {@link AllowedBaseDnService}). The question is asked of the entry the certificate belongs
+ * to, never of the people being told: an allowed server's contacts are all told, wherever
+ * their own entries are and whether they have one at all, and nobody is told about a server
+ * or a person outside the list. With nothing on the list nobody is told about anything. This
+ * is the one place every notification - the round-up, an alert, a revocation, a preview -
+ * asks who to tell, which is why the rule is kept here and nowhere else.
  */
 @Component
 public class NotificationRecipients {
@@ -42,16 +51,19 @@ public class NotificationRecipients {
     private final DirectoryServerRepository serverRepository;
     private final ServerContactRepository contactRepository;
     private final ProjectRepository projectRepository;
+    private final AllowedBaseDnService allowed;
 
     public NotificationRecipients(
             DirectoryUserRepository userRepository,
             DirectoryServerRepository serverRepository,
             ServerContactRepository contactRepository,
-            ProjectRepository projectRepository) {
+            ProjectRepository projectRepository,
+            AllowedBaseDnService allowed) {
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
         this.contactRepository = contactRepository;
         this.projectRepository = projectRepository;
+        this.allowed = allowed;
     }
 
     /**
@@ -63,12 +75,43 @@ public class NotificationRecipients {
      */
     public record Recipient(Long userId, String address, String name) {}
 
+    /**
+     * The allowed base DNs as they stand now, for a caller about to ask about many entries:
+     * a round-up reads the list once and passes it to every question it asks.
+     */
+    public AllowedBaseDnService.Scope scope() {
+        return allowed.scope();
+    }
+
+    /** Who to tell about a person's own certificate: the person, where they are allowed. */
     @Transactional(readOnly = true)
     public List<Recipient> forUser(Long userId) {
+        return forUser(userId, allowed.scope());
+    }
+
+    /** {@link #forUser(Long)} against a list already read. */
+    @Transactional(readOnly = true)
+    public List<Recipient> forUser(Long userId, AllowedBaseDnService.Scope scope) {
+        if (scope.isEmpty()) {
+            return List.of();
+        }
         return userRepository
                 .findById(userId)
-                .map(user -> List.of(new Recipient(user.getId(), user.getEmail(), displayNameOf(user))))
+                .filter(user -> scope.allows(user.getDn()))
+                .map(user -> List.of(asRecipient(user)))
                 .orElseGet(List::of);
+    }
+
+    /**
+     * A person as somebody to write to, wherever they are in the directory.
+     *
+     * <p>Not a question about a certificate, so the allowed base DNs do not come into it. It
+     * is for writing to the person asking - a test of an email template goes to whoever
+     * pressed the button - and must never be used to decide who hears about an entry.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Recipient> person(Long userId) {
+        return userId == null ? Optional.empty() : userRepository.findById(userId).map(this::asRecipient);
     }
 
     @Transactional(readOnly = true)
@@ -83,17 +126,40 @@ public class NotificationRecipients {
      * queries. The answer for each server is the one {@code forServer} gives - it is the
      * same code - so a round-up and a single alert tell the same people.
      *
-     * @return each server's recipients, in the order they are told; a server with none is
-     *     absent
+     * @return each server's recipients, in the order they are told; a server with none, or
+     *     outside the allowed base DNs, is absent
      */
     @Transactional(readOnly = true)
     public Map<Long, List<Recipient>> forServers(Collection<Long> serverIds) {
+        return forServers(serverIds, allowed.scope());
+    }
+
+    /** {@link #forServers(Collection)} against a list already read. */
+    @Transactional(readOnly = true)
+    public Map<Long, List<Recipient>> forServers(Collection<Long> serverIds, AllowedBaseDnService.Scope scope) {
         Map<Long, List<Recipient>> answer = new HashMap<>();
+        if (scope.isEmpty()) {
+            return answer;
+        }
         List<Long> ids = serverIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
         for (int from = 0; from < ids.size(); from += CHUNK) {
-            resolveChunk(ids.subList(from, Math.min(ids.size(), from + CHUNK)), answer);
+            List<Long> allowedIds = allowedOf(ids.subList(from, Math.min(ids.size(), from + CHUNK)), scope);
+            if (!allowedIds.isEmpty()) {
+                resolveChunk(allowedIds, answer);
+            }
         }
         return answer;
+    }
+
+    /** Which of these servers are under an allowed base DN, their DNs read in one query. */
+    private List<Long> allowedOf(List<Long> serverIds, AllowedBaseDnService.Scope scope) {
+        List<Long> allowedIds = new ArrayList<>();
+        for (Object[] row : serverRepository.findDnsByIdIn(serverIds)) {
+            if (scope.allows((String) row[1])) {
+                allowedIds.add((Long) row[0]);
+            }
+        }
+        return allowedIds;
     }
 
     private void resolveChunk(List<Long> serverIds, Map<Long, List<Recipient>> answer) {
@@ -175,6 +241,10 @@ public class NotificationRecipients {
         }
         String key = recipient.userId() != null ? "user:" + recipient.userId() : "address:" + recipient.address();
         byKey.putIfAbsent(key, recipient);
+    }
+
+    private Recipient asRecipient(DirectoryUser user) {
+        return new Recipient(user.getId(), user.getEmail(), displayNameOf(user));
     }
 
     private String displayNameOf(DirectoryUser user) {

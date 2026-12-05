@@ -4,6 +4,7 @@ import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.PqcReadiness;
 import com.winllc.certalert.license.Licensing;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -17,7 +18,9 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
@@ -46,6 +49,13 @@ public class PqcReportService {
     private final Licensing licensing;
     private final ObjectMapper json;
     private final Clock clock;
+    private final Duration reportFor;
+    private final TransactionTemplate reading;
+    private final Object working = new Object();
+    private volatile Kept kept;
+
+    /** The report as last worked out, and what it was worked out under. */
+    private record Kept(Report report, PqcPolicy policy, LocalDate today, Long lastTest, Instant at) {}
 
     public PqcReportService(
             PqcReportRepository certificates,
@@ -55,7 +65,9 @@ public class PqcReportService {
             PqcClassificationService classification,
             Licensing licensing,
             ObjectMapper json,
-            Clock clock) {
+            Clock clock,
+            PqcProperties properties,
+            PlatformTransactionManager transactionManager) {
         this.certificates = certificates;
         this.snapshots = snapshots;
         this.tests = tests;
@@ -64,6 +76,9 @@ public class PqcReportService {
         this.licensing = licensing;
         this.json = json;
         this.clock = clock;
+        this.reportFor = properties.getReportFor() == null ? Duration.ZERO : properties.getReportFor();
+        this.reading = new TransactionTemplate(transactionManager);
+        this.reading.setReadOnly(true);
     }
 
     // -------------------------------------------------------------------------------------
@@ -280,10 +295,51 @@ public class PqcReportService {
     // The whole report
     // -------------------------------------------------------------------------------------
 
-    @Transactional(readOnly = true)
+    /**
+     * The whole report, as worked out at most {@code cert-alert.pqc.report-for} ago - unless the
+     * policy, the day or the newest endpoint test has changed since, which shows at once.
+     * One request works it out while any others asking at the same time wait for it.
+     */
     public Report report() {
-        PqcPolicy policy = policies.current();
-        LocalDate today = policies.today();
+        if (reportFor.isZero() || reportFor.isNegative()) {
+            return reading.execute(status -> workOut(policies.current(), policies.today()));
+        }
+        Kept held = fresh(kept);
+        if (held != null) {
+            return held.report();
+        }
+        synchronized (working) {
+            held = fresh(kept);
+            if (held != null) {
+                return held.report();
+            }
+            Instant at = Instant.now(clock);
+            Kept made = reading.execute(status -> {
+                PqcPolicy policy = policies.current();
+                LocalDate today = policies.today();
+                return new Kept(workOut(policy, today), policy, today, tests.lastId(), at);
+            });
+            kept = made;
+            return made.report();
+        }
+    }
+
+    /** {@code held} where it may still be shown, otherwise null. */
+    private Kept fresh(Kept held) {
+        if (held == null) {
+            return null;
+        }
+        Instant now = Instant.now(clock);
+        boolean recent = !now.isBefore(held.at()) && now.isBefore(held.at().plus(reportFor));
+        return recent
+                && held.policy().equals(policies.current())
+                && held.today().equals(policies.today())
+                && java.util.Objects.equals(held.lastTest(), tests.lastId())
+                ? held
+                : null;
+    }
+
+    private Report workOut(PqcPolicy policy, LocalDate today) {
         Map<String, Long> byReadiness = readinessMap(certificates.countByReadiness());
         long total = byReadiness.values().stream().mapToLong(Long::longValue).sum();
         long safe = byReadiness.getOrDefault(PqcReadiness.QUANTUM_SAFE.name(), 0L);
@@ -403,25 +459,49 @@ certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationPr
         return entities;
     }
 
-    /** Every entity of one kind, worst first, for the entity-level export. */
+    /** Every entity of every kind, worst first within each kind, for the entity-level export. */
     @Transactional(readOnly = true)
     public List<EntityRow> allEntities() {
+        return allEntities(null);
+    }
+
+    /**
+     * Every entity of one kind, worst first; every kind where {@code type} is null. Only the
+     * queries for the kind asked for are run - every server or every person with certificates
+     * is a large answer to work out only to throw away.
+     *
+     * @param type server, person, project, organization or sub-organization
+     */
+    @Transactional(readOnly = true)
+    public List<EntityRow> allEntities(String type) {
         List<EntityRow> rows = new ArrayList<>();
         PageRequest all = PageRequest.of(0, Integer.MAX_VALUE);
-        certificates.serverProfiles(all).forEach(p -> rows.add(row("server", p, "/servers/" + p.getId(), "serverId=" + p.getId())));
-        certificates.userProfiles(all).forEach(p -> rows.add(row("person", p, "/users/" + p.getId(), "userId=" + p.getId())));
-        if (licensing.shows("projects")) {
+        if (wanted(type, "server")) {
+            certificates.serverProfiles(all).forEach(p -> rows.add(row("server", p, "/servers/" + p.getId(), "serverId=" + p.getId())));
+        }
+        if (wanted(type, "person")) {
+            certificates.userProfiles(all).forEach(p -> rows.add(row("person", p, "/users/" + p.getId(), "userId=" + p.getId())));
+        }
+        if (wanted(type, "project") && licensing.shows("projects")) {
             rows.addAll(combine(certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
                     p -> String.valueOf(p.getId()), p -> row("project", p, "/projects/" + p.getId(), "projectId=" + p.getId()))
                     .stream().sorted(WORST_FIRST).toList());
         }
-        rows.addAll(combine(certificates.serverOrganizationProfiles(), certificates.userOrganizationProfiles(),
-                p -> p.getName() == null ? "" : p.getName(), p -> row("organization", p, null, null))
-                .stream().sorted(WORST_FIRST).toList());
-        rows.addAll(combine(certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationProfiles(),
-                p -> p.getName() == null ? "" : p.getName(), p -> row("sub-organization", p, null, null))
-                .stream().sorted(WORST_FIRST).toList());
+        if (wanted(type, "organization")) {
+            rows.addAll(combine(certificates.serverOrganizationProfiles(), certificates.userOrganizationProfiles(),
+                    p -> p.getName() == null ? "" : p.getName(), p -> row("organization", p, null, null))
+                    .stream().sorted(WORST_FIRST).toList());
+        }
+        if (wanted(type, "sub-organization")) {
+            rows.addAll(combine(certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationProfiles(),
+                    p -> p.getName() == null ? "" : p.getName(), p -> row("sub-organization", p, null, null))
+                    .stream().sorted(WORST_FIRST).toList());
+        }
         return rows;
+    }
+
+    private static boolean wanted(String type, String kind) {
+        return type == null || type.equals(kind);
     }
 
     private static final Comparator<EntityRow> WORST_FIRST = Comparator

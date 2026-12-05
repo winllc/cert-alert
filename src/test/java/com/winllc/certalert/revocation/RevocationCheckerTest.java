@@ -338,6 +338,66 @@ class RevocationCheckerTest {
         assertThat(checker(issuerDirectory()).onlyAResponderCanAnswer(withNothing)).isFalse();
     }
 
+    /**
+     * A responder that has stopped answering is left alone after a few failures, so the
+     * certificates that would have asked it come back at once rather than each waiting out a
+     * timeout - which over a large directory is a run that never finishes.
+     */
+    @Test
+    void aResponderThatStopsAnsweringIsLeftAlone() throws IOException {
+        // Nothing published there: every request comes back an HTTP error.
+        properties.setDefaultOcspUrl(publisher.url("/ocsp"));
+        RevocationChecker checker = checker(issuerDirectory());
+
+        for (int i = 0; i < 20; i++) {
+            TestCa.Issued issued = ca.issue(
+                    "silent-" + i, NOW.minus(Duration.ofDays(1)), NOW.plus(Duration.ofDays(30)), null, null);
+            RevocationChecker.Outcome outcome = checker.check(parse(issued.der()), issued.certificate(), NOW);
+            assertThat(outcome.status()).isEqualTo(RevocationStatus.UNKNOWN);
+            if (i >= ResponderHealth.FAILURES_BEFORE_REST) {
+                assertThat(outcome.detail()).contains("not asked again until");
+            }
+        }
+        assertThat(publisher.requestCount()).isEqualTo(ResponderHealth.FAILURES_BEFORE_REST);
+    }
+
+    /** A responder that answers anything at all is answering, and the count starts again. */
+    @Test
+    void aResponderThatAnswersIsAskedAgain() {
+        java.util.concurrent.atomic.AtomicReference<java.time.Instant> now =
+                new java.util.concurrent.atomic.AtomicReference<>(NOW);
+        java.time.Clock clock = new java.time.Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public java.time.Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public java.time.Instant instant() {
+                return now.get();
+            }
+        };
+        ResponderHealth health = new ResponderHealth(clock);
+        String responder = "http://ocsp.example.gov";
+        for (int i = 0; i < ResponderHealth.FAILURES_BEFORE_REST; i++) {
+            assertThat(health.restingUntil(responder)).isNull();
+            health.failed(responder);
+        }
+        assertThat(health.restingUntil(responder)).isEqualTo(NOW.plus(ResponderHealth.REST));
+
+        // Once the rest is over, one caller tries it; the others wait for that answer.
+        now.set(NOW.plus(ResponderHealth.REST).plusSeconds(1));
+        assertThat(health.restingUntil(responder)).isNull();
+        assertThat(health.restingUntil(responder)).isNotNull();
+        health.answered(responder);
+        assertThat(health.restingUntil(responder)).isNull();
+    }
+
     // --- helpers ---------------------------------------------------------------------------
 
     private RevocationChecker checker(Path issuers) {

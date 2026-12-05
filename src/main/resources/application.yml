@@ -40,6 +40,14 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+    postgresql:
+      # Flyway's lock against two replicas migrating at once, held for the session rather
+      # than in a transaction. A migration that builds an index CONCURRENTLY (V42 on) waits
+      # for every transaction older than itself to end, Flyway's own included: with the lock
+      # in a transaction, that migration would wait for ever. Here rather than in the postgres
+      # profile, so that it holds wherever the datasource is PostgreSQL, profile or not; other
+      # databases ignore it.
+      transactional-lock: false
 
   # The threads every scheduled job shares: the sweeps, refresh, revocation, round-up and
   # cleanups, and the mail and webhook outboxes, audit flush and session sweeper. Spring's
@@ -52,6 +60,18 @@ spring:
 
   jackson:
     default-property-inclusion: non_null
+
+  # What the pages are made of: kept by the browser, which asks whether each has changed
+  # and is answered 304 by its content's ETag until a release changes it. Not by modification
+  # time, which is the same for every file of every release in a reproducibly built jar.
+  # Served on a filter chain of their own that never reads the session (StaticAssetsConfig).
+  # The pages themselves are never cached.
+  web:
+    resources:
+      cache:
+        use-last-modified: false
+        cachecontrol:
+          no-cache: true
 
   thymeleaf:
     # The pages only. The emails are rendered by an engine of their own, in a sandbox, from
@@ -251,6 +271,9 @@ cert-alert:
     #   assumed-duration: 30m
 
     sync:
+      # False unschedules every job here - the hourly refresh, round-up, revocation check,
+      # cleanup and prune as well as the two sweeps - so they run only when started through the
+      # API. Not a way to switch off just the sweeps: without the refresh, expiry alerts stop.
       enabled: true
       # The two sweeps are staggered so they never run at once.
       users-cron: "0 0 2 * * *"
@@ -284,7 +307,9 @@ cert-alert:
     changelog:
       enabled: false
       base-dn: cn=changelog
-      filter: "(&(objectClass=changeLogEntry)(changeNumber>={0}))"
+      # {0} is the first change number wanted and {1} the last of the batch: bounded on both
+      # sides, every change the filter selects fits in one read.
+      filter: "(&(objectClass=changeLogEntry)(changeNumber>={0})(changeNumber<={1}))"
       poll-interval: 10s
       batch-size: 500
       # LATEST or BEGINNING. LATEST is right after a full sweep has populated the cache;
@@ -443,7 +468,8 @@ cert-alert:
   # by hand answers 202 and is asked after at /api/v1/jobs/{id} (job_run).
   cluster:
     # How long a job's lock lasts before it is renewed (at half this, while the job runs).
-    # A replica that dies holding one releases it after this long.
+    # A replica that dies holding one releases it after this long. A job whose lock could not
+    # be renewed in time stops at its next page rather than run alongside another replica.
     lock-at-most-for: ${CERT_ALERT_CLUSTER_LOCK_AT_MOST_FOR:10m}
     # How long a run started by hand is kept for the page to ask after.
     run-retention: 7d
@@ -504,12 +530,18 @@ cert-alert:
     workers: 8
     allow-unverified-crl: true
     crl-cache-ttl: 6h
+    # Most of the fetched lists held at once, counted as downloaded (a parsed list is several
+    # times that on the heap); the least recently used is dropped first. Cleared after a run.
+    crl-cache-max-bytes: 67108864
     # Counted as it downloads; a list over this is dropped there and then.
     max-crl-bytes: 16777216
     connect-timeout: 10s
     read-timeout: 30s
     # The whole of one download, redirects included.
     max-fetch-time: 60s
+    # The longest one scheduled run may take. A run still going holds its lock and the next
+    # night's is skipped, so one that reaches this stops and the next run starts afresh.
+    max-run-time: 20h
     # Where lists and responders may be fetched from, when set: host names, *.domain, or
     # addresses and ranges (10.20.0.0/16). Empty: wherever the certificates say - except
     # link-local and cloud metadata addresses, which are never fetched from, and loopback,
@@ -526,6 +558,9 @@ cert-alert:
     default-port: 443
     connect-timeout: 5s
     read-timeout: 5s
+    # Never connected to, whatever a directory entry's serverURL says: loopback, link-local
+    # (cloud metadata), unspecified, multicast and broadcast. Remove an entry to allow it.
+    refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
 
   # Post-quantum compliance (licensed as risk analysis, risky-names; the TLS test as
   # endpoint-checks). The dates and algorithms are not here: they are in the standards file,
@@ -543,15 +578,26 @@ cert-alert:
     # refresh does the same, so off only delays it.
     backfill-on-startup: true
     page-size: 500
+    # How long the report (the Post-quantum page, /api/v1/pqc/summary) is kept once worked out:
+    # some twenty grouped counts over every certificate. A new policy or endpoint test shows at
+    # once, a sweep's reclassification within this. 0s works it out on every view.
+    report-for: 60s
     endpoint-test:
       # Never connected to, whatever a directory entry says: loopback, link-local (cloud
       # metadata), unspecified, multicast, broadcast. The probe's switch and timeouts
       # (cert-alert.probe) apply as well.
       refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
-      # The same server is not tested again sooner than this.
+      # The same server is not tested again sooner than this, nor while it is being tested,
+      # on this replica or another.
       cooldown: 30s
       # Results kept per server.
       history: 50
+      # The longest one test asks questions for; each connection is bounded by the probe's
+      # timeouts as well. Questions still unasked when it passes are reported as not asked.
+      time-limit: 60s
+      # Tests at once on one replica; each holds the request that asked for it. More are
+      # turned away as busy (503).
+      concurrent: 4
 
   # A person is issued two certificates at once - one to sign with, one to be encrypted to -
   # and a CA signs them minutes apart. This is how close together they have to be to count
@@ -569,6 +615,17 @@ cert-alert:
   # round-up of what is expiring goes to them by email.
   notifications:
     enabled: true
+    # Notifications go out only about entries - people and servers - whose DN is one of these
+    # base DNs or is under one, and then to all of that entry's points of contact. NOTHING IS
+    # SENT WHILE THE LIST IS EMPTY, which it is after an upgrade: the log says so at startup
+    # and at every round-up, and the pages say so to administrators.
+    #
+    # The list is managed on the notifications page. This only starts it: it is applied when
+    # the list is empty at startup, and never again, so a base removed on the page stays
+    # removed. In the environment, one variable per base DN, numbered from 0:
+    #   CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0=ou=servers,dc=example,dc=gov
+    #   CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_1=ou=people,dc=example,dc=gov
+    allowed-base-dns: []
     # Nobody hears the same thing twice inside this. A nightly sweep and a certificate that
     # stays expiring for a month would otherwise mean thirty notifications.
     repeat-after: 7d
@@ -634,6 +691,9 @@ cert-alert:
       # started in. Set it in your own configuration, or in the environment as
       # CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY.
       # template-directory: /etc/cert-alert/templates
+    # Off by default. When on, removes notifications read more than "after" ago, and those
+    # addressed to nobody who can sign in to read them (a distribution list, a serverPOC that
+    # names no entry) once older than "after" and repeat-after.
     retention:
       enabled: false
       after: 90d
@@ -788,6 +848,10 @@ ens:
     title: ${ENS_CONSENT_BANNER_TITLE:}
     text: ${ENS_CONSENT_BANNER_TEXT:}
     file: ${ENS_CONSENT_BANNER_FILE:}
+    # Acknowledgments one client address may make a minute; beyond that, 429, so the open
+    # form cannot fill the audit trail. Behind a proxy not listed in ENS_X509_TRUSTED_PROXIES
+    # every browser has the proxy's address and shares this: list the proxy, or raise it.
+    per-address: ${ENS_CONSENT_BANNER_PER_ADDRESS:10}
 
   # The shared ENS audit trail (ens-audit/1): one JSON line per event, chained by SHA-256,
   # stored in the database and, optionally, sent on. Every product reads the same ENS_AUDIT_*

@@ -652,8 +652,11 @@ paths:
         alone. Only the server's first handshake message is read. Then reads the served chain and
         classifies it. Judged against the policy as `PASS`, `PARTIAL` or `FAIL` (`ERROR` where it
         could not run), with each check explained, and kept. `409` where probing is off, the
-        entry names no address, or the server was tested within `cert-alert.pqc.endpoint-test.cooldown`.
-        Addresses in `cert-alert.pqc.endpoint-test.refused-networks` are never connected to.
+        entry names no address, the server was tested within `cert-alert.pqc.endpoint-test.cooldown`,
+        or it is being tested now; `503` where `cert-alert.pqc.endpoint-test.concurrent` tests are
+        running already. The whole test takes at most `cert-alert.pqc.endpoint-test.time-limit`
+        and one connection's timeouts more. Addresses in
+        `cert-alert.pqc.endpoint-test.refused-networks` are never connected to.
       x-required-scope: admin
       security:
         - apiToken: [admin]
@@ -662,7 +665,8 @@ paths:
         - { name: port, in: query, schema: { type: integer, minimum: 1, maximum: 65535 } }
       responses:
         "200": { $ref: "#/components/responses/Json" }
-        "409": { description: "Probing is switched off, the entry names no address, or the server was tested moments ago" }
+        "409": { description: "Probing is switched off, the entry names no address, or the server was tested moments ago or is being tested now" }
+        "503": { description: As many tests as may run at once are running }
 
   /api/v1/pqc/export/certificates:
     post:
@@ -708,6 +712,36 @@ paths:
           content:
             text/csv: { schema: { type: string } }
             application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+
+  /api/v1/pqc/export/report:
+    post:
+      tags: [Post-quantum]
+      operationId: exportPqcReport
+      summary: The post-quantum readiness report, as a PDF
+      description: |
+        Landscape US Letter: what the report is (exported, by, framework, standards revision,
+        filters), the headline counts by class and by milestone, the entity summary worst first,
+        and the certificates (holder, subject, key, signature, class, migrate-by date, milestone,
+        expiry) in the inventory export's order. The certificate filters apply to the certificate
+        table, which holds at most `cert-alert.exports.max-rows` rows (`X-CertAlert-Truncated: true`
+        when it was cut). Text is WinAnsi: a character it cannot encode is written as `?`.
+        Audited as `inventory.exported`.
+      x-required-scope: certificates:read
+      security:
+        - apiToken: [certificates:read]
+      parameters:
+        - $ref: "#/components/parameters/pqc"
+        - $ref: "#/components/parameters/pqcKey"
+        - $ref: "#/components/parameters/pqcDueBy"
+        - $ref: "#/components/parameters/ownerType"
+        - $ref: "#/components/parameters/serverId"
+        - $ref: "#/components/parameters/userId"
+        - $ref: "#/components/parameters/projectId"
+      responses:
+        "200":
+          description: The PDF
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
 
   /api/v1/admin/pqc/policy:
     get:
@@ -1299,11 +1333,15 @@ paths:
       tags: [Administration]
       operationId: verifyAuditChain
       summary: Check the audit trail's hash chain
+      description: |
+        Reads and hashes every retained event, which on a large trail takes minutes; one runs
+        at a time across every replica, and `503` answers a request made while one is running.
       x-required-scope: admin
       security:
         - apiToken: [admin]
       responses:
         "200": { $ref: "#/components/responses/Json" }
+        "503": { description: A verification is running already }
   /api/v1/admin/audit/delivery:
     get:
       tags: [Administration]

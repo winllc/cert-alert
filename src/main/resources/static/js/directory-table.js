@@ -94,14 +94,30 @@
      * something shaped like a failed request ({status, responseJSON.detail}), so callers
      * keep their .done and .fail handlers. A refusal of the request itself (401, 403, a
      * license) rejects with the request as it was.
+     *
+     * It stops asking after JOB_WAIT: a run left marked as running by a replica that died
+     * would otherwise be asked after every five seconds for as long as the tab stayed open -
+     * and each asking keeps the session from ever timing out. The run itself goes on.
      */
+    var JOB_WAIT = 2 * 60 * 60 * 1000;
+
     function runJob(url) {
         var deferred = $.Deferred();
         var delay = 1000;
+        var giveUpAt = Date.now() + JOB_WAIT;
 
         function ask(statusUrl) {
             $.getJSON(statusUrl)
                 .done(function (run) {
+                    if (!run.finished && Date.now() > giveUpAt) {
+                        deferred.reject({
+                            status: 504,
+                            responseJSON: {detail: 'it is still running after two hours; this page has stopped '
+                                + 'waiting for it, and its result will be in the job history'},
+                            run: run
+                        });
+                        return;
+                    }
                     if (!run.finished) {
                         window.setTimeout(function () {
                             ask(statusUrl);
@@ -606,6 +622,10 @@
             row.child('<div class="cert-detail text-secondary">Loading…</div>').show();
             $.getJSON(config.detailUrl(row.data()))
                 .done(function (certificates) {
+                    // Closed again while it loaded: it stays closed, as the button says.
+                    if (!row.child.isShown()) {
+                        return;
+                    }
                     var prefix = config.detailPrefix ? config.detailPrefix(row.data()) : '';
                     var suffix = config.detailSuffix ? config.detailSuffix(row.data()) : '';
                     row.child(renderCertificates(certificates, row.data(), config.entryFields, prefix, suffix))
@@ -615,7 +635,7 @@
                     }
                 })
                 .fail(function (xhr) {
-                    if (handleUnauthorized(xhr)) {
+                    if (handleUnauthorized(xhr) || !row.child.isShown()) {
                         return;
                     }
                     row.child('<div class="cert-detail text-secondary">Could not load certificate details.</div>')
@@ -656,6 +676,7 @@
         escapeHtml: escapeHtml,
         handleUnauthorized: handleUnauthorized,
         runJob: runJob,
+        JOB_WAIT: JOB_WAIT,
         isDemo: function () {
             return demo;
         },

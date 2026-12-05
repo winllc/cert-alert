@@ -21,7 +21,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.datatables.mapping.DataTablesInput;
 import org.springframework.data.jpa.datatables.mapping.DataTablesOutput;
 import org.springframework.data.jpa.domain.Specification;
@@ -129,7 +128,7 @@ public class AuditController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             Authentication authentication) {
 
-        DataTablesRequests.bounded(input, apiProperties.getMaxPageSize());
+        DataTablesRequests.bounded(input, apiProperties.getMaxPageSize(), DataTablesRequests.AUDIT);
         Specification<AuditEvent> filter = AuditSpecifications.actionIn(action)
                 .and(AuditSpecifications.actorLike(actor))
                 .and(AuditSpecifications.subjectLike(subject))
@@ -178,8 +177,7 @@ public class AuditController {
     }
 
     private PageResponse<AuditEventRow> history(OwnerType type, Long id, int page, int size) {
-        int bounded = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         return PageResponse.of(
-                auditService.history(type, id, PageRequest.of(Math.max(page, 0), bounded)), AuditEventRow::from);
+                auditService.history(type, id, PageLimits.of(page, size, MAX_PAGE_SIZE)), AuditEventRow::from);
     }
 }

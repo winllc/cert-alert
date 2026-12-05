@@ -843,10 +843,13 @@ The ENS platform baseline:
   either way. The Helm chart sets the port (`metrics.enabled`, default on, port `9090`) and
   points its probes at it.
 - **Health**: `/actuator/health/liveness` is the process alone; `/actuator/health/readiness`
-  is the database and the audit log being writable (`auditLog`: the `ENS_AUDIT_FILE` output,
-  when set). The directory is deliberately not in readiness — everything is served from the
-  cache, and certificates sign in from it — add `ldap` with
-  `MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE=readinessState,db,auditLog,ldap` to make it
+  is the audit log being writable (`auditLog`: the `ENS_AUDIT_FILE` output, when set). The
+  database is not in readiness: every replica shares it, so a slow database or a busy
+  connection pool would take every replica out of the load balancer at once, turning slow
+  into down. It is still in `/actuator/health`, for monitoring. The directory is deliberately
+  not in readiness either — everything is served from the cache, and certificates sign in from
+  it. Add either with
+  `MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE=readinessState,auditLog,db,ldap` to make it
   one. Details are shown only to administrators.
 - **Business metrics** (Prometheus names):
 
@@ -856,7 +859,7 @@ The ENS platform baseline:
 | `ens_license_days_remaining` | gauge | Days until the license expires (or its grace ends); NaN for a perpetual one |
 | `ens_audit_events_total{category,outcome}` | counter | Events written to the audit trail |
 | `ens_audit_forward_failures_total{output}` | counter | Failed attempts to forward them (`splunk`, `syslog`) |
-| `ens_auth_attempts_total{method,outcome}` | counter | Sign-ins and refusals: `x509` (once per session) or `ldap`, `success` or `failure` |
+| `ens_auth_attempts_total{method,outcome}` | counter | Sign-ins and refusals: `x509` (once per session; without a session, once a minute per person and address) or `ldap`, `success` or `failure` |
 | `ens_certalert_certificates{status}` | gauge | Cached certificates by state: `none`, `valid`, `expiring_soon`, `expired` |
 | `ens_certalert_job_last_success_seconds{job}` | gauge | When each job last finished without failing (Unix time), since startup |
 | `ens_certalert_digest_truncated_total` | counter | Round-ups that stopped at `cert-alert.notifications.digest.scan-limit` (either read) |
@@ -960,8 +963,11 @@ the person and session it belonged to. A sign-out is `auth.logout`, not an expir
 
 The limits apply however somebody signed in. A client certificate is checked on every
 request rather than remembered by the session, so for its holder an ended session means a new
-one on the next request — and, with the consent banner on, agreeing to it again. The first
-signed-in request of every session also gives it a new id. The register of who holds which
+one on the next request — and, with the consent banner on, agreeing to it again. A sign-in
+by password, OpenID Connect or SAML gives the session a new id as it signs in, so an id fixed
+on the browser beforehand is not the one that ends up signed in. A certificate holder's
+session keeps its id: the certificate is never read back from the session, so whoever holds
+that id without the certificate holds nothing signed in. The register of who holds which
 sessions is in memory, like the sessions themselves: one instance, as the chart requires.
 
 ## Notice and consent banner
@@ -974,6 +980,7 @@ The DoD notice-and-consent banner (DISA STIG), shown before sign-in. Off by defa
 | `ENS_CONSENT_BANNER_TITLE` | `U.S. Government (USG) Information System (IS) Notice and Consent` | |
 | `ENS_CONSENT_BANNER_TEXT` | the standard DoD notice-and-consent text | Plain text: blank lines separate paragraphs, lines starting `- ` make a list. Shown as written, never as markup |
 | `ENS_CONSENT_BANNER_FILE` | — | Read the text from a file instead; wins over `_TEXT`. Read at startup, and a file that cannot be read stops the application starting |
+| `ENS_CONSENT_BANNER_PER_ADDRESS` | `10` | Agreements one client address may make a minute; beyond that, 429. Behind a proxy not listed in `ENS_X509_TRUSTED_PROXIES` every browser has the proxy's address and shares this: list the proxy, or raise it (the chart makes it `600` behind its ingress or route while `x509.trustedProxies` is empty) |
 
 **Enforced on the server, not just shown.** While it is on, every request from a browser
 session that has not pressed **I agree** is sent to `/consent` — before any sign-in filter
@@ -981,8 +988,8 @@ runs, so no sign-in of any kind succeeds first: not the form, not a client certi
 API call (`/api/**`) gets a 401 instead. The agreement is kept in the session, so signing out
 shows the banner again before the next sign-in. It is audited as `auth.consent-acknowledged`
 (category `authentication`, success, with the client's address) - once per session, and at
-most 10 times a minute from one client address; beyond that the agreement is refused (429),
-so the open form cannot be used to fill the audit trail.
+most `ENS_CONSENT_BANNER_PER_ADDRESS` (10) times a minute from one client address; beyond that
+the agreement is refused (429), so the open form cannot be used to fill the audit trail.
 
 Exempt, because they are not browser sessions or are what the banner is made of: `/consent`
 itself, `/css/**`, `/js/**`, `/img/**`, `/webjars/**`, `/favicon.ico`, `/error`, the health
@@ -1333,7 +1340,10 @@ Every setting has an environment variable (`CERT_ALERT_SSO_OIDC_ISSUER_URI`, ...
    (`https://<adfs>/FederationMetadata/2007-06/FederationMetadata.xml`). The metadata is
    read again every `metadata-refresh` (an hour), and at once - at most every five minutes -
    when a response's signature does not verify, so a rolled certificate is picked up without
-   a restart; a read that fails keeps the copy that last worked. Where ADFS requires
+   a restart; a read that fails keeps the copy that last worked. Every request to an identity
+   provider - SAML metadata from a URL, and OpenID Connect discovery, token, user info and key
+   set - has 5 seconds to connect and 10 seconds for each read, so a provider that stops
+   answering fails a sign-in rather than holding it. Where ADFS requires
    signed requests, give `signing-key-location` (PEM, PKCS#8) and `signing-certificate-location`.
 4. For an ADFS this application cannot reach, save the metadata and use
    `metadata-location: file:/path/to/metadata.xml` (Helm: `sso.saml.metadataConfigMap`).
@@ -1404,8 +1414,9 @@ change something: anything but `GET`, `HEAD` and `OPTIONS`, whatever the endpoin
 rule ahead of all the others rather than one per endpoint, so an endpoint added later is
 covered too. That includes what an ordinary user may do, such as editing contacts with
 `contact-editors: AUTHENTICATED` or marking a notification read. The exceptions only read or
-concern the session: the search tables (which `POST` their query), the inventory export
-(a `POST` for its CSRF token; audited as `inventory.exported`), their own saved views,
+concern the session: the search tables (which `POST` their query), the inventory export and
+the post-quantum exports and PDF report (each a `POST` for its CSRF token; audited as
+`inventory.exported`), their own saved views,
 verifying the audit chain, signing in and out, and agreeing to the consent banner. The pages hide what an auditor
 cannot use. Somebody who is both an auditor and an administrator is an administrator.
 
@@ -2007,6 +2018,14 @@ contact, an administrator of a project it belongs to, or an administrator. Set
 `cert-alert.probe.enabled: false` to remove it entirely on a network where reaching a
 server from here is not something this application should be doing.
 
+The host comes from the directory entry and the port from whoever asks, so the host is
+resolved once, every address it resolves to is checked against `cert-alert.probe.refused-networks`
+— loopback, link-local (cloud metadata), unspecified, multicast and broadcast, the same list
+as the post-quantum test's — and the connection is made to the address checked. An entry
+naming one of those is answered "refused" without anything being opened. **This is new:**
+before, the probe connected wherever the entry pointed, `localhost` included; remove a range
+from the list to allow it again.
+
 ### Revocation
 
 Everything else here reads a date off a certificate. Revocation is the one fact about a
@@ -2057,6 +2076,14 @@ directory of any size does not finish overnight, and against a responder that ha
 answering each certificate waits out the timeout before the next one begins. Responders are
 asked with the same `connect-timeout` and `read-timeout` as the lists, through the same
 client; the platform's own OCSP client, and its process-wide timeout property, are not used.
+
+A responder that has stopped answering is left alone, as a distribution point is: after five
+failures in a row it is not asked for five minutes, and the certificates that would have asked
+it are recorded as unanswered at once, saying so, rather than each waiting out a timeout. Then
+one request goes through to see whether it is back. Without that, a responder dropping packets
+costs a connect timeout per certificate, and a large directory's run never finishes. As a
+backstop, a run stops after `max-run-time` (20 hours) — a run still going holds its lock, and
+every later night's run would be skipped — and the next run starts from the beginning.
 
 Only the asking happens off the job's own thread. Recording what came back, telling people
 and writing the audit trail all happen in order on the thread that owns the transaction, and
@@ -2149,6 +2176,12 @@ three — only to http or https, and every hop is checked the same way; an OCSP 
 is a POST, follows none. A refused address is logged as a warning naming the certificate's
 URL and counts as *Unknown*, never as an answer.
 
+The name is resolved to be checked, and a list read from a directory (`ldap://`) is then read
+from exactly the addresses checked. Java's HTTP client cannot be told where to connect, so an
+`http://` fetch looks the name up again; the JVM's address cache (thirty seconds by default)
+answers with what the check just got, but a name re-pointed at the moment its cached answer
+runs out is not ruled out. Where that matters, `allowed-hosts` is the control.
+
 ```
 GET  /api/v1/revocation        the counts, and whether OCSP is possible here
 POST /api/v1/revocation/check  run it now (admin)
@@ -2194,6 +2227,14 @@ the one that was deleted. So —
   Revoked certificates are taken first, so a run that hits the cap spends it on the ones
   that matter. One it could not remove — the entry gone from the directory, the modify
   refused — waits behind everything not yet tried, so such rows cannot fill every run.
+- **Only a revocation that is provably the authority's.** An OCSP answer, or a CRL whose
+  signature checked out against `revocation.issuer-directory`. A certificate revoked only
+  according to a list nobody could verify — every list, with no issuer certificates
+  configured, fetched over plain HTTP from wherever the certificate says — is left in the
+  directory, logged and counted as `unverified` in the run's result; whatever answered that
+  address could have listed any serial. Nor is one whose latest check went unanswered, since
+  what it was found revoked on is no longer recorded. Such a certificate still goes once it
+  has been expired for `expired-after`.
 - **A preview**, which counts what would go and takes nothing:
 
 ```
@@ -2202,7 +2243,10 @@ POST /api/v1/sync/certificate-cleanup          (administrators)
 ```
 
 - **An audit record per certificate removed**, naming which and why, against the entry it
-  was taken from.
+  was taken from. It is committed as soon as the directory has accepted the modify, on its
+  own, so a cache update that fails afterwards — the sweep changing the same entry — cannot
+  take it back; that entry is counted as `failed`, the run carries on, and the next sweep
+  drops the stale rows.
 
 The work is one search and one modify per entry: the cache holds a fingerprint rather than
 the bytes, so the entry's certificates are read, the values with matching fingerprints are
@@ -2379,6 +2423,50 @@ directory's `serverPOC` values resolved to people, which now includes group addr
 the contacts added here. An address nobody has claimed is still a recipient by email; it
 just has nobody to show a notification to.
 
+#### Allowed base DNs: who is notified about at all
+
+> **Nothing is sent while the list is empty** — no email, and nothing on the notifications
+> page, about anybody. A new installation and an upgraded one both start that way. Add a base
+> DN on the notifications page (or start the list with `cert-alert.notifications.allowed-base-dns`)
+> before relying on notifications.
+
+Administrators keep a list of **allowed base DNs** on the notifications page. Notifications —
+the round-up, the alerts as certificates cross into a bad state, revocations — are sent only
+about an entry, a person or a server, whose DN is one of them or is under one. For an allowed
+entry nothing else changes: every point of contact is told, including addresses with nobody
+behind them, the project administrators, and the person themselves for their own certificate,
+wherever their own entries are. An entry outside the list has nobody told about it.
+
+The list is matched against the entry the certificate belongs to, never against the people
+being told. DNs are compared a component at a time: case and the spaces around `=` and `,` do
+not matter, an escaped comma is part of a value, and `cn=x,ou=OtherServers,dc=example,dc=gov`
+is not under `ou=Servers,dc=example,dc=gov` however its text ends. The same base spelled
+twice is refused (409); something that is not a DN is refused with what is wrong with it (400).
+
+Anybody signed in can see the list, who added each base and when, and how many servers and
+people are outside it (an indication, counted on the DN as the directory spells it). Only an
+administrator can add or remove one, and each change is audited (`allowed-base-dn.added`,
+`allowed-base-dn.removed`). A change applies to the next notification on every replica:
+nothing caches it.
+
+While the list is empty it is hard to miss: a warning in the log at startup and at every
+round-up, a red warning at the top of the notifications page, a notice under the navigation
+bar on every page an administrator opens, and a round-up or rehearsal that reports *why*
+nothing went. A round-up that leaves entries out says how many, in its result and in the log.
+Round-ups already on the page are left alone while the list is empty.
+
+`cert-alert.notifications.allowed-base-dns` (empty by default) starts the list when it is empty
+at startup, and is never applied again, so a base removed on the page stays removed. In the
+environment it is one variable per base DN, numbered from 0 —
+`CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0=ou=servers,dc=example,dc=gov` — since a DN holds
+commas; the Helm chart's `notifications.allowedBaseDns` list renders them. The demo and `dev`
+profiles start it with their sample directory's base.
+
+Sending yourself a test of an email template is not affected: it goes to the administrator
+asking, and is not about an entry. The alert channels (`cert-alert.alerts.*`, the log and
+webhooks) are not affected either: they tell a fixed list of operators and integrations about
+everything, not an entry's points of contact.
+
 Nobody hears the same thing twice. A transition alert is not raised again for the same
 certificate in the same state inside `cert-alert.notifications.repeat-after` (a week by
 default) — a nightly sweep and a certificate that stays expiring for a month would otherwise
@@ -2502,11 +2590,13 @@ current: for a person the round-up asks only whether it was replaced.
 
 #### When the mail server is down
 
-Nothing is sent from inside a database transaction. A round-up's messages, and the alert
-channel's, are written to an outbox table (`outbound_email`) in the same transaction as the
-notifications or the sweep that produced them, and sent once that has committed — the
-round-up straight away, so the page can say what went; an alert by a background thread a
-moment later. A mail server that is slow therefore holds no transaction open, and one that is
+Nothing is sent from inside a database transaction. A round-up's messages are written to an
+outbox table (`outbound_email`) in the same transaction as the notifications that produced
+them; an alert's, once the sweep or refresh page that raised it has committed, in a short
+transaction of its own (each alert channel gets one, so a channel that fails cannot roll the
+page or the other channels back). Both are sent once that has committed — the round-up
+straight away, so the page can say what went; an alert by a background thread a moment
+later. A mail server that is slow therefore holds no transaction open, and one that is
 down loses nothing:
 
 - a message that cannot be sent stays queued and is tried again a minute later, then two,
@@ -2517,7 +2607,13 @@ down loses nothing:
 - a newer round-up to the same address replaces one still waiting, so a mail server that comes
   back after a weekend delivers today's round-up rather than three;
 - after three days (`give-up-after`) a message is given up on, with an error in the log;
-- a notification is marked emailed when its message actually goes, not when it is queued.
+- a notification is marked emailed when its message actually goes, not when it is queued;
+- a background pass sends at most 50 messages and then asks for another, so a backlog after
+  an outage goes out a batch at a time and a round-up waiting to send its own is let in
+  between batches rather than after the whole backlog;
+- a message the mail server took but that could not then be recorded as sent (the database
+  failing at that moment) is tried three times over a few seconds; if it still cannot be, the
+  log says at ERROR that it will be sent again when its ten-minute claim lapses.
 
 A round-up run while the mail server is down says so on the notifications page — "could not
 be sent and are queued to try again", with the reason — rather than reporting them as sent.
@@ -2554,7 +2650,9 @@ It runs one at a time, under a lock of its own rather than the round-up's, so it
 up the real one; and it is not recorded as a run of the round-up, so no `job.completed`
 record, metric or webhook says it went. What it leaves is the run the page reads its answer
 from (`job_run`, kept like any other run) and the `job.requested` audit record of who asked.
-Without `background` the endpoint answers straight away, as it always has.
+Without `background` the endpoint answers straight away, as it always has, but under the same
+lock: a rehearsal asked for while another is running, either way and on any replica, is
+answered `409 Conflict` rather than run alongside it.
 
 **What it costs.** A rehearsal is the round-up's own reading and building, shared code and
 not a copy of it, so it cannot disagree with a real run about who would be told, how many
@@ -2905,12 +3003,20 @@ for.
 | `POST` | `/api/v1/notifications/digest`      | Run the expiry round-up now, `?dryRun=true` to rehearse it |
 | `GET`  | `/api/v1/notifications/settings`    | How far ahead the round-up looks         |
 | `PUT`  | `/api/v1/notifications/settings`    | Set it, `{"leadDays": 45}`               |
+| `GET`  | `/api/v1/notifications/allowed-dns`  | The allowed base DNs, and how many entries are outside them |
+| `POST` | `/api/v1/notifications/allowed-dns`  | Add one, `{"dn": "ou=servers,dc=example,dc=gov"}`; administrators only |
+| `DELETE` | `/api/v1/notifications/allowed-dns/{id}` | Remove one; administrators only |
 | `GET`  | `/api/v1/users/{id}/addresses`      | Both lists of addresses                  |
 | `POST` | `/api/v1/users/{id}/addresses`      | Add one: `{"address":…,"kind":"GROUP"}`  |
 | `DELETE` | `/api/v1/users/{id}/addresses/{aliasId}` | Remove one                       |
 | `GET`  | `/api/v1/users/{id}/audit`          | A person's history, `?page=&size=`       |
 | `GET`  | `/api/v1/servers/{id}/audit`        | A server's history, `?page=&size=`       |
 | `POST` | `/api/v1/datatables/audit`          | One entry's history as a search table, `?subjectType=&subjectId=&action=` |
+
+The three `?page=&size=` lists go back 10,000 records: a page that would start
+further in is answered 400. The database reaches page *n* by counting past every
+row before it, and nobody reads that far a page at a time; the search table
+above, and the exports, are the way to the rest.
 
 Errors come back as RFC 7807 problem details. Actuator is at `/actuator`
 (`health`, `info`, `metrics`, `loggers`); the LDAP health indicator reports the
@@ -3019,7 +3125,8 @@ project's page each have a **Post-quantum readiness** card.
 
 ### Exports
 
-Two files, as CSV or Excel, each a `POST` audited as `inventory.exported`:
+Two files, as CSV or Excel, and the whole report as a PDF, each a `POST` audited as
+`inventory.exported` before a byte is sent, from the Export menus on the page:
 
 - **Inventory** (`POST /api/v1/pqc/export/certificates`): one row per certificate in the style
   of the OMB M-23-02 cryptographic inventory - holder, organisation, contacts, subject,
@@ -3029,8 +3136,27 @@ Two files, as CSV or Excel, each a `POST` audited as `inventory.exported`:
 - **Entity summary** (`POST /api/v1/pqc/export/entities`): every server, person, project,
   organisation and sub-organisation, its counts by class, its earliest migrate-by date and its
   worst class.
+- **Report** (`POST /api/v1/pqc/export/report`, **Export inventory → PDF report** above the
+  drill-down table): the report to hand on, on landscape US Letter. It opens with what it is -
+  when it was exported (UTC), by whom, the framework, the standards revision, the filters and how
+  many certificates it lists - then the page's headline counts (certificates, quantum-safe, need
+  migrating, non-compliant now), by class (people, servers, all) and what is due by each
+  milestone; then every entity, worst first, in the entity summary's columns; then the
+  certificates in eight of the inventory's columns (holder, subject DN, public key and size,
+  signature algorithm, class, migrate-by date, milestone, not after), in the inventory export's
+  order. The counts and entities cover every certificate; the drill-down's filters apply to the
+  certificate table, which is capped as the inventory export is, at `cert-alert.exports.max-rows`
+  (200,000), saying so on its first page and with `X-CertAlert-Truncated: true` when it was cut.
+  Table headers are shaded and repeat on every page, a row is never split across pages unless
+  it is taller than one, and every page says "Page n of m"; with the classification banner on,
+  the marking is in every page's header and footer. The reason for each verdict, the OIDs and
+  the other columns are in the CSV and Excel inventory.
 
-There is no PDF: the export module writes CSV and Excel only.
+  The PDF is written by CertAlert itself (no PDF library, for the reasons the Excel writer has
+  none): PDF 1.4 in the standard Helvetica fonts, so no font is embedded and it streams page by
+  page. **Its text is WinAnsi (Windows-1252)** - Latin-1 plus curly quotes, dashes, the euro
+  sign and a few more - so any other character (Greek, Cyrillic, CJK, emoji) in a name or a DN
+  is printed as `?`; the CSV and Excel files carry every character. It is not a tagged PDF.
 
 ### Testing a TLS endpoint
 
@@ -3063,7 +3189,12 @@ from the entry (`serverURL`, then `icServerAddress`) with only the port chosen b
 and who may run it - and adds two of its own: the host is resolved once, every address
 checked against `cert-alert.pqc.endpoint-test.refused-networks` (loopback, link-local and
 cloud metadata, multicast ...), and the connection made to that checked address; and the same
-server is not tested again within `cooldown` (30 seconds). Each test is audited
+server is not tested again within `cooldown` (30 seconds), nor while a test of it is running on
+any replica. A test runs in the request that asked for it, so it is bounded: each connection
+by the probe's connect and read timeouts together (however slowly the endpoint drips its
+answer), the whole test by `time-limit` (60 seconds; questions not yet asked by then are
+reported as not asked), and at most `concurrent` (4) tests run at once on a replica - another
+is answered 503 Busy. Each test is audited
 (`ENDPOINT_PROBED`), and the last `history` (50) results per server are kept and shown, latest
 first, on the server's page and the Post-quantum page. Tests run when somebody asks: the
 endpoint probe has no schedule, so neither does this.
@@ -3074,9 +3205,12 @@ endpoint probe has no schedule, so neither does this.
 | `cert-alert.pqc.standards-file` | (bundled) | A newer standards file |
 | `cert-alert.pqc.backfill-on-startup` | `true` | Classify what is cached once started |
 | `cert-alert.pqc.page-size` | `500` | Certificates per page when classifying |
+| `cert-alert.pqc.report-for` | `60s` | How long the report is kept once worked out; a new policy or endpoint test shows at once |
 | `cert-alert.pqc.endpoint-test.refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Never connected to |
 | `cert-alert.pqc.endpoint-test.cooldown` | `30s` | Between two tests of one server |
 | `cert-alert.pqc.endpoint-test.history` | `50` | Results kept per server |
+| `cert-alert.pqc.endpoint-test.time-limit` | `60s` | The longest one test asks questions for |
+| `cert-alert.pqc.endpoint-test.concurrent` | `4` | Tests at once on one replica |
 
 ### API
 
@@ -3084,12 +3218,13 @@ endpoint probe has no schedule, so neither does this.
 |---|---|---|---|
 | `GET` | `/api/v1/pqc/summary` | `certificates:read` | The whole report: counts by class, by key, by signature, milestones, trend, worst entities, endpoint tests, the policy |
 | `GET` | `/api/v1/pqc/policy` | `certificates:read` | The policy in force, every value with its source, checked date and status |
-| `GET` | `/api/v1/pqc/entities?type=servers\|people\|projects\|organizations\|suborganizations` | `certificates:read` | Every entity's counts by class |
+| `GET` | `/api/v1/pqc/entities?type=server\|person\|project\|organization\|sub-organization` | `certificates:read` | Every entity's counts by class |
 | `GET` | `/api/v1/pqc/servers/{id}` | `certificates:read` | One server's certificates and tests |
 | `GET` | `/api/v1/pqc/people/{id}` | `people:read` | One person's certificates |
 | `GET` | `/api/v1/pqc/endpoint-tests`, `/api/v1/servers/{id}/pqc-tests` | `certificates:read` | TLS test results |
 | `POST` | `/api/v1/servers/{id}/pqc-test?port=` | `admin` (as the probe) | Run a test; in a session, whoever may run the probe |
 | `POST` | `/api/v1/pqc/export/certificates`, `/api/v1/pqc/export/entities` `?format=csv\|xlsx` | `certificates:read` | The exports |
+| `POST` | `/api/v1/pqc/export/report` | `certificates:read` | The report as a PDF (`application/pdf`); takes the certificate filters, as `/certificates` does |
 | `GET`/`PUT`/`DELETE` | `/api/v1/admin/pqc/policy` | `admin` | Read, choose (`{"framework":"...","overrides":{"milestone-id":"YYYY-MM-DD"}}`) or reset the policy; returns the background reclassification run to poll |
 
 `GET /api/v1/certificates` also takes `pqc=VULNERABLE,NON_COMPLIANT`, `pqcKey=RSA 2048` and
@@ -3100,7 +3235,6 @@ reason, where `risky-names` is licensed.
 
 No expiry-style alerts for post-quantum deadlines (the dates are years away and the
 round-up is about weeks; the page and the exports are the report). No scheduled TLS tests.
-No PDF export.
 
 ## Exports, saved views and scheduled reports
 
@@ -3161,7 +3295,11 @@ in the live directory - entry present, not disabled or locked, administrator by
 `admin-identifiers` or a directory group (an IdP group does not count) - and that every
 recipient is inside the allowed domains; a run that fails a check sends nothing and says why
 on the page and in the audit trail. Otherwise the email the email goes through the mail outbox (sent after the commit, retried while
-the mail server is down). A report holds at most `cert-alert.exports.report-max-rows` (50,000)
+the mail server is down). **Send now** sends one outside its schedule, in the background
+(`POST /api/v1/admin/reports/{id}/send` answers `202` with a run to ask after, which fails
+with the reason where the send did); each send, scheduled or by hand, holds a lock of that
+report's own, so pressing it twice, or while the schedule is sending the same report, sends
+it once. A report holds at most `cert-alert.exports.report-max-rows` (50,000)
 rows and 15 MB, and the email says when it was cut. Created, deleted and every send are audited
 (`report.created`, `report.deleted`, `report.sent` with recipients and count). A report sends
 the inventory to the addresses typed, so **`cert-alert.exports.report-recipient-domains` is
@@ -3290,7 +3428,8 @@ integration), **Slack** (an incoming-webhook `text` message) and **Microsoft Tea
 Adaptive Card message for a Teams workflow's "When a webhook request is received").
 
 **Delivery.** An event is written to `webhook_delivery` in the same transaction as whatever
-raised it and posted after the commit, by one replica (claimed in the database, under a
+raised it (for an expiry alert, a transaction of its own once the page that raised the alert
+has committed) and posted after the commit, by one replica (claimed in the database, under a
 lock), with a 5-second connect and 10-second read timeout. A 2xx is delivered (read from the answer's status line and headers, so a receiver that keeps
 the connection open after answering is not taken for one that did not answer); anything else -
 a timeout, a 5xx, a redirect (never followed) - is retried after `retry-initial` (1 minute),
@@ -3468,6 +3607,9 @@ its own interval — by a lock in the database (`shedlock`), which a run started
 too: pressing "Sync directory" while the nightly sweep is running, on this replica or another,
 does not start a second sweep. A replica that dies holding a lock releases it after
 `cert-alert.cluster.lock-at-most-for` (10 minutes; renewed while the job runs, however long).
+A running job whose lock could not be renewed before it ran out - the database failed over,
+say - may no longer be the only run, so it stops at its next page or batch and is recorded as
+failed, rather than carrying on alongside another replica's run.
 Every run is recorded in `sync_run`, readable at `GET /api/v1/sync/runs`.
 
 The scheduled jobs, and the mail and webhook outboxes, audit flush and session sweep, share
@@ -3521,7 +3663,13 @@ More than one replica is supported. What makes it safe:
   request and OAuth2/SAML types, the flash map, its own principals); anything else - a
   deserialization gadget such as `java.util.PriorityQueue`, `java.rmi.*`, `java.net.URL` - is
   refused, logged, and reads as absent. A client certificate's authentication is kept without
-  the certificate.
+  the certificate. This application's own principals declare their serialized version, so an
+  upgrade that changes them does not sign anybody out; Spring Security's classes carry
+  Spring Security's version, so a release that upgrades Spring Security's minor version
+  signs everybody out once. What the pages are made of (`/css`, `/js`, `/img`, `/webjars`) is served
+  without reading the session, and when a session was last used is written at most every 30
+  seconds, so a page view reads and writes its session row once per request it needs it for,
+  not once per asset.
 - **Jobs started by hand** are recorded in `job_run`, so the page can ask any replica how one
   is going.
 - **SAML sign-in requests** wait in the database (`saml_authn_request`), so the identity
@@ -3549,8 +3697,8 @@ bound to it. Upgrade with the volume mounted (and, in Helm, with one replica), t
 **Helm.** `replicaCount: 2` (with the license volume as above) gives a `RollingUpdate`
 strategy with `maxUnavailable: 0` and `minReadySeconds`, a PodDisruptionBudget
 (`minAvailable: 1`), a preference for spreading the pods across nodes, and a short `preStop`
-pause so a pod leaves the Service before it stops taking requests. Readiness is the database
-and the audit log; a pod is not sent traffic until it is ready. With one replica nothing
+pause so a pod leaves the Service before it stops taking requests. Readiness is the audit
+log (not the shared database, see Health); a pod is not sent traffic until it is ready. With one replica nothing
 changes: `Recreate`, no budget.
 
 ### Schema migrations: expand and contract
@@ -3572,6 +3720,29 @@ before it. The rule for this repository's migrations:
    otherwise in code, behind the job lock.
 4. **Contract migrations** say in their header comment which release stopped using what they
    drop, and are listed in the upgrade notes.
+5. **Nothing that blocks writes to a large table for long.** An index on a table that grows
+   with the directory or with time (`cached_certificate`, `directory_user_identifier`,
+   `notification`, `audit_event`) is built `CONCURRENTLY` on PostgreSQL, which cannot run in a
+   transaction: such a migration is a Java one in `src/main/java/db/migration` with
+   `canExecuteInTransaction()` false, as V42 is, and builds the index the ordinary way on H2
+   (or, for an expression index such as V43's `lower(dn)`, which H2 cannot build, not at all).
+   For it, Flyway's own lock is held for the session (`spring.flyway.postgresql.transactional-lock:
+   false` in `application-postgres.yml`); in a transaction it would wait for the index build and
+   the build for it, for ever. A new `CHECK` or foreign key on such a table is added `NOT VALID`
+   and validated in a later statement; a backfill goes in batches.
+
+Older migrations predate rule 5 and are not changed (Flyway checks that an applied migration
+is never edited). Two of them take a long exclusive lock on a large table: V18 (a unique
+constraint and seven indexes on `audit_event`) and V40 (a validated `CHECK` and three indexes
+on `cached_certificate`), and V5 and V13 rewrite every row of `cached_certificate`. Upgrading
+from a release before V18 or V40 on a large installation, stop every replica first (scale to
+zero, or the bundle's `upgrade.sh`, which does), so the migration does not queue behind an old
+replica's long transaction while every query on the table queues behind it, and allow for the
+migration in the startup probe (`startupProbe.failureThreshold`).
+
+Version numbers V33-V36 and V38 were never used and must stay unused: Flyway refuses a
+migration numbered below the latest one an installation has applied (`outOfOrder` is off), so
+one added there later would stop every installation already past it from starting.
 
 V21-V29 are all expand-only. Before an upgrade, back up (the bundle's `upgrade.sh` does;
 Helm: `upgradeBackup`, or your own), because `helm rollback` and starting an older release do
@@ -3627,6 +3798,14 @@ and buys three things: applying a change is **idempotent**, so one replayed afte
 harmless; the result **cannot drift** from what a sweep would have written; and certificate
 reconciliation, the roll-ups and the alert transitions all come along for free.
 
+The entry is cached under the name a sweep gives it — `spring.ldap.base` exactly as
+configured, followed by the directory's own spelling of the rest — not under the changelog's
+`targetDN`, which is spelled however the client that made the change spelled it. A delete
+whose name still matches nothing exactly is matched ignoring case. Before, a base configured
+as `DC=Example,DC=Test` against a directory that spells it `dc=example,dc=test`, or a
+changelog that keeps a client's `UID=Alice, OU=People`, cached the same person twice, with
+the alerts doubled, and left deleted entries in place until the prune.
+
 | Change | What happens |
 |--------|--------------|
 | `add`, `modify` | Re-read the entry and upsert it |
@@ -3636,6 +3815,12 @@ reconciliation, the roll-ups and the alert transitions all come along for free.
 
 An entry that no longer matches the sweep's search filter — its objectClass changed, say —
 is removed rather than left behind as a stale row.
+
+A change that fails because the directory or the database did — a dropped or refused
+connection, a read that timed out, no database connection to be had — stops the batch there,
+without moving past it, and is tried again after the usual back-off. One that fails for any
+other reason, or the same change failing five times in a row, is counted as an error and
+stepped over, with the next sweep as the backstop.
 
 Whether a changed DN is a person, a server or neither takes two tests, not one. The
 sweep's **search filter** says what shape the entry has to be, and its **search base** says
@@ -3668,10 +3853,22 @@ discarded changes the connector never reached, the cache is missing them and no 
 further reading will find them — so that triggers a full sweep rather than carrying on
 quietly wrong. It is counted in `gapsDetected` either way.
 
+That sweep, and the first-run import, take the same `users` and `servers` locks as the
+scheduled and manual sweeps and are audited as jobs like them. Where one of those is already
+running, on this replica or another, the connector waits for it to finish (asking again every
+`poll-interval`) and then sweeps, rather than reading the tree alongside it.
+
 Every change number read is re-checked against the cursor rather than trusted from the
 filter, because `changeNumber>=N` depends on the directory having that attribute indexed
 with an integer ordering rule; where it does not, the comparison quietly becomes a string
-one.
+one. A poll asks for a window, `changeNumber>={0}` to `changeNumber<={1}` (the next
+`batch-size` numbers), so every change it selects fits in one read and none is left out for
+a later one to have moved past. Where the directory publishes `lastChangeNumber`, the read is
+checked against it: a window that did not come back with every number up to there - a
+directory comparing as text, a filter that leaves some changes out, numbers that were never
+written - is read again by number (`changeNumber=N` for each), and numbers that hold nothing
+are stepped over. A filter written before `{1}` existed still works; give it the upper
+bound to save that second read.
 
 | Method | Path                        | Purpose                                    |
 |--------|-----------------------------|--------------------------------------------|
@@ -3749,7 +3946,7 @@ the documentation site: [audit-logging.md](https://github.com/winllc/ens-apps-do
 
 | Category | Actions |
 |---|---|
-| authentication | `auth.login` (success and failure; `details.method` `x509` or `ldap`, the attempted name as an `anonymous` actor on failure, `alert` severity after repeated failures for one name; a published client certificate refused as revoked, expired or not yet valid carries that as its reason and `details.fingerprint`, and a revoked one is `alert`), `auth.logout` |
+| authentication | `auth.login` (success and failure; `details.method` `x509` or `ldap`; a certificate sign-in once per session, and for requests without a session - a script with a certificate - once a minute per person and address; the attempted name as an `anonymous` actor on failure, `alert` severity after repeated failures for one name; a published client certificate refused as revoked, expired or not yet valid carries that as its reason and `details.fingerprint`, and a revoked one is `alert`), `auth.logout` |
 | authorization | `access.denied` for every 403: a role refused, `license_required`, `license_read_only`, `feature_not_licensed`, a CSRF failure — with method, path and reason code; the first is recorded at once, and identical refusals within the next 60 s are one more event with `details.count` |
 | account | `project.admin-added`, `project.admin-removed` (the one role this application grants) |
 | configuration | `settings.changed` (the round-up's lead days, `<field>.old`/`.new`), `server-attribute.defined`, `.changed`, `.retired`; `email-template.changed`, `.reverted`, `.reset` (with the version written) and `.test-sent` |
@@ -3866,14 +4063,14 @@ Scraping, under `cert-alert.ldap`:
 | `search-timeout`     | `10m`   | Per-search time limit                           |
 | `binary-certificate-option` | `true` | Ask for `userCertificate;binary`. Off for a directory with no such attribute to return |
 | `server.require-email-poc` | `true` | A `serverPOC` value must be an email address; off for a directory holding names. Comma-separated values are split either way |
-| `sync.enabled`       | `true`  | Set false to drive every job through the API    |
+| `sync.enabled`       | `true`  | Set false to drive every job through the API: it unschedules the refresh, round-up, revocation, cleanup and prune too, not just the sweeps (logged at startup) |
 | `sync.users-cron`    | `0 0 2 * * *`  | IC Person sweep                          |
 | `sync.servers-cron`  | `0 0 4 * * *`  | IC Non-Person Entity sweep               |
 | `sync.refresh-cron`  | `0 15 * * * *` | Expiry re-evaluation                     |
 | `certificate-cleanup.enabled` | `false` | Whether finished certificates are deleted from the directory |
 | `certificate-cleanup.cron` | `0 0 3 * * SAT` | When that runs                       |
 | `certificate-cleanup.remove-expired` / `.expired-after` | `true` / `90d` | Delete certificates finished with for this long |
-| `certificate-cleanup.remove-revoked` / `.revoked-after` | `true` / `7d` | Delete revoked ones this long after finding out |
+| `certificate-cleanup.remove-revoked` / `.revoked-after` | `true` / `7d` | Delete revoked ones this long after finding out, where the revocation is provably the authority's (OCSP, or a CRL whose signature checked out) |
 | `certificate-cleanup.max-per-run` | `500` | Most removals in one run                  |
 | `prune.enabled`      | `false` | Whether stale entries are deleted at all        |
 | `prune.cron`         | `0 0 6 * * SUN` | Prune schedule                          |
@@ -3882,6 +4079,7 @@ Scraping, under `cert-alert.ldap`:
 | `changelog.enabled`  | `false` | Follow the directory's changelog continuously   |
 | `changelog.auto-start` | `true` | Whether the loop starts with the application   |
 | `changelog.base-dn`  | `cn=changelog` | The changelog suffix                     |
+| `changelog.filter`   | `(&(objectClass=changeLogEntry)(changeNumber>={0})(changeNumber<={1}))` | A batch's window, first to last number |
 | `changelog.poll-interval` | `10s` | Wait after a poll that found nothing      |
 | `changelog.batch-size` | `500` | Most changes read in one poll                  |
 | `changelog.start-from` | `LATEST` | `LATEST` or `BEGINNING`, with no stored position |
@@ -3902,6 +4100,13 @@ accepts a connection and then says nothing holds whatever was talking to it for 
 
 They are `spring.ldap.base-environment` and `spring.mail.properties` entries, so either map can
 also be set directly.
+
+Who is notified about, under `cert-alert.notifications` (see [Allowed base
+DNs](#allowed-base-dns-who-is-notified-about-at-all)):
+
+| Property | Default | Purpose |
+|---|---|---|
+| `allowed-base-dns` | `[]` | Starts the allowed base DN list when it is empty at startup. **Nothing is notified while the list is empty.** `CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0`, `_1`, ... in the environment |
 
 Email that cannot be sent yet, under `cert-alert.mail.outbox` (see [When the mail server is
 down](#when-the-mail-server-is-down)):
@@ -3930,10 +4135,12 @@ Revocation, under `cert-alert.revocation`:
 | `default-ocsp-url`     | unset               | Responder to ask about a certificate that names none; the certificate's own always wins |
 | `allow-unverified-crl` | `true`              | Believe a CRL whose signature could not be checked |
 | `crl-cache-ttl`        | `6h`                | Ceiling on how long a fetched list is reused |
+| `crl-cache-max-bytes`  | `67108864`          | Most of the fetched lists held at once, as downloaded; the least recently used goes first. Nothing is held between runs |
 | `max-crl-bytes`        | `16777216`          | A larger list is dropped as it downloads     |
 | `connect-timeout`      | `10s`               | Reaching a distribution point or responder   |
 | `read-timeout`         | `30s`               | Each wait for one to answer                  |
 | `max-fetch-time`       | `60s`               | The whole of one download, redirects included |
+| `max-run-time`         | `20h`               | A scheduled run that takes longer stops, and the next one starts afresh |
 | `allowed-hosts`        | empty (anywhere)    | The only hosts lists and responders are fetched from, when set: names, `*.domain`, addresses or ranges. Link-local and metadata addresses never; loopback only when named |
 
 The endpoint probe, under `cert-alert.probe`:
@@ -3944,6 +4151,7 @@ The endpoint probe, under `cert-alert.probe`:
 | `default-port`    | `443`   | Offered when the entry's URL names no port            |
 | `connect-timeout` | `5s`    | How long to wait for the connection                   |
 | `read-timeout`    | `5s`    | How long to wait for the handshake                    |
+| `refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Addresses never connected to, whatever the entry says |
 
 Access, under `cert-alert.security`:
 
@@ -3997,6 +4205,23 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### Notifications stop until a base DN is allowed
+
+**After this upgrade nobody is notified about anything** — no round-up, no alert on the page, no
+email to a point of contact — until an administrator adds at least one allowed base DN on the
+notifications page. Notifications are now sent only about people and servers under an allowed
+base DN, and the list starts empty (migration V44 adds `allowed_base_dn`). The log warns at
+startup and at every round-up while it is empty, and administrators see a notice on every
+page.
+
+To carry on as before, add the base of each part of the directory you are answerable for —
+for example `ou=servers,dc=example,dc=gov` and `ou=people,dc=example,dc=gov` — or set
+`cert-alert.notifications.allowed-base-dns` (Helm `notifications.allowedBaseDns`, or
+`CERT_ALERT_NOTIFICATIONS_ALLOWED_BASE_DNS_0`, `_1`, ...) before upgrading, so the list is
+started as it comes up. Who is told about an allowed entry is unchanged. The alert channels to
+operators and webhooks are unaffected. See [Allowed base
+DNs](#allowed-base-dns-who-is-notified-about-at-all).
 
 ### The client's address behind a proxy, and the chart's trusted proxies
 

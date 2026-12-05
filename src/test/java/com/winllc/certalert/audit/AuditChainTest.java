@@ -185,6 +185,33 @@ class AuditChainTest {
         repository.deleteAll();
     }
 
+    /** A backlog is pruned a chunk at a time, the anchor moving with each, and recorded once. */
+    @Test
+    void aBacklogIsPrunedInChunksAndRecordedOnce() {
+        Instant old = Instant.now().minus(Duration.ofDays(40));
+        long head = store.headSeq();
+        for (int i = 0; i < 5; i++) {
+            audit.record(event("test.old").time(old.plusSeconds(i)));
+        }
+        audit.record(event("test.recent"));
+        audit.record(event("test.recent"));
+
+        properties.setRetentionDays(30);
+        retention.chunk(2);
+        try {
+            assertThat(retention.prune()).isEqualTo(5);
+        } finally {
+            retention.chunk(AuditRetention.CHUNK);
+        }
+
+        assertThat(store.firstSeq()).isEqualTo(head + 6);
+        assertThat(store.chainState().prunedThroughSeq()).isEqualTo(head + 5);
+        assertThat(verifier.verify().intact()).isTrue();
+        List<StoredEvent> recorded = store.after(head + 7, 10);
+        assertThat(recorded).singleElement().satisfies(pruned -> assertThat(pruned.line())
+                .contains("\"count\":5", "\"fromSeq\":" + (head + 1), "\"toSeq\":" + (head + 5)));
+    }
+
     @Test
     void verificationAfterPruningReportsTheAnchor() {
         Instant old = Instant.now().minus(Duration.ofDays(40));
@@ -230,10 +257,34 @@ class AuditChainTest {
                         event("test.export").detail("run", run)))).join();
             }
             seen.add(e.getSeq());
+            // Each batch is read in its own short transaction; none is open while the
+            // consumer writes to a client that may be slow.
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive()).isFalse();
         });
 
         assertThat(handed).isEqualTo(1_005);
         assertThat(seen).doesNotHaveDuplicates().allMatch(seq -> seq <= upTo);
+    }
+
+    /** An export writes to whoever downloads it at their pace: no transaction is open meanwhile. */
+    @Test
+    void anExportHandsOnEachBatchWithNoTransactionOpen() {
+        String run = "export-" + System.nanoTime();
+        List<AuditRecord> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 1_005; i++) {
+            many.add(event("test.export").detail("run", run));
+        }
+        audit.recordAll(many);
+        AuditQuery query = new AuditQuery(null, null, null, "test.export", null, null, null, null, null, run);
+
+        List<Boolean> inTransaction = new java.util.ArrayList<>();
+        int handed = store.forEach(query, store.headSeq(), 2_000,
+                e -> inTransaction.add(org.springframework.transaction.support.TransactionSynchronizationManager
+                        .isActualTransactionActive()));
+
+        assertThat(handed).isEqualTo(1_005);
+        assertThat(inTransaction).hasSize(1_005).containsOnly(false);
     }
 
     @Test

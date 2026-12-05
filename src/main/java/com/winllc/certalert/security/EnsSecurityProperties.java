@@ -89,6 +89,22 @@ public class EnsSecurityProperties {
         /** {@code ENS_CONSENT_BANNER_FILE}: the text from a file instead; wins over {@link #text}. */
         private String file;
 
+        /**
+         * {@code ENS_CONSENT_BANNER_PER_ADDRESS}: acknowledgments one client address may make a
+         * minute, beyond which they are refused (429) rather than recorded. Behind a proxy this
+         * application does not trust to name the client ({@code ENS_X509_TRUSTED_PROXIES}),
+         * every browser has the proxy's address and shares this.
+         */
+        private int perAddress = com.winllc.certalert.web.ConsentController.PER_ADDRESS;
+
+        public int getPerAddress() {
+            return perAddress;
+        }
+
+        public void setPerAddress(int perAddress) {
+            this.perAddress = perAddress;
+        }
+
         public boolean isEnabled() {
             return enabled;
         }

@@ -1,6 +1,8 @@
 package com.winllc.certalert.config;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** The notification module, bound from {@code cert-alert.notifications}. */
@@ -20,6 +22,16 @@ public class NotificationProperties {
      */
     private Duration repeatAfter = Duration.ofDays(7);
 
+    /**
+     * Base DNs to start the allowed list with, where it is empty when the application
+     * starts. Notifications are sent only about entries under an allowed base DN, and the
+     * list is managed on the notifications page; this is for a deployment that wants it set
+     * before anybody signs in. Applied once, to an empty list, and never again: a base
+     * removed on the page is not put back by the next restart. Empty by default, and an
+     * empty list sends nothing.
+     */
+    private List<String> allowedBaseDns = new ArrayList<>();
+
     private final Digest digest = new Digest();
     private final Email email = new Email();
     private final Retention retention = new Retention();
@@ -38,6 +50,14 @@ public class NotificationProperties {
 
     public void setRepeatAfter(Duration repeatAfter) {
         this.repeatAfter = repeatAfter;
+    }
+
+    public List<String> getAllowedBaseDns() {
+        return allowedBaseDns;
+    }
+
+    public void setAllowedBaseDns(List<String> allowedBaseDns) {
+        this.allowedBaseDns = allowedBaseDns == null ? new ArrayList<>() : allowedBaseDns;
     }
 
     public Digest getDigest() {

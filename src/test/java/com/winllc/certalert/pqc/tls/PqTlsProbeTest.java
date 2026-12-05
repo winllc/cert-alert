@@ -141,4 +141,58 @@ class PqTlsProbeTest {
                 .isInstanceOf(EndpointProbeException.class)
                 .hasMessageContaining("Connection refused");
     }
+
+    /**
+     * An endpoint that drips its answer a byte at a time, each just inside the read timeout,
+     * is cut off when the connection's time is up - the connect and read timeouts together -
+     * and once the test's own time limit has passed nothing more is asked.
+     */
+    @Test
+    void anEndpointDrippingItsAnswerIsCutOffAndTheTestStopsAsking() throws Exception {
+        com.winllc.certalert.config.ProbeProperties properties = new com.winllc.certalert.config.ProbeProperties();
+        properties.setConnectTimeout(java.time.Duration.ofMillis(500));
+        properties.setReadTimeout(java.time.Duration.ofMillis(500));
+        try (java.net.ServerSocket listening = new java.net.ServerSocket(0, 50, ADDRESS)) {
+            Thread server = Thread.ofVirtual().start(() -> {
+                while (!listening.isClosed()) {
+                    try {
+                        java.net.Socket accepted = listening.accept();
+                        Thread.ofVirtual().start(() -> drip(accepted));
+                    } catch (IOException e) {
+                        return;
+                    }
+                }
+            });
+            long started = System.nanoTime();
+
+            PqTlsProbe.Findings findings = new PqTlsProbe(properties).run(ADDRESS, null, listening.getLocalPort(), STANDARDS,
+                    System.nanoTime() + java.time.Duration.ofMillis(1500).toNanos());
+
+            java.time.Duration took = java.time.Duration.ofNanos(System.nanoTime() - started);
+            assertThat(findings.classicalDetail()).startsWith("No complete answer within");
+            assertThat(findings.groups()).anySatisfy(group ->
+                    assertThat(group.detail()).isEqualTo("Not asked: the test ran out of time"));
+            assertThat(findings.tls12Detail()).isEqualTo("Not asked: the test ran out of time");
+            // The time limit, and at most one connection's time past it.
+            assertThat(took).isLessThan(java.time.Duration.ofSeconds(4));
+            server.interrupt();
+        }
+    }
+
+    /** A record header promising a long handshake message, then a byte every 300 ms. */
+    private static void drip(java.net.Socket socket) {
+        try (socket) {
+            socket.getInputStream().read(new byte[4096]);
+            java.io.OutputStream out = socket.getOutputStream();
+            out.write(new byte[] {0x16, 0x03, 0x03, 0x3F, (byte) 0xF0});
+            out.flush();
+            for (int i = 0; i < 1000; i++) {
+                Thread.sleep(300);
+                out.write(0x02);
+                out.flush();
+            }
+        } catch (IOException | InterruptedException e) {
+            // the probe hung up
+        }
+    }
 }
