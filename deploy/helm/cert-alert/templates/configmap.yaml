@@ -35,6 +35,8 @@ data:
   CERT_ALERT_DB_NAME: {{ $v.database.name | quote }}
   CERT_ALERT_DB_USER: {{ $v.database.username | quote }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_DB_POOL_SIZE" "value" $v.database.poolSize) }}
+  {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_DB_CONNECTION_TIMEOUT_MS" "value" $v.database.connectionTimeoutMs) }}
+  {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_DB_LEAK_DETECTION_MS" "value" $v.database.leakDetectionMs) }}
   {{- include "cert-alert.envLine" (dict "name" "CERT_ALERT_SCHEDULER_THREADS" "value" $v.schedulerThreads) }}
   # Directory.
   CERT_ALERT_LDAP_URL: {{ required "ldap.url is required: the directory to read, e.g. ldaps://directory.example.gov:636" $v.ldap.url | quote }}

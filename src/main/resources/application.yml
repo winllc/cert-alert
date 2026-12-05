@@ -178,13 +178,17 @@ management:
         # The process itself, nothing it talks to.
         liveness:
           include: livenessState
-        # What it cannot serve without: the database, and an audit log it can write (a
-        # sign-in that cannot be audited is refused). Not the directory: everything here
-        # is served from the cache and certificates sign in from it, so a directory outage
-        # is a reason to page somebody, not to stop serving. Add ldap here
-        # (MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE) to make it one.
+        # Whether this replica may be sent requests: started, and an audit log it can write
+        # (a sign-in that cannot be audited is refused). Not the database, which every
+        # replica shares: when it is slow, or the connection pool is busy, every replica
+        # would fail its probe at once and the load balancer would answer nothing at all,
+        # where waiting a few seconds would have served the page. A database that is down is
+        # still DOWN in /actuator/health, for monitoring. Not the directory either:
+        # everything here is served from the cache and certificates sign in from it, so a
+        # directory outage is a reason to page somebody, not to stop serving. Add db or ldap
+        # here (MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE) to make it one.
         readiness:
-          include: readinessState,db,auditLog
+          include: readinessState,auditLog
 
 # The ENS Solutions license is not configured here. Where it is kept comes from the
 # environment - ENS_LICENSE_FILE (default /etc/ens/certalert.lic) and ENS_LICENSE_STATE_DIR

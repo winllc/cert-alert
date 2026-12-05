@@ -843,10 +843,13 @@ The ENS platform baseline:
   either way. The Helm chart sets the port (`metrics.enabled`, default on, port `9090`) and
   points its probes at it.
 - **Health**: `/actuator/health/liveness` is the process alone; `/actuator/health/readiness`
-  is the database and the audit log being writable (`auditLog`: the `ENS_AUDIT_FILE` output,
-  when set). The directory is deliberately not in readiness — everything is served from the
-  cache, and certificates sign in from it — add `ldap` with
-  `MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE=readinessState,db,auditLog,ldap` to make it
+  is the audit log being writable (`auditLog`: the `ENS_AUDIT_FILE` output, when set). The
+  database is not in readiness: every replica shares it, so a slow database or a busy
+  connection pool would take every replica out of the load balancer at once, turning slow
+  into down. It is still in `/actuator/health`, for monitoring. The directory is deliberately
+  not in readiness either — everything is served from the cache, and certificates sign in from
+  it. Add either with
+  `MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE=readinessState,auditLog,db,ldap` to make it
   one. Details are shown only to administrators.
 - **Business metrics** (Prometheus names):
 
@@ -3549,8 +3552,8 @@ bound to it. Upgrade with the volume mounted (and, in Helm, with one replica), t
 **Helm.** `replicaCount: 2` (with the license volume as above) gives a `RollingUpdate`
 strategy with `maxUnavailable: 0` and `minReadySeconds`, a PodDisruptionBudget
 (`minAvailable: 1`), a preference for spreading the pods across nodes, and a short `preStop`
-pause so a pod leaves the Service before it stops taking requests. Readiness is the database
-and the audit log; a pod is not sent traffic until it is ready. With one replica nothing
+pause so a pod leaves the Service before it stops taking requests. Readiness is the audit
+log (not the shared database, see Health); a pod is not sent traffic until it is ready. With one replica nothing
 changes: `Recreate`, no budget.
 
 ### Schema migrations: expand and contract
