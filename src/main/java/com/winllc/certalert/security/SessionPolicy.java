@@ -99,14 +99,14 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
     static final String LAST_SEEN = SessionPolicy.class.getName() + ".lastSeen";
 
     /** Its idle limit, with sessions in the database: its stored expiry is a little later. */
-    static final String IDLE_LIMIT = SessionPolicy.class.getName() + ".idleLimit";
+    public static final String IDLE_LIMIT = SessionPolicy.class.getName() + ".idleLimit";
 
     /**
      * How far beyond its idle limit a stored session's expiry is put, with sessions in the
      * database: long enough that the session is still there to be refused - and recorded as
      * idle - on its next request, rather than having vanished under it.
      */
-    static final Duration STORED_SLACK = Duration.ofMinutes(5);
+    public static final Duration STORED_SLACK = Duration.ofMinutes(5);
 
     /**
      * How stale {@link #LAST_SEEN} may be before a request writes it again. Every request

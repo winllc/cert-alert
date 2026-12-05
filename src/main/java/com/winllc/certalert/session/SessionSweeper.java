@@ -27,6 +27,12 @@ import org.springframework.stereotype.Component;
  * comes back is refused and recorded on that request instead; these are the ones that never
  * came back. A session that a sign-out or the policy ended is not recorded again.
  *
+ * <p>A signed-in session with an idle limit is cleared {@link #AHEAD} before its stored
+ * expiry - by then it is minutes past its idle limit. Spring Session deletes a session it
+ * finds expired when a request asks for it, without a word: one that came back after its
+ * stored expiry but before this got to it went unrecorded. Clearing it ahead means this gets
+ * there first unless it has fallen behind.
+ *
  * <p>A session nobody signed in to - one a visit to the sign-in page made for its CSRF token,
  * or a saved request - has nothing to record, and those are cleared in bulk, a few thousand
  * rows to a statement. The signed-in ones are read a batch at a time. Either way a pass keeps
@@ -47,6 +53,12 @@ public class SessionSweeper implements BeanClassLoaderAware {
 
     /** How long one pass may keep going while there is more to clear; the next takes the rest. */
     static final java.time.Duration BUDGET = java.time.Duration.ofSeconds(30);
+
+    /**
+     * How long before its stored expiry a signed-in session with an idle limit is cleared:
+     * more than a sweep's interval and budget, well inside {@link SessionPolicy#STORED_SLACK}.
+     */
+    static final java.time.Duration AHEAD = java.time.Duration.ofMinutes(2);
 
     private final JdbcTemplate jdbc;
     private final JobLocks locks;
@@ -91,26 +103,32 @@ public class SessionSweeper implements BeanClassLoaderAware {
                     now, SessionPolicy.SIGNED_IN_AT);
             cleared += deleted;
         } while (deleted == BULK && System.nanoTime() < deadline);
+        long ahead = now + AHEAD.toMillis();
         int looked;
         do {
             List<Map<String, Object>> expired = jdbc.queryForList(
-                    "SELECT PRIMARY_ID, SESSION_ID FROM SPRING_SESSION WHERE EXPIRY_TIME < ? ORDER BY EXPIRY_TIME", now);
+                    "SELECT s.PRIMARY_ID, s.SESSION_ID FROM SPRING_SESSION s WHERE s.EXPIRY_TIME < ? "
+                            + "OR (s.EXPIRY_TIME < ? AND EXISTS (SELECT 1 FROM SPRING_SESSION_ATTRIBUTES a "
+                            + "WHERE a.SESSION_PRIMARY_ID = s.PRIMARY_ID AND a.ATTRIBUTE_NAME = ?)) "
+                            + "ORDER BY s.EXPIRY_TIME",
+                    now, ahead, SessionPolicy.IDLE_LIMIT);
             looked = expired.size();
-            cleared += clear(expired, now);
+            cleared += clear(expired, now, ahead);
         } while (looked == BATCH && System.nanoTime() < deadline);
         return cleared;
     }
 
     /** Clears these expired sessions one by one, recording the signed-in ones. */
-    private int clear(List<Map<String, Object>> expired, long now) {
+    private int clear(List<Map<String, Object>> expired, long now, long ahead) {
         int cleared = 0;
         for (Map<String, Object> row : expired) {
             String primaryId = String.valueOf(row.get("PRIMARY_ID")).trim();
             String sessionId = String.valueOf(row.get("SESSION_ID")).trim();
             Map<String, Object> attributes = attributesOf(primaryId);
+            long by = attributes.get(SessionPolicy.IDLE_LIMIT) != null ? ahead : now;
             // Deleted first, and only if it is still expired: a session used in the meantime
             // has moved its expiry on and is not this sweep's to clear or to record.
-            if (jdbc.update("DELETE FROM SPRING_SESSION WHERE PRIMARY_ID = ? AND EXPIRY_TIME < ?", primaryId, now) == 0) {
+            if (jdbc.update("DELETE FROM SPRING_SESSION WHERE PRIMARY_ID = ? AND EXPIRY_TIME < ?", primaryId, by) == 0) {
                 continue;
             }
             cleared++;
@@ -127,7 +145,7 @@ public class SessionSweeper implements BeanClassLoaderAware {
         Map<String, Object> attributes = new HashMap<>();
         jdbc.query(
                 "SELECT ATTRIBUTE_NAME, ATTRIBUTE_BYTES FROM SPRING_SESSION_ATTRIBUTES "
-                        + "WHERE SESSION_PRIMARY_ID = ? AND ATTRIBUTE_NAME IN (?, ?, ?)",
+                        + "WHERE SESSION_PRIMARY_ID = ? AND ATTRIBUTE_NAME IN (?, ?, ?, ?)",
                 rs -> {
                     String name = rs.getString(1);
                     try {
@@ -141,7 +159,8 @@ public class SessionSweeper implements BeanClassLoaderAware {
                 primaryId,
                 SessionPolicy.SIGNED_IN_AT,
                 SessionPolicy.SIGNED_IN_AS,
-                SessionPolicy.ENDED);
+                SessionPolicy.ENDED,
+                SessionPolicy.IDLE_LIMIT);
         return attributes;
     }
 }

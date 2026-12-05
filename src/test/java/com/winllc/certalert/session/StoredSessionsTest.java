@@ -281,6 +281,32 @@ class StoredSessionsTest {
     }
 
     /**
+     * A signed-in session is cleared, and recorded as idle, a little before its stored expiry
+     * - minutes past its idle limit by then. Spring Session deletes a session it finds expired
+     * when a request asks for it, unrecorded: one that came back after its stored expiry but
+     * before the sweep went missing from the trail. A session nobody signed in to keeps its
+     * whole time.
+     */
+    @Test
+    void aSignedInSessionIsClearedAndRecordedAheadOfItsStoredExpiry() throws Exception {
+        Browser browser = signIn(replica());
+        long head = auditStore.headSeq();
+        long soon = Instant.now().plus(Duration.ofSeconds(60)).toEpochMilli();
+        jdbc.update("UPDATE SPRING_SESSION SET EXPIRY_TIME = ? WHERE SESSION_ID = ?", soon, browser.sessionId());
+        jdbc.update("INSERT INTO SPRING_SESSION (PRIMARY_ID, SESSION_ID, CREATION_TIME, LAST_ACCESS_TIME, "
+                + "MAX_INACTIVE_INTERVAL, EXPIRY_TIME) VALUES (?, ?, ?, ?, ?, ?)",
+                java.util.UUID.randomUUID().toString(), "not-signed-in", soon, soon, 900, soon);
+
+        assertThat(sweeper.sweepOnce()).isEqualTo(1);
+
+        assertThat(sessions.findById(browser.sessionId())).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE SESSION_ID = 'not-signed-in'",
+                Integer.class)).isEqualTo(1);
+        assertThat(expiries(head)).singleElement().satisfies(line -> assertThat(line)
+                .contains("\"reason\":\"idle\""));
+    }
+
+    /**
      * Sessions nobody signed in to - a visit to the sign-in page makes one - are cleared in
      * bulk, and a pass keeps going while there are more: more than one batch's worth of them
      * goes in one sweep, so a steady stream of them cannot outpace it.
