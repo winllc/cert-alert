@@ -252,7 +252,7 @@ public class SecurityConfig {
 
         // Not back to a page the person signing in may not read (see SignInSuccessHandler),
         // whichever way they signed in.
-        SignInSuccessHandler signInSuccess = new SignInSuccessHandler(privileges);
+        SignInSuccessHandler signInSuccess = new SignInSuccessHandler(privileges, sessionPolicy);
 
         // OpenID Connect and SAML, each only where it is configured.
         sso.apply(http, authenticationEvents, signInSuccess);

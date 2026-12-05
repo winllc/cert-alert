@@ -282,6 +282,61 @@ class StoredSessionsTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION", Integer.class)).isEqualTo(before);
     }
 
+    /**
+     * Requests that arrive together on one session - a page's own requests, a second tab -
+     * each write what the session did not have when they read it: the session policy's
+     * first-request attributes, a CSRF token. They are written as one row per attribute,
+     * and the second request to add the same one used to fail on its primary key
+     * ("duplicate key value violates unique constraint spring_session_attributes_pk").
+     */
+    @Test
+    void requestsArrivingTogetherOnOneSessionAllSucceed() throws Exception {
+        int together = 8;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(together);
+        try {
+            for (int round = 0; round < 5; round++) {
+                MvcResult login = replica().perform(formLogin().user("sam").password("password")).andReturn();
+                Cookie cookie = login.getResponse().getCookie("SESSION");
+                assertThat(cookie).as("a SESSION cookie").isNotNull();
+                java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(together);
+                List<java.util.concurrent.Future<Integer>> answers = new java.util.ArrayList<>();
+                for (int i = 0; i < together; i++) {
+                    MockMvc replica = replica();
+                    answers.add(pool.submit(() -> {
+                        start.await();
+                        return replica.perform(get("/api/v1/stats/users").cookie(cookie))
+                                .andReturn().getResponse().getStatus();
+                    }));
+                }
+                for (java.util.concurrent.Future<Integer> answer : answers) {
+                    assertThat(answer.get(60, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(200);
+                }
+                jdbc.update("DELETE FROM SPRING_SESSION");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * The same attribute added to one session by two requests at once - here, two copies of
+     * it read before either was written - is written by both: the later one wins.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAttributeAddedByTwoRequestsAtOnceIsWrittenByBoth() throws Exception {
+        Browser browser = signIn(replica());
+        Session first = sessions.findById(browser.sessionId());
+        Session second = sessions.findById(browser.sessionId());
+        first.setAttribute("added.together", "first");
+        second.setAttribute("added.together", "second");
+
+        save(first);
+        save(second);
+
+        assertThat((Object) sessions.findById(browser.sessionId()).getAttribute("added.together")).isEqualTo("second");
+    }
+
     @SuppressWarnings("unchecked")
     private void save(Session session) {
         sessions.save(session);

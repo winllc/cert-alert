@@ -40,9 +40,15 @@ public final class SignInSuccessHandler extends SavedRequestAwareAuthenticationS
 
     private final RequestCache requestCache = new HttpSessionRequestCache();
     private final ObjectProvider<WebInvocationPrivilegeEvaluator> privileges;
+    private final SessionPolicy sessions;
 
-    public SignInSuccessHandler(ObjectProvider<WebInvocationPrivilegeEvaluator> privileges) {
+    /**
+     * @param sessions takes the signed-in session on in this request, the only one that
+     *     signs in (see {@link SessionPolicy#signedInBy}); null leaves that to the next request
+     */
+    public SignInSuccessHandler(ObjectProvider<WebInvocationPrivilegeEvaluator> privileges, SessionPolicy sessions) {
         this.privileges = privileges;
+        this.sessions = sessions;
     }
 
     /** Where somebody not signed in is sent: the sign-in page, by a relative redirect. */
@@ -56,6 +62,9 @@ public final class SignInSuccessHandler extends SavedRequestAwareAuthenticationS
     public void onAuthenticationSuccess(
             HttpServletRequest request, HttpServletResponse response, Authentication authentication)
             throws ServletException, IOException {
+        if (sessions != null) {
+            sessions.signedInBy(request, authentication);
+        }
         SavedRequest saved = requestCache.getRequest(request, response);
         if (saved instanceof DefaultSavedRequest page) {
             if (mayRead(page, authentication)) {

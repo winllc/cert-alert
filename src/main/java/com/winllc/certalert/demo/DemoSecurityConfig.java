@@ -201,7 +201,7 @@ public class DemoSecurityConfig {
                                 signedIn(authentication.get()) && isRead(context.getRequest()))))
                 // Not back to the page the last account was on when this one may not read it.
                 .formLogin(form -> form.loginPage("/login")
-                        .successHandler(new SignInSuccessHandler(privileges))
+                        .successHandler(new SignInSuccessHandler(privileges, sessionPolicy))
                         .permitAll())
                 .logout(logout -> logout
                         .addLogoutHandler(sessionPolicy::loggingOut)

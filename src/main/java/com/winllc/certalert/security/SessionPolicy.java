@@ -207,9 +207,43 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         }
     }
 
-    /** A session's first signed-in request: a new id, its timeouts, and its place in the register. */
+    /**
+     * A sign-in by password, OpenID Connect or SAML, in the request that signed in (see
+     * {@link SignInSuccessHandler}): the session is taken on here, once, rather than by the
+     * first request after it - which, for a page, is several requests at once. Requests on
+     * one session that ran at the same time each took it on: each gave it a new id, and each
+     * wrote the same new attributes. With sessions in the database the second of those
+     * writes failed on the attributes' primary key, and whichever request wrote last left
+     * its own id on the session, signing out a browser that kept another's cookie.
+     *
+     * <p>No new id here: Spring Security has just given the session one, for the sign-in.
+     * A client certificate is still taken on by its first request (see {@link #check}).
+     */
+    public void signedInBy(HttpServletRequest request, Authentication authentication) {
+        HttpSession session = request.getSession(false);
+        if (session == null || authentication == null) {
+            return;
+        }
+        try {
+            if (session.getAttribute(SIGNED_IN_AS) instanceof Authentication previous
+                    && !keyOf(previous).equals(keyOf(authentication))) {
+                handOver(session);
+            }
+            signedIn(request, authentication, false);
+        } catch (IllegalStateException invalidated) {
+            // ended in the meantime: its next request starts afresh
+        }
+    }
+
     private void signedIn(HttpServletRequest request, Authentication authentication) {
-        request.changeSessionId();
+        signedIn(request, authentication, true);
+    }
+
+    /** A session's first signed-in request: a new id, its timeouts, and its place in the register. */
+    private void signedIn(HttpServletRequest request, Authentication authentication, boolean newId) {
+        if (newId) {
+            request.changeSessionId();
+        }
         HttpSession session = request.getSession(false);
         Instant now = Instant.now(clock);
         session.setAttribute(SIGNED_IN_AT, now);

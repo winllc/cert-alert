@@ -40,6 +40,43 @@ import org.springframework.session.web.http.SessionRepositoryFilter;
 @EnableJdbcHttpSession(cleanupCron = Scheduled.CRON_DISABLED)
 public class SessionStoreConfig {
 
+    /**
+     * An attribute is added with an upsert rather than a plain INSERT. Spring Session writes a
+     * request's new attributes when the request ends, as rows of their own: two requests on
+     * one session that each add the same attribute (a page's requests together, two tabs, a
+     * CSRF token made by both) both INSERT it, and the second failed on the primary key -
+     * "duplicate key value violates unique constraint spring_session_attributes_pk" - losing
+     * that request's changes to the session. Now the later write wins, as it does for an
+     * attribute that was already there. PostgreSQL and H2; any other database keeps Spring
+     * Session's own statement.
+     */
+    @Bean
+    public SessionRepositoryCustomizer<JdbcIndexedSessionRepository> attributesUpserted(javax.sql.DataSource dataSource) {
+        String database = databaseOf(dataSource);
+        return repository -> {
+            if (database.contains("postgresql")) {
+                new org.springframework.session.jdbc.PostgreSqlJdbcIndexedSessionRepositoryCustomizer()
+                        .customize(repository);
+            } else if (database.contains("h2")) {
+                repository.setCreateSessionAttributeQuery("""
+                        MERGE INTO %TABLE_NAME%_ATTRIBUTES (SESSION_PRIMARY_ID, ATTRIBUTE_NAME, ATTRIBUTE_BYTES)
+                        KEY (SESSION_PRIMARY_ID, ATTRIBUTE_NAME)
+                        VALUES (?, ?, ?)
+                        """);
+            }
+        };
+    }
+
+    private static String databaseOf(javax.sql.DataSource dataSource) {
+        try {
+            String name = org.springframework.jdbc.support.JdbcUtils.extractDatabaseMetaData(
+                    dataSource, java.sql.DatabaseMetaData::getDatabaseProductName);
+            return name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        } catch (org.springframework.jdbc.support.MetaDataAccessException e) {
+            return "";
+        }
+    }
+
     @Bean
     public SessionRepositoryCustomizer<JdbcIndexedSessionRepository> sessionTimeout(
             @Value("${server.servlet.session.timeout:15m}") Duration timeout) {
