@@ -263,6 +263,9 @@ cert-alert:
     #   assumed-duration: 30m
 
     sync:
+      # False unschedules every job here - the hourly refresh, round-up, revocation check,
+      # cleanup and prune as well as the two sweeps - so they run only when started through the
+      # API. Not a way to switch off just the sweeps: without the refresh, expiry alerts stop.
       enabled: true
       # The two sweeps are staggered so they never run at once.
       users-cron: "0 0 2 * * *"
@@ -296,7 +299,9 @@ cert-alert:
     changelog:
       enabled: false
       base-dn: cn=changelog
-      filter: "(&(objectClass=changeLogEntry)(changeNumber>={0}))"
+      # {0} is the first change number wanted and {1} the last of the batch: bounded on both
+      # sides, every change the filter selects fits in one read.
+      filter: "(&(objectClass=changeLogEntry)(changeNumber>={0})(changeNumber<={1}))"
       poll-interval: 10s
       batch-size: 500
       # LATEST or BEGINNING. LATEST is right after a full sweep has populated the cache;
@@ -455,7 +460,8 @@ cert-alert:
   # by hand answers 202 and is asked after at /api/v1/jobs/{id} (job_run).
   cluster:
     # How long a job's lock lasts before it is renewed (at half this, while the job runs).
-    # A replica that dies holding one releases it after this long.
+    # A replica that dies holding one releases it after this long. A job whose lock could not
+    # be renewed in time stops at its next page rather than run alongside another replica.
     lock-at-most-for: ${CERT_ALERT_CLUSTER_LOCK_AT_MOST_FOR:10m}
     # How long a run started by hand is kept for the page to ask after.
     run-retention: 7d
@@ -516,12 +522,18 @@ cert-alert:
     workers: 8
     allow-unverified-crl: true
     crl-cache-ttl: 6h
+    # Most of the fetched lists held at once, counted as downloaded (a parsed list is several
+    # times that on the heap); the least recently used is dropped first. Cleared after a run.
+    crl-cache-max-bytes: 67108864
     # Counted as it downloads; a list over this is dropped there and then.
     max-crl-bytes: 16777216
     connect-timeout: 10s
     read-timeout: 30s
     # The whole of one download, redirects included.
     max-fetch-time: 60s
+    # The longest one scheduled run may take. A run still going holds its lock and the next
+    # night's is skipped, so one that reaches this stops and the next run starts afresh.
+    max-run-time: 20h
     # Where lists and responders may be fetched from, when set: host names, *.domain, or
     # addresses and ranges (10.20.0.0/16). Empty: wherever the certificates say - except
     # link-local and cloud metadata addresses, which are never fetched from, and loopback,
@@ -538,6 +550,9 @@ cert-alert:
     default-port: 443
     connect-timeout: 5s
     read-timeout: 5s
+    # Never connected to, whatever a directory entry's serverURL says: loopback, link-local
+    # (cloud metadata), unspecified, multicast and broadcast. Remove an entry to allow it.
+    refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
 
   # Post-quantum compliance (licensed as risk analysis, risky-names; the TLS test as
   # endpoint-checks). The dates and algorithms are not here: they are in the standards file,
@@ -657,6 +672,9 @@ cert-alert:
       # started in. Set it in your own configuration, or in the environment as
       # CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY.
       # template-directory: /etc/cert-alert/templates
+    # Off by default. When on, removes notifications read more than "after" ago, and those
+    # addressed to nobody who can sign in to read them (a distribution list, a serverPOC that
+    # names no entry) once older than "after" and repeat-after.
     retention:
       enabled: false
       after: 90d

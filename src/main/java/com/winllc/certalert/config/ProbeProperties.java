@@ -1,6 +1,8 @@
 package com.winllc.certalert.config;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -25,6 +27,18 @@ public class ProbeProperties {
 
     /** How long to wait for the handshake once connected. */
     private Duration readTimeout = Duration.ofSeconds(5);
+
+    /**
+     * Addresses never connected to, whatever the directory says a server's address is - the
+     * same list, for the same reason, as {@code cert-alert.pqc.endpoint-test.refused-networks}:
+     * loopback, link-local (where cloud metadata services listen), unspecified, multicast and
+     * broadcast. The host comes from a directory entry, which is somebody else's free text, the
+     * port from whoever presses the button, and the connection is made from inside the network
+     * this runs on.
+     */
+    private List<String> refusedNetworks = new ArrayList<>(List.of(
+            "127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "0.0.0.0/8", "::/128",
+            "224.0.0.0/4", "ff00::/8", "255.255.255.255/32"));
 
     public boolean isEnabled() {
         return enabled;
@@ -56,5 +70,13 @@ public class ProbeProperties {
 
     public void setReadTimeout(Duration readTimeout) {
         this.readTimeout = readTimeout;
+    }
+
+    public List<String> getRefusedNetworks() {
+        return refusedNetworks;
+    }
+
+    public void setRefusedNetworks(List<String> refusedNetworks) {
+        this.refusedNetworks = refusedNetworks;
     }
 }

@@ -152,6 +152,27 @@ class RevocationServiceTest {
         }
     }
 
+    @Autowired
+    private com.winllc.certalert.config.RevocationProperties revocationProperties;
+
+    /**
+     * A run that runs out of time stops and says so: one still going would hold its lock,
+     * and every later night's run would be skipped.
+     */
+    @Test
+    void aRunOutOfTimeStopsAndSaysSo() {
+        Duration before = revocationProperties.getMaxRunTime();
+        revocationProperties.setMaxRunTime(Duration.ZERO);
+        try {
+            RevocationService.Result result = revocationService.checkAll();
+            assertThat(result.stoppedEarly()).isTrue();
+            assertThat(result.entries()).isZero();
+        } finally {
+            revocationProperties.setMaxRunTime(before);
+        }
+        assertThat(revocationService.checkAll().stoppedEarly()).isFalse();
+    }
+
     // --- what the check finds --------------------------------------------------------------
 
     @Test

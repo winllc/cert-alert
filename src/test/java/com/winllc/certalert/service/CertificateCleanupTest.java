@@ -52,7 +52,8 @@ class CertificateCleanupTest {
     @Autowired
     private DirectorySyncService syncService;
 
-    @Autowired
+    /** Spied on so a test can make the cache write fail after the directory has been changed. */
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     private DirectoryUserRepository users;
 
     @Autowired
@@ -92,7 +93,8 @@ class CertificateCleanupTest {
 
     /** Every person this class makes, so each case starts from an empty directory. */
     private static final List<String> UIDS =
-            List.of("lapsed", "recent", "compromised", "both", "untouched", "audited", "vanished");
+            List.of("lapsed", "recent", "compromised", "both", "untouched", "audited", "vanished",
+                    "unverified", "unanswered", "torn");
 
     /**
      * A fresh directory each time, because the subject of every case is what the directory
@@ -157,6 +159,44 @@ class CertificateCleanupTest {
         // publishing it - which is the case this feature exists for.
         assertThat(result.removed()).isEqualTo(1);
         assertThat(published(dn)).containsExactly(TestCertificates.sha256(fine));
+    }
+
+    /**
+     * A revocation nobody could show was the authority's - a list fetched over plain HTTP whose
+     * signature could not be checked - is not a reason to delete published data: whatever
+     * answered that address could have listed any serial.
+     */
+    @Test
+    void aCertificateRevokedOnlyByAnUnverifiedListIsLeftAlone() {
+        byte[] listed = TestCertificates.der("listed", NOW.minus(Duration.ofDays(10)), NOW.plus(Duration.ofDays(355)));
+        String dn = add("unverified", listed);
+        syncService.syncUsers();
+        markRevoked(TestCertificates.sha256(listed), NOW.minus(Duration.ofDays(30)),
+                "CRL from http://crl.example.gov/ca.crl" + com.winllc.certalert.revocation.RevocationChecker.UNVERIFIED);
+
+        CertificateCleanupService.Result result = cleanupService.run();
+
+        assertThat(result.removed()).isZero();
+        assertThat(result.unverified()).isEqualTo(1);
+        assertThat(published(dn)).containsExactly(TestCertificates.sha256(listed));
+    }
+
+    /** Nor is one whose last check went unanswered, since what it was revoked on is no longer known. */
+    @Test
+    void aRevocationWhoseLastCheckWentUnansweredIsNotEnoughEither() {
+        byte[] listed = TestCertificates.der("listed", NOW.minus(Duration.ofDays(10)), NOW.plus(Duration.ofDays(355)));
+        String dn = add("unanswered", listed);
+        syncService.syncUsers();
+        markRevoked(TestCertificates.sha256(listed), NOW.minus(Duration.ofDays(30)),
+                "CRL from http://crl.example.gov/ca.crl" + com.winllc.certalert.revocation.RevocationChecker.UNVERIFIED);
+        transactionTemplate.executeWithoutResult(status -> users.findAll().stream()
+                .flatMap(u -> users.findWithCertificatesById(u.getId()).stream())
+                .flatMap(u -> u.getCertificates().stream())
+                .forEach(c -> c.recordRevocation(RevocationStatus.UNKNOWN, null, null, null,
+                        "No distribution point answered", NOW.minus(Duration.ofHours(1)))));
+
+        assertThat(cleanupService.run().removed()).isZero();
+        assertThat(published(dn)).hasSize(1);
     }
 
     @Test
@@ -268,6 +308,32 @@ class CertificateCleanupTest {
                 .isFalse();
     }
 
+    /**
+     * The directory modify cannot be rolled back, so its audit record must not be either: a
+     * cache write that fails afterwards - the user sweep updating the same entry - leaves a
+     * stale row for the next sweep, and the deletion still on record.
+     */
+    @Test
+    void aDeletionIsRecordedEvenWhenTheCacheCannotBeUpdatedAfterIt() {
+        byte[] ancient = TestCertificates.der("torn", NOW.minus(Duration.ofDays(800)), NOW.minus(Duration.ofDays(300)));
+        byte[] current = TestCertificates.der("torn-new", NOW.minus(Duration.ofDays(10)), NOW.plus(Duration.ofDays(355)));
+        String dn = add("torn", ancient, current);
+        syncService.syncUsers();
+        Long id = users.findByDn(dn).orElseThrow().getId();
+        org.mockito.Mockito.doThrow(new org.springframework.orm.ObjectOptimisticLockingFailureException(DirectoryUser.class, id))
+                .when(users).save(org.mockito.ArgumentMatchers.<DirectoryUser>argThat(user -> user != null && dn.equals(user.getDn())));
+
+        CertificateCleanupService.Result result = cleanupService.run();
+
+        assertThat(result.failed()).isEqualTo(1);
+        assertThat(published(dn)).containsExactly(TestCertificates.sha256(current));
+        assertThat(audit.history(OwnerType.USER, id, PageRequest.of(0, 20)))
+                .anySatisfy(event -> {
+                    assertThat(event.getAction()).isEqualTo(AuditAction.CERTIFICATE_DELETED);
+                    assertThat(event.getCertificateFingerprint()).isEqualTo(TestCertificates.sha256(ancient));
+                });
+    }
+
     @Test
     void everyRemovalIsRecordedAgainstTheEntryItWasTakenFrom() {
         byte[] ancient = TestCertificates.der("audited",
@@ -328,8 +394,12 @@ class CertificateCleanupTest {
         });
     }
 
-    /** As the revocation check would have left it. */
+    /** As the revocation check would have left it, from a list whose signature checked out. */
     private void markRevoked(String fingerprint, Instant checkedAt) {
+        markRevoked(fingerprint, checkedAt, "CRL from http://crl.example.gov/ca.crl");
+    }
+
+    private void markRevoked(String fingerprint, Instant checkedAt, String detail) {
         transactionTemplate.executeWithoutResult(status -> {
             DirectoryUser user = users.findAll().stream()
                     .flatMap(u -> users.findWithCertificatesById(u.getId()).stream())
@@ -344,7 +414,7 @@ class CertificateCleanupTest {
                             RevocationMethod.CRL,
                             checkedAt,
                             "KEY_COMPROMISE",
-                            "CRL from http://crl.example.gov/ca.crl",
+                            detail,
                             checkedAt));
             users.save(user);
         });

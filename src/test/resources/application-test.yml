@@ -37,6 +37,9 @@ cert-alert:
 
   # Nothing classifies in the background while a test runs; tests that need the walk call
   # it. The local TLS servers the endpoint test is tested against listen on loopback.
+  # The probe tests connect to TLS servers on localhost; the metadata range is still refused.
+  probe:
+    refused-networks: [169.254.0.0/16]
   pqc:
     backfill-on-startup: false
     endpoint-test:

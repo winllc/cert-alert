@@ -1,5 +1,6 @@
 package com.winllc.certalert.web;
 
+import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.cluster.JobRunController;
 import com.winllc.certalert.cluster.JobRuns;
 import com.winllc.certalert.scheduling.DirectoryJobScheduler;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Somebody's own notifications.
@@ -44,11 +46,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class NotificationController {
 
     private final JobRuns runs;
+    private final JobLocks locks;
 
     /** What a background rehearsal is called on the run, and the lock that keeps it to one at a time. */
     static final String DRY_RUN_JOB = "expiry digest dry run";
 
-    private static final String DRY_RUN_LOCK = "expiry-digest-dry-run";
+    static final String DRY_RUN_LOCK = "expiry-digest-dry-run";
 
     /**
      * How much message text a background rehearsal's answer carries: it is kept on the run
@@ -70,8 +73,10 @@ public class NotificationController {
             NotificationSettingsService settingsService,
             NotificationProperties properties,
             SignedInDirectoryUser signedIn,
-            JobRuns runs) {
+            JobRuns runs,
+            JobLocks locks) {
         this.runs = runs;
+        this.locks = locks;
         this.notificationService = notificationService;
         this.settingsService = settingsService;
         this.properties = properties;
@@ -161,7 +166,12 @@ public class NotificationController {
                     () -> notificationService.digest(true).withPreviewsWithin(DRY_RUN_RESULT_CHARS)));
         }
         if (dryRun) {
-            return ResponseEntity.ok(notificationService.digest(true));
+            // Answered straight away, but under the same lock as one in the background: a
+            // rehearsal plans and renders the round-up for the whole directory, and a token
+            // allowed to run jobs could otherwise start one per request, side by side.
+            return ResponseEntity.ok(locks.runExclusively(DRY_RUN_LOCK, () -> notificationService.digest(true))
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                            "A rehearsal of the round-up is already running; try again when it has finished")));
         }
         return JobRunController.accepted(runs, "expiry digest", step -> step.exclusive(
                 DirectoryJobScheduler.EXPIRY_DIGEST, "expiry digest", () -> notificationService.digest(false)));

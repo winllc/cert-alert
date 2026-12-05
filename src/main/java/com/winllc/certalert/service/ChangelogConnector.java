@@ -3,6 +3,7 @@ package com.winllc.certalert.service;
 import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.audit.JobAudit;
 import com.winllc.certalert.domain.ChangelogCursor;
+import com.winllc.certalert.domain.SyncJob;
 import com.winllc.certalert.ldap.ChangelogBounds;
 import com.winllc.certalert.ldap.ChangelogEntry;
 import com.winllc.certalert.ldap.ChangelogProperties;
@@ -13,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -70,7 +72,14 @@ public class ChangelogConnector implements SmartLifecycle {
     /** The lock a poll holds, from the loop or started by hand. */
     public static final String LOCK = "changelog";
 
+    /** Tries at a change that keeps failing as if it could succeed later, before stepping over it. */
+    static final int ATTEMPTS_PER_CHANGE = 5;
+
     private final AtomicBoolean running = new AtomicBoolean(false);
+
+    /** The change that failed last, and how many times in a row; only the lock holder polls. */
+    private long failingChange = -1;
+    private int failures;
     private volatile Thread worker;
 
     public ChangelogConnector(
@@ -216,23 +225,30 @@ public class ChangelogConnector implements SmartLifecycle {
             return 0;
         }
 
-        List<ChangelogEntry> changes = changelogClient.readChanges(cursor.getLastChangeNumber(),
-                properties.getBatchSize());
+        LdapChangelogClient.Batch batch = changelogClient.readChanges(cursor.getLastChangeNumber(),
+                properties.getBatchSize(), bounds.last());
+        List<ChangelogEntry> changes = batch.changes();
         cursorStore.recordPoll(cursor.getId(), now, bounds);
-        if (changes.isEmpty()) {
-            return 0;
-        }
 
-        log.debug("Applying {} change(s) from {}", changes.size(), cursor.getLastChangeNumber() + 1);
+        if (!changes.isEmpty()) {
+            log.debug("Applying {} change(s) from {}", changes.size(), cursor.getLastChangeNumber() + 1);
+        }
         for (ChangelogEntry change : changes) {
             // Shutdown interrupts the worker; that, rather than the lifecycle flag, is what
             // cuts a batch short. Keying this off the flag would mean a poll triggered by
             // hand - with the loop not running - read its changes and applied none of them.
             if (Thread.currentThread().isInterrupted()) {
                 log.info("Stopping mid-batch at change {}", change.changeNumber());
-                break;
+                return changes.size();
             }
             applyAndAdvance(cursor.getId(), change, now);
+        }
+        // Numbers the read accounted for but found nothing at - trimmed, filtered out, never
+        // written - are passed over, so the next read starts after them rather than asking
+        // for them again.
+        long last = changes.isEmpty() ? cursor.getLastChangeNumber() : changes.getLast().changeNumber();
+        if (batch.readThrough() > last) {
+            cursorStore.passTo(cursor.getId(), batch.readThrough());
         }
         return changes.size();
     }
@@ -242,14 +258,75 @@ public class ChangelogConnector implements SmartLifecycle {
         DirectoryChangeApplier.Outcome outcome;
         try {
             outcome = applier.apply(change, now);
+            failingChange = -1;
         } catch (RuntimeException e) {
+            if (couldSucceedLater(e) && !givenUpOn(change)) {
+                // The directory or the database failed, not the change: stop here, without
+                // moving past it, and let the loop back off and try it again. Stepping over
+                // it would lose the change until the next sweep - and every change after it
+                // in the batch with it, as the directory went on failing.
+                log.warn("Could not apply change {} at '{}' ({}); stopping this batch to try it again",
+                        change.changeNumber(), change.targetDn(), e.toString());
+                throw e;
+            }
             // Step over a change that cannot be applied rather than wedging on it; the
             // nightly sweep is the backstop, and the error is counted and surfaced.
             recordError(e);
             log.error("Could not apply change {} at '{}'; skipping it", change.changeNumber(), change.targetDn(), e);
             outcome = DirectoryChangeApplier.Outcome.IGNORED;
+            failingChange = -1;
         }
         cursorStore.advance(cursorId, change.changeNumber(), now, outcome == DirectoryChangeApplier.Outcome.APPLIED);
+    }
+
+    /**
+     * Whether this is the change's last try. A failure that looks passing but comes back
+     * every time - one entry the directory times out on, say - must not stop the connector
+     * for good either.
+     */
+    private boolean givenUpOn(ChangelogEntry change) {
+        if (change.changeNumber() != failingChange) {
+            failingChange = change.changeNumber();
+            failures = 0;
+        }
+        failures++;
+        if (failures < ATTEMPTS_PER_CHANGE) {
+            return false;
+        }
+        log.error("Change {} has failed {} times in a row; giving up on it", change.changeNumber(), failures);
+        return true;
+    }
+
+    /**
+     * A failure to reach the directory or the database - a dropped or refused connection, a
+     * read that timed out, a pool with no connection to give - rather than anything about the
+     * change itself.
+     */
+    static boolean couldSucceedLater(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof org.springframework.ldap.CommunicationException
+                    || cause instanceof org.springframework.ldap.ServiceUnavailableException
+                    || cause instanceof javax.naming.CommunicationException
+                    || cause instanceof javax.naming.ServiceUnavailableException
+                    || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.net.ConnectException
+                    || cause instanceof org.springframework.dao.TransientDataAccessException
+                    || cause instanceof org.springframework.dao.DataAccessResourceFailureException
+                    || cause instanceof org.springframework.transaction.CannotCreateTransactionException) {
+                return true;
+            }
+            // How JNDI reports com.sun.jndi.ldap.read.timeout running out: a plain
+            // NamingException, told apart only by what it says.
+            if (cause instanceof javax.naming.NamingException
+                    && cause.getMessage() != null
+                    && cause.getMessage().contains("timed out")) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
     }
 
     // --- gap handling ------------------------------------------------------------------
@@ -282,19 +359,45 @@ public class ChangelogConnector implements SmartLifecycle {
     /**
      * Reads the directory in full, on this thread.
      *
-     * <p>It is the same sweep the schedule runs, so it is recorded as a sync run and
-     * attributed like one. On a large directory it takes a while, and the poll loop waits
-     * for it: there is nothing useful to apply on top of a cache that is not there yet.
+     * <p>It is the same sweep the schedule runs, under the same locks, so it is recorded as a
+     * sync run and a job and attributed like one. On a large directory it takes a while, and
+     * the poll loop waits for it: there is nothing useful to apply on top of a cache that is
+     * not there yet.
      */
     private void fullSweep(String reason) {
         log.warn(reason);
-        syncService.syncUsers();
+        sweep(SyncJob.USERS, "user sweep", syncService::syncUsers);
         // Shutdown interrupts the worker; between the two sweeps is a place to notice,
         // rather than making a stop wait out a second read of the tree.
         if (Thread.currentThread().isInterrupted()) {
             throw new IllegalStateException("Interrupted between sweeps");
         }
-        syncService.syncServers();
+        sweep(SyncJob.SERVERS, "server sweep", syncService::syncServers);
+    }
+
+    /**
+     * One sweep, under the lock the scheduled and manual sweeps take.
+     *
+     * <p>Without it a gap recovery or a first start could read the tree alongside the 02:00
+     * sweep or a "Sync directory" - twice the load on the directory, both inserting the same
+     * new entries, and both seeing the same certificate change status and alerting on it. A
+     * sweep already running is waited out, a poll interval at a time, and this one run after
+     * it rather than skipped: the one running may have read the entries before the changes
+     * this connector lost.
+     */
+    private void sweep(SyncJob job, String name, Supplier<?> work) {
+        boolean waiting = false;
+        while (!locks.runExclusively(job.lockName(), () -> {
+            jobs.run(name, work);
+        })) {
+            if (!waiting) {
+                log.info("Waiting for the {} already running to finish before running another", name);
+                waiting = true;
+            }
+            if (!sleep(properties.getPollInterval())) {
+                throw new IllegalStateException("Interrupted waiting for the " + name);
+            }
+        }
     }
 
     // --- cursor persistence ------------------------------------------------------------

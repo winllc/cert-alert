@@ -1,6 +1,7 @@
 package com.winllc.certalert.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.ChangelogCursor;
@@ -39,6 +40,9 @@ class ChangelogConnectorTest {
 
     @Autowired
     private ChangelogConnector connector;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    private com.winllc.certalert.ldap.LdapEntryReader entryReader;
 
     @Autowired
     private ChangelogCursorStore cursorStore;
@@ -262,6 +266,45 @@ class ChangelogConnectorTest {
         assertThat(cursor.getChangesApplied()).isZero();
         // It still moved past it, so the next poll does not see it again.
         assertThat(cursor.getLastChangeNumber()).isGreaterThan(before);
+    }
+
+    /**
+     * A directory that drops the connection while a change is being applied has said nothing
+     * about the change. Stepping over it lost the change until the next sweep.
+     */
+    @Test
+    void aChangeTheDirectoryFailedToReadIsTriedAgainRatherThanSkipped() {
+        long before = cursor().getLastChangeNumber();
+        String dn = directory.addUser("flaky", "Flaky Read", "flaky@example.gov");
+        org.mockito.Mockito.doThrow(new org.springframework.ldap.CommunicationException(
+                        new javax.naming.CommunicationException("connection reset")))
+                .when(entryReader).readUser(dn);
+
+        assertThatThrownBy(connector::pollOnce).isInstanceOf(org.springframework.ldap.CommunicationException.class);
+        assertThat(cursor().getLastChangeNumber()).isEqualTo(before);
+
+        org.mockito.Mockito.doCallRealMethod().when(entryReader).readUser(dn);
+        connector.pollOnce();
+
+        assertThat(userRepository.findByDn(dn)).isPresent();
+        assertThat(cursor().getLastChangeNumber()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void aChangeThatKeepsFailingIsSteppedOverInTheEnd() {
+        long before = cursor().getLastChangeNumber();
+        String dn = directory.addUser("stuck", "Stuck Read", "stuck@example.gov");
+        org.mockito.Mockito.doThrow(new org.springframework.ldap.CommunicationException(
+                        new javax.naming.CommunicationException("connection reset")))
+                .when(entryReader).readUser(dn);
+
+        for (int attempt = 1; attempt < ChangelogConnector.ATTEMPTS_PER_CHANGE; attempt++) {
+            assertThatThrownBy(connector::pollOnce).isInstanceOf(RuntimeException.class);
+        }
+        connector.pollOnce();
+
+        assertThat(cursor().getLastChangeNumber()).isEqualTo(before + 1);
+        assertThat(cursor().getChangesIgnored()).isEqualTo(1);
     }
 
     @Test

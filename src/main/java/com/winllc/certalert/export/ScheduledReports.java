@@ -39,7 +39,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * narrowed by a saved filter, as CSV or Excel.
  *
  * <p>Looked at every few minutes, on every replica, under the database lock every scheduled job
- * takes (ShedLock, see {@link JobLocks}), so one replica sends each report once. A report that
+ * takes (ShedLock, see {@link JobLocks}), so one replica sends each report once. Each send,
+ * scheduled or by hand, also holds a lock of the report's own: a "Send now" pressed twice, or
+ * while the schedule is sending the same report, sends it once. A report that
  * is due is built from a database cursor - at most {@code cert-alert.exports.report-max-rows}
  * rows, the email saying so when there were more - and queued through the mail outbox, which
  * sends it after the commit and retries it while the mail server is down. Each send is audited
@@ -199,15 +201,39 @@ public class ScheduledReports {
         }
     }
 
-    /** Sends every report that is due, and says how many went. */
+    /**
+     * The lock one report's send holds. Not {@link #LOCK}: a scheduled pass keeps that for
+     * {@code scheduled-lock-at-least-for} after it starts, ten minutes by default, and a "Send
+     * now" waiting on it would be refused nearly every time.
+     */
+    public static String lockFor(Long id) {
+        return "scheduled-report-" + id;
+    }
+
+    /**
+     * Sends every report that is due, and says how many went. One being sent by hand at the
+     * moment is passed over; that send moves its schedule on, and it is looked at again only
+     * once it is due again.
+     */
     public int runDue() {
         int sent = 0;
-        for (ScheduledReport due : reports.findByEnabledTrueAndNextRunAtLessThanEqualOrderByNextRunAtAsc(Instant.now(clock))) {
-            if (send(due.getId())) {
+        Instant now = Instant.now(clock);
+        for (ScheduledReport due : reports.findByEnabledTrueAndNextRunAtLessThanEqualOrderByNextRunAtAsc(now)) {
+            Long id = due.getId();
+            // Read again under the lock: a "Send now" that finished since the list was read
+            // has already sent it and moved its schedule on.
+            boolean went = locks.runExclusively(lockFor(id), () -> stillDue(id, now) && send(id)).orElse(false);
+            if (went) {
                 sent++;
             }
         }
         return sent;
+    }
+
+    private boolean stillDue(Long id, Instant now) {
+        return reports.findById(id)
+                .map(report -> report.isEnabled() && report.getNextRunAt() != null && !report.getNextRunAt().isAfter(now))
+                .orElse(false);
     }
 
     /** Builds one report's file and queues its email; the schedule moves on whether or not it worked. */

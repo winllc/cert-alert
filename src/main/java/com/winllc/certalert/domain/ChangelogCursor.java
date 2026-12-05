@@ -93,6 +93,13 @@ public class ChangelogCursor {
         }
     }
 
+    /** Moves past numbers the changelog holds nothing at; never backwards. */
+    public void passTo(long changeNumber) {
+        if (changeNumber > lastChangeNumber) {
+            this.lastChangeNumber = changeNumber;
+        }
+    }
+
     public void recordPoll(Instant at, Long firstAvailable, Long lastAvailable) {
         this.lastPolledAt = at;
         this.firstAvailableNumber = firstAvailable;

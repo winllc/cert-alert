@@ -74,6 +74,8 @@ class ServerProbeServiceTest {
 
         // No port in the URL: the host is the entry's, and each case says which port.
         directory.addServer("probe01", "https://localhost", new String[] {"alice@example.gov"}, old, renewed);
+        // Where a cloud's metadata service listens, named by a directory entry.
+        directory.addServer("metadata01", "https://169.254.169.254", new String[] {"alice@example.gov"}, old);
     }
 
     @AfterAll
@@ -196,6 +198,21 @@ class ServerProbeServiceTest {
         assertThat(result.presented()).isNull();
         // Still says what should have been there, which is the useful half of the answer.
         assertThat(result.expected()).isNotNull();
+    }
+
+    /**
+     * A directory entry is somebody else's free text: one naming the metadata address let a
+     * point of contact connect from here to any port there.
+     */
+    @Test
+    void anAddressInARefusedNetworkIsNotConnectedTo() {
+        Long metadata = serverRepository.findByDn("cn=metadata01," + EmbeddedDirectory.SERVERS_DN)
+                .map(DirectoryServer::getId).orElseThrow();
+
+        ServerProbeService.Result result = probeService.probe(metadata, 80, "alice");
+
+        assertThat(result.reachable()).isFalse();
+        assertThat(result.error()).contains("169.254.169.254", "refused-networks");
     }
 
     @Test

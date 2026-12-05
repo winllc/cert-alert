@@ -1,5 +1,6 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.domain.SyncJob;
 import com.winllc.certalert.ldap.LdapDirectoryClient;
 import com.winllc.certalert.ldap.LdapProperties;
@@ -151,6 +152,8 @@ public class DirectorySyncService {
             if (batch.isEmpty()) {
                 return;
             }
+            // Between batches: a sweep whose lock was lost stops rather than overlap another.
+            JobLocks.ensureHeld();
             List<T> pending = List.copyOf(batch);
             batch.clear();
             try {

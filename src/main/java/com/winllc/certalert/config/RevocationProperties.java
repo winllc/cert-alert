@@ -86,6 +86,14 @@ public class RevocationProperties {
     private Duration crlCacheTtl = Duration.ofHours(6);
 
     /**
+     * How much of the fetched lists is held at once, counted as downloaded; the least
+     * recently used is dropped, and fetched again if it is needed again, once this is passed.
+     * A parsed list takes several times its download on the heap. A list on its own larger
+     * than this is still held while it is in use.
+     */
+    private long crlCacheMaxBytes = 64L * 1024 * 1024;
+
+    /**
      * A CRL larger than this is refused. The download is counted as it arrives and dropped
      * the moment it passes this, so a list - or something posing as one - cannot fill the
      * heap before anything gets to look at its size.
@@ -126,6 +134,15 @@ public class RevocationProperties {
      * responder. Set it to 1 to go back to one at a time.
      */
     private int workers = 8;
+
+    /**
+     * The longest one run of the scheduled check may take. A run still going holds the job's
+     * lock, so a run that never finishes - against responders that are slow rather than
+     * dead, say - would have every later night's run skipped. One that reaches this stops
+     * between pages, says so in the log and its result, and the next run starts again from
+     * the beginning. Keep it below the interval between runs.
+     */
+    private Duration maxRunTime = Duration.ofHours(20);
 
     private Duration connectTimeout = Duration.ofSeconds(10);
 
@@ -187,6 +204,14 @@ public class RevocationProperties {
         this.crlCacheTtl = crlCacheTtl;
     }
 
+    public long getCrlCacheMaxBytes() {
+        return crlCacheMaxBytes;
+    }
+
+    public void setCrlCacheMaxBytes(long crlCacheMaxBytes) {
+        this.crlCacheMaxBytes = Math.max(0, crlCacheMaxBytes);
+    }
+
     public int getMaxCrlBytes() {
         return maxCrlBytes;
     }
@@ -217,6 +242,14 @@ public class RevocationProperties {
 
     public void setWorkers(int workers) {
         this.workers = Math.max(1, workers);
+    }
+
+    public Duration getMaxRunTime() {
+        return maxRunTime;
+    }
+
+    public void setMaxRunTime(Duration maxRunTime) {
+        this.maxRunTime = maxRunTime == null || maxRunTime.isNegative() ? Duration.ofHours(20) : maxRunTime;
     }
 
     public Duration getConnectTimeout() {

@@ -1,5 +1,6 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.config.RevocationProperties;
 import com.winllc.certalert.domain.OwnerType;
 import com.winllc.certalert.revocation.CrlStore;
@@ -52,10 +53,16 @@ public class RevocationService {
         this.clock = clock;
     }
 
-    /** What one run found. */
-    public record Result(int entries, int checked, int revoked, int unknown, Duration duration) {
+    /**
+     * What one run found.
+     *
+     * @param stoppedEarly whether it ran out of {@code cert-alert.revocation.max-run-time}
+     *     before it reached every entry
+     */
+    public record Result(
+            int entries, int checked, int revoked, int unknown, Duration duration, boolean stoppedEarly) {
 
-        static final Result NOTHING = new Result(0, 0, 0, 0, Duration.ZERO);
+        static final Result NOTHING = new Result(0, 0, 0, 0, Duration.ZERO, false);
     }
 
     /**
@@ -79,24 +86,45 @@ public class RevocationService {
         int checked = 0;
         int revoked = 0;
         int unknown = 0;
-        for (OwnerType type : OwnerType.values()) {
-            long cursor = 0;
-            while (true) {
-                RevocationPageProcessor.Page page = pageProcessor.check(type, cursor, PAGE_SIZE, now);
-                if (page.entries() == 0) {
-                    break;
+        // A run that does not finish holds its lock, and every later night's firing finds it
+        // held and is skipped. Better to stop, say so, and let tomorrow's run start afresh.
+        long deadline = startedNanos + properties.getMaxRunTime().toNanos();
+        boolean stoppedEarly = false;
+        try {
+            pages:
+            for (OwnerType type : OwnerType.values()) {
+                long cursor = 0;
+                while (true) {
+                    if (System.nanoTime() - deadline > 0) {
+                        stoppedEarly = true;
+                        break pages;
+                    }
+                    // Between pages: a run whose lock was lost stops rather than overlap another.
+                    JobLocks.ensureHeld();
+                    RevocationPageProcessor.Page page = pageProcessor.check(type, cursor, PAGE_SIZE, now);
+                    if (page.entries() == 0) {
+                        break;
+                    }
+                    entries += page.entries();
+                    checked += page.checked();
+                    revoked += page.revoked();
+                    unknown += page.unknown();
+                    cursor = page.lastOwnerId();
                 }
-                entries += page.entries();
-                checked += page.checked();
-                revoked += page.revoked();
-                unknown += page.unknown();
-                cursor = page.lastOwnerId();
             }
+        } finally {
+            // Nothing held between runs: the next run fetches afresh anyway, and the lists of
+            // a large PKI are a lot of heap to keep for a day for the odd sign-in.
+            crls.clear();
         }
 
         Result result = new Result(
-                entries, checked, revoked, unknown, Duration.ofNanos(System.nanoTime() - startedNanos));
-        if (revoked > 0) {
+                entries, checked, revoked, unknown, Duration.ofNanos(System.nanoTime() - startedNanos), stoppedEarly);
+        if (stoppedEarly) {
+            log.warn("Revocation check stopped after {} (cert-alert.revocation.max-run-time) with {} entries "
+                            + "checked; the rest are checked by the next run. {} REVOKED, {} unanswered so far",
+                    properties.getMaxRunTime(), entries, revoked, unknown);
+        } else if (revoked > 0) {
             log.warn("Revocation check finished in {} ms: {} entries, {} certificate(s) checked, "
                             + "{} REVOKED, {} unanswered",
                     result.duration().toMillis(), entries, checked, revoked, unknown);

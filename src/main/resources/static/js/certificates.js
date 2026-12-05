@@ -482,13 +482,19 @@
             });
         });
         $('#reports').on('click', '.report-send', function () {
-            $.ajax({url: REPORTS + '/' + encodeURIComponent(this.getAttribute('data-id')) + '/send', method: 'POST'})
+            // Disabled until the send has finished, so a second press cannot send it twice.
+            var $button = $(this).prop('disabled', true);
+            $('#report-message').text('Sending…');
+            CertAlert.runJob(REPORTS + '/' + encodeURIComponent(this.getAttribute('data-id')) + '/send')
                 .done(function () {
-                    $('#report-message').text('Queued to send.');
-                    loadReports();
+                    $('#report-message').text('Sent: queued for the mail server.');
                 })
                 .fail(function (xhr) {
                     say('#report-message', xhr, 'The report could not be sent.');
+                })
+                .always(function () {
+                    $button.prop('disabled', false);
+                    loadReports();
                 });
         }).on('click', '.report-delete', function () {
             if (!window.confirm('Delete this scheduled report?')) {

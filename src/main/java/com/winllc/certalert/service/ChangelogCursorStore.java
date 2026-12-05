@@ -54,6 +54,15 @@ public class ChangelogCursorStore {
         });
     }
 
+    /** Moves past numbers that hold no change to apply, without counting them as changes. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void passTo(Long cursorId, long changeNumber) {
+        repository.findById(cursorId).ifPresent(cursor -> {
+            cursor.passTo(changeNumber);
+            repository.save(cursor);
+        });
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordPoll(Long cursorId, Instant at, ChangelogBounds bounds) {
         repository.findById(cursorId).ifPresent(cursor -> {

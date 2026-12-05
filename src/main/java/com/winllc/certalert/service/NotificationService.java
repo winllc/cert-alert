@@ -890,18 +890,35 @@ public class NotificationService {
                 .orElse(List.of(fingerprint));
     }
 
-    /** Removes notifications that have been read and gone stale, when asked to. */
+    /**
+     * Removes notifications that have gone stale, when asked to: those that have been read,
+     * and those addressed to nobody who can read them.
+     *
+     * <p>A notification for an address with no person behind it in the directory - a
+     * distribution list, a {@code serverPOC} that names no entry - waits for a sign-in that
+     * never comes, so "read" never removed it and the table only grew. Those go once they are
+     * older than {@code after} and than {@code repeat-after}, so the record that a recipient
+     * was told goes only once it would no longer stop them being told again.
+     */
     @Transactional
     public int trim() {
         NotificationProperties.Retention retention = properties.getRetention();
         if (!retention.isEnabled()) {
             return 0;
         }
-        int removed = notifications.deleteReadBefore(Instant.now(clock).minus(retention.getAfter()));
-        if (removed > 0) {
-            log.info("Removed {} read notification(s)", removed);
+        Instant now = Instant.now(clock);
+        int read = notifications.deleteReadBefore(now.minus(retention.getAfter()));
+        Duration unreadable = retention.getAfter().compareTo(properties.getRepeatAfter()) >= 0
+                ? retention.getAfter()
+                : properties.getRepeatAfter();
+        int unread = entityManager.createQuery(
+                        "delete from Notification n where n.recipientUserId is null and n.createdAt < :cutoff")
+                .setParameter("cutoff", now.minus(unreadable))
+                .executeUpdate();
+        if (read + unread > 0) {
+            log.info("Removed {} read notification(s), and {} addressed to nobody who can sign in", read, unread);
         }
-        return removed;
+        return read + unread;
     }
 
     /**

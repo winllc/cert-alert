@@ -37,9 +37,20 @@ public class RevocationChecker {
 
     private static final Logger log = LoggerFactory.getLogger(RevocationChecker.class);
 
+    /** What the detail of an answer from a list whose signature could not be checked says. */
+    public static final String UNVERIFIED = " (signature not verified)";
+
+    /**
+     * What a certificate's recorded detail starts with where a later check got no answer and
+     * left an earlier REVOKED in place (see {@code CachedCertificate.recordRevocation}); the
+     * earlier answer's own detail is gone.
+     */
+    private static final String STILL_REVOKED = "Still revoked;";
+
     private final CrlStore crls;
     private final IssuerCertificates issuers;
     private final RevocationProperties properties;
+    private final ResponderHealth responders = new ResponderHealth(java.time.Clock.systemUTC());
 
     public RevocationChecker(CrlStore crls, IssuerCertificates issuers, RevocationProperties properties) {
         this.crls = crls;
@@ -193,7 +204,7 @@ public class RevocationChecker {
         }
         String where = "CRL from " + crl.url()
                 + (certificate.getCrlUrls().isEmpty() ? " (configured default)" : "")
-                + (crl.verified() ? "" : " (signature not verified)");
+                + (crl.verified() ? "" : UNVERIFIED);
 
         X509CRLEntry entry = crl.crl().getRevokedCertificate(serial);
         if (entry == null) {
@@ -245,11 +256,41 @@ public class RevocationChecker {
      * One question to the responder the certificate names, asked through the same fetcher
      * as the lists - so it is held to the same addresses and timeouts - and answered through
      * the platform's path validator. See {@link OcspCheck}.
+     *
+     * <p>Not asked at all while it is resting after failing several times in a row (see
+     * {@link ResponderHealth}): a responder that has stopped answering would otherwise cost a
+     * full timeout per certificate, and a run over a large directory would never finish.
      */
     private Outcome checkOverOcsp(
             CachedCertificate certificate, X509Certificate leaf, X509Certificate issuer, String responder) {
-        Outcome outcome = OcspCheck.ask(
-                crls.fetcher(), leaf, issuer, responder, describeResponder(certificate, responder), new Date());
+        java.time.Instant resting = responders.restingUntil(responder);
+        if (resting != null) {
+            return Outcome.unknown("OCSP responder " + responder + " has not answered the last "
+                    + ResponderHealth.FAILURES_BEFORE_REST + " or more requests; not asked again until " + resting);
+        }
+        byte[] answer;
+        try {
+            answer = OcspCheck.send(crls.fetcher(), leaf, issuer, responder);
+        } catch (java.io.IOException | RuntimeException e) {
+            // A destination the policy refuses is not a responder that failed to answer, and
+            // is refused at once anyway; anything else is the responder not answering.
+            if (e instanceof FetchPolicy.RefusedDestinationException) {
+                responders.notAsked(responder);
+            } else {
+                responders.failed(responder);
+            }
+            return debugged(certificate, responder, OcspCheck.couldNotAsk(e));
+        } catch (java.security.GeneralSecurityException e) {
+            // The request could not be built: nothing was asked of the responder.
+            responders.notAsked(responder);
+            return debugged(certificate, responder, OcspCheck.couldNotAsk(e));
+        }
+        responders.answered(responder);
+        return debugged(certificate, responder, OcspCheck.judge(
+                answer, leaf, issuer, responder, describeResponder(certificate, responder), new Date()));
+    }
+
+    private static Outcome debugged(CachedCertificate certificate, String responder, Outcome outcome) {
         if (outcome.status() == RevocationStatus.UNKNOWN) {
             log.debug("OCSP check for {} at {}: {}", certificate.getSha256Fingerprint(), responder, outcome.detail());
         }
@@ -302,6 +343,28 @@ public class RevocationChecker {
     static String describeResponder(CachedCertificate certificate, String responder) {
         boolean named = certificate.getOcspUrl() != null && !certificate.getOcspUrl().isBlank();
         return "OCSP responder " + responder + (named ? "" : " (configured default)");
+    }
+
+    /**
+     * Whether a certificate's recorded revocation is provably the authority's: an OCSP answer,
+     * which the path validator checked, or a list whose signature checked out against the
+     * issuer's certificate. Not one from a list nobody could verify - with no issuer
+     * certificates configured, every list is one, fetched over plain HTTP from wherever the
+     * certificate or the configuration says, and only its issuer's name is compared.
+     *
+     * <p>Read from what was recorded. Where a later check went unanswered the earlier answer's
+     * detail has been replaced, so whether it was verified can no longer be told, and the
+     * answer is no until the next check that gets through.
+     */
+    public static boolean provablyRevoked(CachedCertificate certificate) {
+        if (certificate.getRevocationStatus() != RevocationStatus.REVOKED || certificate.getRevocationMethod() == null) {
+            return false;
+        }
+        String detail = certificate.getRevocationDetail();
+        if (detail == null || detail.startsWith(STILL_REVOKED)) {
+            return false;
+        }
+        return certificate.getRevocationMethod() == RevocationMethod.OCSP || !detail.contains(UNVERIFIED.trim());
     }
 
     /** Whether a responder could be asked at all, for a status the UI can show. */

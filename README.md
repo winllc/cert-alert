@@ -2014,6 +2014,14 @@ contact, an administrator of a project it belongs to, or an administrator. Set
 `cert-alert.probe.enabled: false` to remove it entirely on a network where reaching a
 server from here is not something this application should be doing.
 
+The host comes from the directory entry and the port from whoever asks, so the host is
+resolved once, every address it resolves to is checked against `cert-alert.probe.refused-networks`
+— loopback, link-local (cloud metadata), unspecified, multicast and broadcast, the same list
+as the post-quantum test's — and the connection is made to the address checked. An entry
+naming one of those is answered "refused" without anything being opened. **This is new:**
+before, the probe connected wherever the entry pointed, `localhost` included; remove a range
+from the list to allow it again.
+
 ### Revocation
 
 Everything else here reads a date off a certificate. Revocation is the one fact about a
@@ -2064,6 +2072,14 @@ directory of any size does not finish overnight, and against a responder that ha
 answering each certificate waits out the timeout before the next one begins. Responders are
 asked with the same `connect-timeout` and `read-timeout` as the lists, through the same
 client; the platform's own OCSP client, and its process-wide timeout property, are not used.
+
+A responder that has stopped answering is left alone, as a distribution point is: after five
+failures in a row it is not asked for five minutes, and the certificates that would have asked
+it are recorded as unanswered at once, saying so, rather than each waiting out a timeout. Then
+one request goes through to see whether it is back. Without that, a responder dropping packets
+costs a connect timeout per certificate, and a large directory's run never finishes. As a
+backstop, a run stops after `max-run-time` (20 hours) — a run still going holds its lock, and
+every later night's run would be skipped — and the next run starts from the beginning.
 
 Only the asking happens off the job's own thread. Recording what came back, telling people
 and writing the audit trail all happen in order on the thread that owns the transaction, and
@@ -2156,6 +2172,12 @@ three — only to http or https, and every hop is checked the same way; an OCSP 
 is a POST, follows none. A refused address is logged as a warning naming the certificate's
 URL and counts as *Unknown*, never as an answer.
 
+The name is resolved to be checked, and a list read from a directory (`ldap://`) is then read
+from exactly the addresses checked. Java's HTTP client cannot be told where to connect, so an
+`http://` fetch looks the name up again; the JVM's address cache (thirty seconds by default)
+answers with what the check just got, but a name re-pointed at the moment its cached answer
+runs out is not ruled out. Where that matters, `allowed-hosts` is the control.
+
 ```
 GET  /api/v1/revocation        the counts, and whether OCSP is possible here
 POST /api/v1/revocation/check  run it now (admin)
@@ -2201,6 +2223,14 @@ the one that was deleted. So —
   Revoked certificates are taken first, so a run that hits the cap spends it on the ones
   that matter. One it could not remove — the entry gone from the directory, the modify
   refused — waits behind everything not yet tried, so such rows cannot fill every run.
+- **Only a revocation that is provably the authority's.** An OCSP answer, or a CRL whose
+  signature checked out against `revocation.issuer-directory`. A certificate revoked only
+  according to a list nobody could verify — every list, with no issuer certificates
+  configured, fetched over plain HTTP from wherever the certificate says — is left in the
+  directory, logged and counted as `unverified` in the run's result; whatever answered that
+  address could have listed any serial. Nor is one whose latest check went unanswered, since
+  what it was found revoked on is no longer recorded. Such a certificate still goes once it
+  has been expired for `expired-after`.
 - **A preview**, which counts what would go and takes nothing:
 
 ```
@@ -2209,7 +2239,10 @@ POST /api/v1/sync/certificate-cleanup          (administrators)
 ```
 
 - **An audit record per certificate removed**, naming which and why, against the entry it
-  was taken from.
+  was taken from. It is committed as soon as the directory has accepted the modify, on its
+  own, so a cache update that fails afterwards — the sweep changing the same entry — cannot
+  take it back; that entry is counted as `failed`, the run carries on, and the next sweep
+  drops the stale rows.
 
 The work is one search and one modify per entry: the cache holds a fingerprint rather than
 the bytes, so the entry's certificates are read, the values with matching fingerprints are
@@ -2509,11 +2542,13 @@ current: for a person the round-up asks only whether it was replaced.
 
 #### When the mail server is down
 
-Nothing is sent from inside a database transaction. A round-up's messages, and the alert
-channel's, are written to an outbox table (`outbound_email`) in the same transaction as the
-notifications or the sweep that produced them, and sent once that has committed — the
-round-up straight away, so the page can say what went; an alert by a background thread a
-moment later. A mail server that is slow therefore holds no transaction open, and one that is
+Nothing is sent from inside a database transaction. A round-up's messages are written to an
+outbox table (`outbound_email`) in the same transaction as the notifications that produced
+them; an alert's, once the sweep or refresh page that raised it has committed, in a short
+transaction of its own (each alert channel gets one, so a channel that fails cannot roll the
+page or the other channels back). Both are sent once that has committed — the round-up
+straight away, so the page can say what went; an alert by a background thread a moment
+later. A mail server that is slow therefore holds no transaction open, and one that is
 down loses nothing:
 
 - a message that cannot be sent stays queued and is tried again a minute later, then two,
@@ -2524,7 +2559,13 @@ down loses nothing:
 - a newer round-up to the same address replaces one still waiting, so a mail server that comes
   back after a weekend delivers today's round-up rather than three;
 - after three days (`give-up-after`) a message is given up on, with an error in the log;
-- a notification is marked emailed when its message actually goes, not when it is queued.
+- a notification is marked emailed when its message actually goes, not when it is queued;
+- a background pass sends at most 50 messages and then asks for another, so a backlog after
+  an outage goes out a batch at a time and a round-up waiting to send its own is let in
+  between batches rather than after the whole backlog;
+- a message the mail server took but that could not then be recorded as sent (the database
+  failing at that moment) is tried three times over a few seconds; if it still cannot be, the
+  log says at ERROR that it will be sent again when its ten-minute claim lapses.
 
 A round-up run while the mail server is down says so on the notifications page — "could not
 be sent and are queued to try again", with the reason — rather than reporting them as sent.
@@ -2561,7 +2602,9 @@ It runs one at a time, under a lock of its own rather than the round-up's, so it
 up the real one; and it is not recorded as a run of the round-up, so no `job.completed`
 record, metric or webhook says it went. What it leaves is the run the page reads its answer
 from (`job_run`, kept like any other run) and the `job.requested` audit record of who asked.
-Without `background` the endpoint answers straight away, as it always has.
+Without `background` the endpoint answers straight away, as it always has, but under the same
+lock: a rehearsal asked for while another is running, either way and on any replica, is
+answered `409 Conflict` rather than run alongside it.
 
 **What it costs.** A rehearsal is the round-up's own reading and building, shared code and
 not a copy of it, so it cannot disagree with a real run about who would be told, how many
@@ -3176,7 +3219,11 @@ in the live directory - entry present, not disabled or locked, administrator by
 `admin-identifiers` or a directory group (an IdP group does not count) - and that every
 recipient is inside the allowed domains; a run that fails a check sends nothing and says why
 on the page and in the audit trail. Otherwise the email the email goes through the mail outbox (sent after the commit, retried while
-the mail server is down). A report holds at most `cert-alert.exports.report-max-rows` (50,000)
+the mail server is down). **Send now** sends one outside its schedule, in the background
+(`POST /api/v1/admin/reports/{id}/send` answers `202` with a run to ask after, which fails
+with the reason where the send did); each send, scheduled or by hand, holds a lock of that
+report's own, so pressing it twice, or while the schedule is sending the same report, sends
+it once. A report holds at most `cert-alert.exports.report-max-rows` (50,000)
 rows and 15 MB, and the email says when it was cut. Created, deleted and every send are audited
 (`report.created`, `report.deleted`, `report.sent` with recipients and count). A report sends
 the inventory to the addresses typed, so **`cert-alert.exports.report-recipient-domains` is
@@ -3305,7 +3352,8 @@ integration), **Slack** (an incoming-webhook `text` message) and **Microsoft Tea
 Adaptive Card message for a Teams workflow's "When a webhook request is received").
 
 **Delivery.** An event is written to `webhook_delivery` in the same transaction as whatever
-raised it and posted after the commit, by one replica (claimed in the database, under a
+raised it (for an expiry alert, a transaction of its own once the page that raised the alert
+has committed) and posted after the commit, by one replica (claimed in the database, under a
 lock), with a 5-second connect and 10-second read timeout. A 2xx is delivered (read from the answer's status line and headers, so a receiver that keeps
 the connection open after answering is not taken for one that did not answer); anything else -
 a timeout, a 5xx, a redirect (never followed) - is retried after `retry-initial` (1 minute),
@@ -3483,6 +3531,9 @@ its own interval — by a lock in the database (`shedlock`), which a run started
 too: pressing "Sync directory" while the nightly sweep is running, on this replica or another,
 does not start a second sweep. A replica that dies holding a lock releases it after
 `cert-alert.cluster.lock-at-most-for` (10 minutes; renewed while the job runs, however long).
+A running job whose lock could not be renewed before it ran out - the database failed over,
+say - may no longer be the only run, so it stops at its next page or batch and is recorded as
+failed, rather than carrying on alongside another replica's run.
 Every run is recorded in `sync_run`, readable at `GET /api/v1/sync/runs`.
 
 The scheduled jobs, and the mail and webhook outboxes, audit flush and session sweep, share
@@ -3648,6 +3699,14 @@ and buys three things: applying a change is **idempotent**, so one replayed afte
 harmless; the result **cannot drift** from what a sweep would have written; and certificate
 reconciliation, the roll-ups and the alert transitions all come along for free.
 
+The entry is cached under the name a sweep gives it — `spring.ldap.base` exactly as
+configured, followed by the directory's own spelling of the rest — not under the changelog's
+`targetDN`, which is spelled however the client that made the change spelled it. A delete
+whose name still matches nothing exactly is matched ignoring case. Before, a base configured
+as `DC=Example,DC=Test` against a directory that spells it `dc=example,dc=test`, or a
+changelog that keeps a client's `UID=Alice, OU=People`, cached the same person twice, with
+the alerts doubled, and left deleted entries in place until the prune.
+
 | Change | What happens |
 |--------|--------------|
 | `add`, `modify` | Re-read the entry and upsert it |
@@ -3657,6 +3716,12 @@ reconciliation, the roll-ups and the alert transitions all come along for free.
 
 An entry that no longer matches the sweep's search filter — its objectClass changed, say —
 is removed rather than left behind as a stale row.
+
+A change that fails because the directory or the database did — a dropped or refused
+connection, a read that timed out, no database connection to be had — stops the batch there,
+without moving past it, and is tried again after the usual back-off. One that fails for any
+other reason, or the same change failing five times in a row, is counted as an error and
+stepped over, with the next sweep as the backstop.
 
 Whether a changed DN is a person, a server or neither takes two tests, not one. The
 sweep's **search filter** says what shape the entry has to be, and its **search base** says
@@ -3689,10 +3754,22 @@ discarded changes the connector never reached, the cache is missing them and no 
 further reading will find them — so that triggers a full sweep rather than carrying on
 quietly wrong. It is counted in `gapsDetected` either way.
 
+That sweep, and the first-run import, take the same `users` and `servers` locks as the
+scheduled and manual sweeps and are audited as jobs like them. Where one of those is already
+running, on this replica or another, the connector waits for it to finish (asking again every
+`poll-interval`) and then sweeps, rather than reading the tree alongside it.
+
 Every change number read is re-checked against the cursor rather than trusted from the
 filter, because `changeNumber>=N` depends on the directory having that attribute indexed
 with an integer ordering rule; where it does not, the comparison quietly becomes a string
-one.
+one. A poll asks for a window, `changeNumber>={0}` to `changeNumber<={1}` (the next
+`batch-size` numbers), so every change it selects fits in one read and none is left out for
+a later one to have moved past. Where the directory publishes `lastChangeNumber`, the read is
+checked against it: a window that did not come back with every number up to there - a
+directory comparing as text, a filter that leaves some changes out, numbers that were never
+written - is read again by number (`changeNumber=N` for each), and numbers that hold nothing
+are stepped over. A filter written before `{1}` existed still works; give it the upper
+bound to save that second read.
 
 | Method | Path                        | Purpose                                    |
 |--------|-----------------------------|--------------------------------------------|
@@ -3887,14 +3964,14 @@ Scraping, under `cert-alert.ldap`:
 | `search-timeout`     | `10m`   | Per-search time limit                           |
 | `binary-certificate-option` | `true` | Ask for `userCertificate;binary`. Off for a directory with no such attribute to return |
 | `server.require-email-poc` | `true` | A `serverPOC` value must be an email address; off for a directory holding names. Comma-separated values are split either way |
-| `sync.enabled`       | `true`  | Set false to drive every job through the API    |
+| `sync.enabled`       | `true`  | Set false to drive every job through the API: it unschedules the refresh, round-up, revocation, cleanup and prune too, not just the sweeps (logged at startup) |
 | `sync.users-cron`    | `0 0 2 * * *`  | IC Person sweep                          |
 | `sync.servers-cron`  | `0 0 4 * * *`  | IC Non-Person Entity sweep               |
 | `sync.refresh-cron`  | `0 15 * * * *` | Expiry re-evaluation                     |
 | `certificate-cleanup.enabled` | `false` | Whether finished certificates are deleted from the directory |
 | `certificate-cleanup.cron` | `0 0 3 * * SAT` | When that runs                       |
 | `certificate-cleanup.remove-expired` / `.expired-after` | `true` / `90d` | Delete certificates finished with for this long |
-| `certificate-cleanup.remove-revoked` / `.revoked-after` | `true` / `7d` | Delete revoked ones this long after finding out |
+| `certificate-cleanup.remove-revoked` / `.revoked-after` | `true` / `7d` | Delete revoked ones this long after finding out, where the revocation is provably the authority's (OCSP, or a CRL whose signature checked out) |
 | `certificate-cleanup.max-per-run` | `500` | Most removals in one run                  |
 | `prune.enabled`      | `false` | Whether stale entries are deleted at all        |
 | `prune.cron`         | `0 0 6 * * SUN` | Prune schedule                          |
@@ -3903,6 +3980,7 @@ Scraping, under `cert-alert.ldap`:
 | `changelog.enabled`  | `false` | Follow the directory's changelog continuously   |
 | `changelog.auto-start` | `true` | Whether the loop starts with the application   |
 | `changelog.base-dn`  | `cn=changelog` | The changelog suffix                     |
+| `changelog.filter`   | `(&(objectClass=changeLogEntry)(changeNumber>={0})(changeNumber<={1}))` | A batch's window, first to last number |
 | `changelog.poll-interval` | `10s` | Wait after a poll that found nothing      |
 | `changelog.batch-size` | `500` | Most changes read in one poll                  |
 | `changelog.start-from` | `LATEST` | `LATEST` or `BEGINNING`, with no stored position |
@@ -3951,10 +4029,12 @@ Revocation, under `cert-alert.revocation`:
 | `default-ocsp-url`     | unset               | Responder to ask about a certificate that names none; the certificate's own always wins |
 | `allow-unverified-crl` | `true`              | Believe a CRL whose signature could not be checked |
 | `crl-cache-ttl`        | `6h`                | Ceiling on how long a fetched list is reused |
+| `crl-cache-max-bytes`  | `67108864`          | Most of the fetched lists held at once, as downloaded; the least recently used goes first. Nothing is held between runs |
 | `max-crl-bytes`        | `16777216`          | A larger list is dropped as it downloads     |
 | `connect-timeout`      | `10s`               | Reaching a distribution point or responder   |
 | `read-timeout`         | `30s`               | Each wait for one to answer                  |
 | `max-fetch-time`       | `60s`               | The whole of one download, redirects included |
+| `max-run-time`         | `20h`               | A scheduled run that takes longer stops, and the next one starts afresh |
 | `allowed-hosts`        | empty (anywhere)    | The only hosts lists and responders are fetched from, when set: names, `*.domain`, addresses or ranges. Link-local and metadata addresses never; loopback only when named |
 
 The endpoint probe, under `cert-alert.probe`:
@@ -3965,6 +4045,7 @@ The endpoint probe, under `cert-alert.probe`:
 | `default-port`    | `443`   | Offered when the entry's URL names no port            |
 | `connect-timeout` | `5s`    | How long to wait for the connection                   |
 | `read-timeout`    | `5s`    | How long to wait for the handshake                    |
+| `refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Addresses never connected to, whatever the entry says |
 
 Access, under `cert-alert.security`:
 

@@ -145,6 +145,65 @@ class CrlStoreTest {
         assertThat(source.calls()).isEqualTo(2);
     }
 
+    /**
+     * What is held is bounded: once the lists pass crl-cache-max-bytes, the least recently
+     * used goes, and is fetched again only if it is asked for again.
+     */
+    @Test
+    void theLeastRecentlyUsedListIsDroppedOnceTheLimitIsPassed() {
+        byte[] list = ca.emptyCrl();
+        // Room for two lists, not three.
+        properties.setCrlCacheMaxBytes(list.length * 2L + list.length / 2);
+        FakeSource source = new FakeSource(Duration.ofSeconds(30), () -> list);
+        CrlStore store = new CrlStore(properties, source, clock);
+        String a = "http://a.example.gov/ca.crl";
+        String b = "http://b.example.gov/ca.crl";
+        String c = "http://c.example.gov/ca.crl";
+
+        store.fetch(List.of(a), null);
+        store.fetch(List.of(b), null);
+        // a is used again, which makes b the one least recently used.
+        store.fetch(List.of(a), null);
+        store.fetch(List.of(c), null);
+        assertThat(source.calls()).isEqualTo(3);
+        assertThat(store.heldBytes()).isLessThanOrEqualTo(properties.getCrlCacheMaxBytes());
+
+        store.fetch(List.of(a), null);
+        assertThat(source.calls()).as("a is still held").isEqualTo(3);
+        store.fetch(List.of(b), null);
+        assertThat(source.calls()).as("b was dropped and is fetched again").isEqualTo(4);
+    }
+
+    /**
+     * A list that is not the issuer's is found out once, not once per certificate: checking
+     * a signature hashes the whole list, and the platform remembers only one that checked out.
+     */
+    @Test
+    void aSignatureIsCheckedOncePerListAndKey() {
+        TestCa impostor = new TestCa("Example Store CA");
+        FakeSource source = new FakeSource(Duration.ofSeconds(30), impostor::emptyCrl);
+        CrlStore store = new CrlStore(properties, source, clock);
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(CrlStore.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> warnings =
+                new ch.qos.logback.core.read.ListAppender<>();
+        warnings.start();
+        logger.addAppender(warnings);
+        try {
+            for (int i = 0; i < 10; i++) {
+                Optional<CrlStore.Fetched> fetched = store.fetch(List.of(URL), ca.certificate());
+                assertThat(fetched).get().extracting(CrlStore.Fetched::verified).isEqualTo(false);
+            }
+        } finally {
+            logger.detachAppender(warnings);
+        }
+        assertThat(warnings.list).filteredOn(event -> event.getFormattedMessage().contains("is not signed by"))
+                .hasSize(1);
+        // And the key that did sign it is still worked out for itself.
+        assertThat(store.fetch(List.of(URL), impostor.certificate())).get()
+                .extracting(CrlStore.Fetched::verified).isEqualTo(true);
+    }
+
     /** Stands in for the network: counts what it is asked, answers what it is told to. */
     private static class FakeSource implements CrlStore.Source {
 

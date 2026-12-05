@@ -35,10 +35,13 @@ public class ChangelogProperties {
 
     /**
      * Filter for a batch of changes; {@code {0}} is replaced with the first change number
-     * wanted. The connector re-checks the number of every entry it reads regardless, so a
-     * directory whose index or matching rule is loose cannot make it repeat or skip work.
+     * wanted and {@code {1}} with the last ({@code {0}} plus {@code batch-size}, less one).
+     * Bounding it above is what lets every change it selects fit in one read; a filter
+     * without {@code {1}} still works, read against the directory's last change number. The
+     * connector re-checks the number of every entry it reads regardless, so a directory whose
+     * index or matching rule is loose cannot make it repeat or skip work.
      */
-    private String filter = "(&(objectClass=changeLogEntry)(changeNumber>={0}))";
+    private String filter = "(&(objectClass=changeLogEntry)(changeNumber>={0})(changeNumber<={1}))";
 
     /** How long to wait after a poll that found nothing. */
     private Duration pollInterval = Duration.ofSeconds(10);
