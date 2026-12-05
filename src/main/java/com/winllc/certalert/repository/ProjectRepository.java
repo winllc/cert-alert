@@ -1,9 +1,10 @@
 package com.winllc.certalert.repository;
 
+import com.winllc.certalert.domain.DirectoryServer;
+import com.winllc.certalert.domain.DirectoryUser;
 import com.winllc.certalert.domain.Project;
 import java.util.List;
 import java.util.Optional;
-import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -16,9 +17,24 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
 
     List<Project> findAllByOrderByNameAsc();
 
-    /** With every side attached, for the page about one project. */
-    @EntityGraph(attributePaths = {"members", "admins", "servers"})
-    Optional<Project> findWithMembersAndServersById(Long id);
+    /*
+     * The sides of one project are each read on their own. Fetched together - one entity graph
+     * over members, admins and servers - they came back as one row per member, administrator
+     * and server combined: 300 people, 10 administrators and 1,000 servers is three million
+     * rows, for a page or for adding one person.
+     */
+
+    /** The people in a project, for its page. */
+    @Query("select m from Project p join p.members m where p.id = :projectId")
+    List<DirectoryUser> findMembersOf(@Param("projectId") Long projectId);
+
+    /** The ids of the people who run a project, for its page. */
+    @Query("select a.id from Project p join p.admins a where p.id = :projectId")
+    List<Long> findAdminIdsOf(@Param("projectId") Long projectId);
+
+    /** The servers in a project, for its page. */
+    @Query("select s from Project p join p.servers s where p.id = :projectId")
+    List<DirectoryServer> findServersOf(@Param("projectId") Long projectId);
 
     /** How many people and servers each project holds, for the list. */
     @Query("select p.id as projectId, size(p.members) as members, size(p.admins) as admins, "

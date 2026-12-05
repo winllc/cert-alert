@@ -5,7 +5,6 @@ import com.winllc.certalert.domain.AuditAction;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.domain.DirectoryUser;
-import com.winllc.certalert.domain.Project;
 import com.winllc.certalert.config.ProbeProperties;
 import com.winllc.certalert.license.Licensing;
 import com.winllc.certalert.license.RequiresFeature;
@@ -157,18 +156,12 @@ public class ViewController {
     @RequiresFeature("projects")
     @Transactional(readOnly = true)
     public String project(@PathVariable Long id, Model model) {
-        Project project = projectService.get(id);
-        model.addAttribute("project", project);
-        model.addAttribute("members", project.getMembers().stream()
-                .sorted(java.util.Comparator.comparing(
-                        DirectoryUser::getDisplayName, Comparator.nullsLast(Comparator.naturalOrder())))
-                .toList());
-        model.addAttribute("servers", project.getServers().stream()
-                .sorted(java.util.Comparator.comparing(
-                        DirectoryServer::getCommonName, Comparator.nullsLast(Comparator.naturalOrder())))
-                .toList());
+        ProjectService.Detail detail = projectService.detail(id);
+        model.addAttribute("project", detail.project());
+        model.addAttribute("members", detail.members());
+        model.addAttribute("servers", detail.servers());
         // Ids rather than entities: the page asks "is this member one of them" per badge.
-        model.addAttribute("adminIds", project.getAdmins().stream().map(DirectoryUser::getId).toList());
+        model.addAttribute("adminIds", detail.adminIds());
         return "project-detail";
     }
 
