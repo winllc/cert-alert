@@ -167,6 +167,31 @@ class ScheduledJobsTest {
         assertThat(second.alertsRaised()).isZero();
     }
 
+    /**
+     * Already renewed when it comes inside the critical threshold: nobody is alerted, and it
+     * is not looked at again every hour - loading its owner's certificates each time - until
+     * it expires.
+     */
+    @Test
+    void aRenewedCertificateIsNotEscalatedAndIsDoneWith() {
+        Instant now = Instant.now();
+        CachedCertificate warned = certificate("CN=renewing", now.plus(Duration.ofDays(5)),
+                CertificateStatus.EXPIRING_SOON, now);
+        warned.alerted(Severity.WARNING);
+        CachedCertificate renewal = new CachedCertificate("e".repeat(64), "02", "CN=renewing", "CN=Example CA",
+                now.minus(Duration.ofDays(1)), now.plus(Duration.ofDays(400)), "SHA256withRSA", "SHA-256", "RSA", 2048,
+                null, now);
+        renewal.updateStatus(CertificateStatus.VALID, now);
+        userRepository.save(userWith("uid=renewing,ou=people", "Re Newing", "renewing@example.gov", warned, renewal));
+
+        refreshService.refresh();
+
+        verify(alertDispatcher, never()).dispatch(any());
+        assertThat(certificateRepository.findAll()).filteredOn(c -> c.getSerialNumber().equals("01"))
+                .singleElement()
+                .satisfies(c -> assertThat(c.getLastAlertSeverity()).isEqualTo(Severity.CRITICAL));
+    }
+
     @Test
     void refreshLeavesCertificatesThatHaveNotMoved() {
         Instant now = Instant.now();

@@ -14,6 +14,7 @@ import com.winllc.certalert.repository.CachedCertificateRepository;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.repository.ServerContactRepository;
+import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +40,7 @@ public class CertificateRefreshPageProcessor {
     private final CertificateStatusEvaluator evaluator;
     private final AlertDispatcher alertDispatcher;
     private final AuditService auditService;
+    private final EntityManager entityManager;
 
     public CertificateRefreshPageProcessor(
             CachedCertificateRepository certificateRepository,
@@ -47,7 +49,8 @@ public class CertificateRefreshPageProcessor {
             ServerContactRepository contactRepository,
             CertificateStatusEvaluator evaluator,
             AlertDispatcher alertDispatcher,
-            AuditService auditService) {
+            AuditService auditService,
+            EntityManager entityManager) {
         this.certificateRepository = certificateRepository;
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
@@ -55,6 +58,7 @@ public class CertificateRefreshPageProcessor {
         this.evaluator = evaluator;
         this.alertDispatcher = alertDispatcher;
         this.auditService = auditService;
+        this.entityManager = entityManager;
     }
 
     /**
@@ -99,6 +103,12 @@ public class CertificateRefreshPageProcessor {
         for (CachedCertificate certificate : alertable) {
             if (!renewed(certificate)) {
                 alerts += raiseAlert(certificate, certificate.getStatus(), now);
+            } else if (certificate.getStatus() == CertificateStatus.EXPIRING_SOON
+                    && certificate.getLastAlertSeverity() == Severity.WARNING) {
+                // Renewed before it needed escalating: as good as escalated. Left at WARNING,
+                // it would be picked out above every hour until it expired, and its owner's
+                // certificates loaded each time to find the renewal again.
+                certificate.alerted(Severity.CRITICAL);
             }
         }
         auditService.recordAll(records);
@@ -186,21 +196,35 @@ public class CertificateRefreshPageProcessor {
         return 0;
     }
 
-    /** The entity roll-up columns are what the tables filter on, so they move too. */
+    /**
+     * The entity roll-up columns are what the tables filter on, so they move too. The owners
+     * are read with their certificates in one query per kind, not one per owner: a page on
+     * which a CA's whole issuance batch crosses a threshold has as many owners as it has rows.
+     */
     private void refreshOwnerSummaries(List<Long> changedCertificateIds) {
         if (changedCertificateIds.isEmpty()) {
             return;
         }
-        certificateRepository.findUserIdsByCertificateIds(changedCertificateIds).forEach(id ->
-                userRepository.findWithCertificatesById(id).ifPresent(user -> {
-                    user.refreshCertificateSummary();
-                    userRepository.save(user);
-                }));
-        certificateRepository.findServerIdsByCertificateIds(changedCertificateIds).forEach(id ->
-                serverRepository.findWithCertificatesById(id).ifPresent(server -> {
-                    server.refreshCertificateSummary();
-                    serverRepository.save(server);
-                }));
+        List<Long> userIds = certificateRepository.findUserIdsByCertificateIds(changedCertificateIds);
+        if (!userIds.isEmpty()) {
+            List<DirectoryUser> users = entityManager.createQuery(
+                            "select distinct u from DirectoryUser u left join fetch u.certificates where u.id in :ids",
+                            DirectoryUser.class)
+                    .setParameter("ids", userIds)
+                    .getResultList();
+            users.forEach(DirectoryUser::refreshCertificateSummary);
+            userRepository.saveAll(users);
+        }
+        List<Long> serverIds = certificateRepository.findServerIdsByCertificateIds(changedCertificateIds);
+        if (!serverIds.isEmpty()) {
+            List<DirectoryServer> owners = entityManager.createQuery(
+                            "select distinct s from DirectoryServer s left join fetch s.certificates where s.id in :ids",
+                            DirectoryServer.class)
+                    .setParameter("ids", serverIds)
+                    .getResultList();
+            owners.forEach(DirectoryServer::refreshCertificateSummary);
+            serverRepository.saveAll(owners);
+        }
     }
 
     private String nameOf(DirectoryUser user) {
