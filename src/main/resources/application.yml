@@ -251,6 +251,9 @@ cert-alert:
     #   assumed-duration: 30m
 
     sync:
+      # False unschedules every job here - the hourly refresh, round-up, revocation check,
+      # cleanup and prune as well as the two sweeps - so they run only when started through the
+      # API. Not a way to switch off just the sweeps: without the refresh, expiry alerts stop.
       enabled: true
       # The two sweeps are staggered so they never run at once.
       users-cron: "0 0 2 * * *"

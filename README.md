@@ -3929,7 +3929,7 @@ Scraping, under `cert-alert.ldap`:
 | `search-timeout`     | `10m`   | Per-search time limit                           |
 | `binary-certificate-option` | `true` | Ask for `userCertificate;binary`. Off for a directory with no such attribute to return |
 | `server.require-email-poc` | `true` | A `serverPOC` value must be an email address; off for a directory holding names. Comma-separated values are split either way |
-| `sync.enabled`       | `true`  | Set false to drive every job through the API    |
+| `sync.enabled`       | `true`  | Set false to drive every job through the API: it unschedules the refresh, round-up, revocation, cleanup and prune too, not just the sweeps (logged at startup) |
 | `sync.users-cron`    | `0 0 2 * * *`  | IC Person sweep                          |
 | `sync.servers-cron`  | `0 0 4 * * *`  | IC Non-Person Entity sweep               |
 | `sync.refresh-cron`  | `0 15 * * * *` | Expiry re-evaluation                     |
