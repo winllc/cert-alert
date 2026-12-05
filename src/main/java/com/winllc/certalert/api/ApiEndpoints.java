@@ -46,6 +46,7 @@ public final class ApiEndpoints {
             get("/api/v1/servers/*/pqc-tests", ApiScope.CERTIFICATES_READ),
             post("/api/v1/pqc/export/certificates", ApiScope.CERTIFICATES_READ),
             post("/api/v1/pqc/export/entities", ApiScope.CERTIFICATES_READ),
+            post("/api/v1/pqc/export/report", ApiScope.CERTIFICATES_READ),
 
             // People.
             get("/api/v1/people", ApiScope.PEOPLE_READ),

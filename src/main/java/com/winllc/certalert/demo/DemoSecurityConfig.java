@@ -98,10 +98,11 @@ public class DemoSecurityConfig {
     private static final String[] READ_ONLY_POSTS = {
         "/api/v1/datatables/users", "/api/v1/datatables/servers", "/api/v1/datatables/audit",
         com.winllc.certalert.export.CertificateExportController.PATH,
-        // The Post-quantum page's drill-down table and its two exports.
+        // The Post-quantum page's drill-down table and its exports.
         "/api/v1/datatables/pqc/certificates",
         com.winllc.certalert.pqc.web.PqcExportController.INVENTORY,
-        com.winllc.certalert.pqc.web.PqcExportController.ENTITIES
+        com.winllc.certalert.pqc.web.PqcExportController.ENTITIES,
+        com.winllc.certalert.pqc.web.PqcExportController.REPORT
     };
 
     /**

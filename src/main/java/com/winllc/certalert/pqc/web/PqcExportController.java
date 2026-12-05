@@ -5,6 +5,7 @@ import com.winllc.certalert.audit.AuditLog;
 import com.winllc.certalert.audit.AuditRecord;
 import com.winllc.certalert.export.CertificateExport;
 import com.winllc.certalert.export.ExportProperties;
+import com.winllc.certalert.export.PdfReportWriter;
 import com.winllc.certalert.inventory.CertificateFilter;
 import com.winllc.certalert.inventory.CertificateInventory;
 import com.winllc.certalert.license.RequiresFeature;
@@ -19,8 +20,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * The post-quantum report as a download: the certificate-level cryptographic inventory (the
- * inventory's filters apply) and the entity-level summary, as CSV or Excel. POSTs, audited as
- * {@code inventory.exported} before a byte is sent, for the reasons the inventory export is
+ * inventory's filters apply) and the entity-level summary, as CSV or Excel, and the whole
+ * report as one PDF (the inventory's filters apply to its certificate table). POSTs, audited
+ * as {@code inventory.exported} before a byte is sent, for the reasons the inventory export is
  * (see {@code CertificateExportController}); with a token, {@code certificates:read}.
  */
 @RestController
@@ -29,6 +31,7 @@ public class PqcExportController {
 
     public static final String INVENTORY = "/api/v1/pqc/export/certificates";
     public static final String ENTITIES = "/api/v1/pqc/export/entities";
+    public static final String REPORT = "/api/v1/pqc/export/report";
 
     private final PqcExport export;
     private final CertificateInventory inventory;
@@ -80,6 +83,32 @@ public class PqcExportController {
         response.flushBuffer();
     }
 
+    /**
+     * The report as a PDF: its summary and entities over every certificate, and its certificate
+     * table under the inventory's filters, capped as the inventory export is.
+     */
+    @PostMapping(REPORT)
+    public void report(CertificateFilter filter, Authentication authentication, HttpServletResponse response)
+            throws IOException {
+        long matching = inventory.count(filter);
+        long limit = Math.min(matching, properties.getMaxRows());
+        audit.record(AuditRecord.of(AuditRecord.Category.DATA, "inventory.exported")
+                .detail("report", "post-quantum report")
+                .detail("format", "pdf")
+                .detail("filter", filter.describe().toString())
+                .detail("count", limit)
+                .detail("matching", matching));
+        response.setStatus(HttpStatus.OK.value());
+        response.setContentType(PdfReportWriter.CONTENT_TYPE);
+        headers(response, export.fileName("report", "pdf"));
+        if (matching > limit) {
+            response.setHeader("X-CertAlert-Truncated", "true");
+        }
+        export.writeReport(filter, Math.max(limit, 0), matching, AuditContext.actorOf(authentication).id(),
+                response.getOutputStream());
+        response.flushBuffer();
+    }
+
     private static void start(HttpServletResponse response, CertificateExport.Format format, String fileName) {
         response.setStatus(HttpStatus.OK.value());
         // Named outright, as the certificate export does, so the type is plainly never HTML.
@@ -88,6 +117,10 @@ public class PqcExportController {
         } else {
             response.setContentType(CertificateExport.CSV_CONTENT_TYPE);
         }
+        headers(response, fileName);
+    }
+
+    private static void headers(HttpServletResponse response, String fileName) {
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
         response.setHeader("Cache-Control", "no-store");

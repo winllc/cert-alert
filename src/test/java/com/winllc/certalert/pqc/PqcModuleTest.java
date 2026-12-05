@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -325,6 +326,101 @@ class PqcModuleTest {
         mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("aud").roles("USER", "AUDITOR")).with(csrf())
                         .contentType("application/json").content("{\"framework\":\"nist-ir-8547\"}"))
                 .andExpect(status().isForbidden());
+    }
+
+    /**
+     * The whole report as one PDF: the title block, the page's counts, the entities and the
+     * certificates, audited before a byte is sent and served as a file that is never HTML.
+     */
+    @Test
+    void theReportIsAPdfOfTheWholePage() throws Exception {
+        long head = audit.headSeq();
+        org.springframework.mock.web.MockHttpServletResponse response = mockMvc.perform(post("/api/v1/pqc/export/report")
+                        .with(user("reader").roles("USER")).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf"))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.matchesPattern("attachment; filename=\"certalert-pqc-report-\\d{8}-\\d{6}\\.pdf\"")))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().doesNotExist("X-CertAlert-Truncated"))
+                .andReturn().getResponse();
+        String text = pdfText(response.getContentAsByteArray());
+        assertThat(text)
+                .contains("Post-quantum readiness report", "Exported (UTC)", "By", "reader", "Framework", "Standards revision",
+                        "Filters none", "3 matching the filters")
+                .contains("Summary", "Non-compliant now", "By readiness", "Due by milestone", "2030-12-31")
+                .contains("Entities, worst first", "weak01", "Hybrid /")
+                .contains("Certificates", "Subject DN", "pq01.example.gov", "rsa01.example.gov", "weak01.example.gov", "ML-DSA-65")
+                .contains("Page 1 of");
+        // In the inventory export's order.
+        String csv = mockMvc.perform(post("/api/v1/pqc/export/certificates").param("format", "csv")
+                        .with(user("reader").roles("USER")).with(csrf()))
+                .andReturn().getResponse().getContentAsString();
+        List<String> hosts = List.of("pq01.example.gov", "rsa01.example.gov", "weak01.example.gov");
+        String table = text.substring(text.lastIndexOf("Not after (UTC)"));
+        assertThat(hosts.stream().sorted(java.util.Comparator.comparingInt(table::indexOf)).toList())
+                .isEqualTo(hosts.stream().sorted(java.util.Comparator.comparingInt(csv::indexOf)).toList());
+        assertThat(audit.after(head, 100)).filteredOn(event -> event.line().contains("post-quantum report"))
+                .singleElement().satisfies(event -> assertThat(event.line())
+                        .contains("inventory.exported", "\"format\":\"pdf\"", "\"count\":3", "\"matching\":3"));
+    }
+
+    @Test
+    void theReportsCertificatesAreTheFilteredOnes() throws Exception {
+        long head = audit.headSeq();
+        byte[] pdf = mockMvc.perform(post("/api/v1/pqc/export/report").param("pqc", "QUANTUM_SAFE")
+                        .with(user("reader").roles("USER")).with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        String text = pdfText(pdf);
+        assertThat(text).contains("pqc=", "1 matching the filters", "pq01.example.gov", "Quantum-safe")
+                .doesNotContain("rsa01.example.gov", "weak01.example.gov");
+        assertThat(audit.after(head, 100)).filteredOn(event -> event.action().equals("inventory.exported"))
+                .singleElement().satisfies(event -> assertThat(event.line()).contains("QUANTUM_SAFE", "\"count\":1"));
+
+        String none = pdfText(mockMvc.perform(post("/api/v1/pqc/export/report").param("pqc", "UNKNOWN")
+                        .with(user("reader").roles("USER")).with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray());
+        assertThat(none).contains("No certificate matches these filters.");
+    }
+
+    @Test
+    void theReportIsCappedAsTheInventoryExportIs(@Autowired com.winllc.certalert.export.ExportProperties exports)
+            throws Exception {
+        int before = exports.getMaxRows();
+        exports.setMaxRows(1);
+        try {
+            byte[] pdf = mockMvc.perform(post("/api/v1/pqc/export/report").with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("X-CertAlert-Truncated", "true"))
+                    .andReturn().getResponse().getContentAsByteArray();
+            String text = pdfText(pdf);
+            assertThat(text).contains("Truncated: the first 1 of 3 matching certificates");
+            String table = text.substring(text.lastIndexOf("Not after (UTC)"));
+            // The first by the inventory's order: the one with the soonest migrate-by date.
+            assertThat(table).contains("rsa01.example.gov").doesNotContain("weak01.example.gov", "pq01.example.gov");
+        } finally {
+            exports.setMaxRows(before);
+        }
+    }
+
+    /** Like the other two exports: an auditor may take it, and a session must carry its CSRF token. */
+    @Test
+    void anAuditorMayDownloadTheReportAndNobodyWithoutTheToken() throws Exception {
+        mockMvc.perform(post("/api/v1/pqc/export/report").with(user("aud").roles("USER", "AUDITOR")).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf"));
+        mockMvc.perform(post("/api/v1/pqc/export/report").with(user("reader").roles("USER")))
+                .andExpect(status().isForbidden());
+    }
+
+    private static String pdfText(byte[] pdf) throws java.io.IOException {
+        assertThat(new String(pdf, 0, 5, java.nio.charset.StandardCharsets.ISO_8859_1)).isEqualTo("%PDF-");
+        try (org.apache.pdfbox.pdmodel.PDDocument document = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            return new org.apache.pdfbox.text.PDFTextStripper().getText(document);
+        }
     }
 
     @Test

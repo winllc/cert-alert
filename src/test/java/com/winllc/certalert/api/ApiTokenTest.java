@@ -207,6 +207,11 @@ class ApiTokenTest {
         mockMvc.perform(post("/api/v1/certificates/export").param("format", "csv").header("Authorization", bearer(token)))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")));
+        // So is the post-quantum report, as a PDF.
+        mockMvc.perform(post("/api/v1/pqc/export/report").header("Authorization", bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/pdf"))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")));
     }
 
     @Test
@@ -223,6 +228,9 @@ class ApiTokenTest {
                 .andExpect(status().isForbidden());
 
         String runner = create("jobs:run");
+        // The post-quantum report needs certificates:read, as the other exports do.
+        mockMvc.perform(post("/api/v1/pqc/export/report").header("Authorization", bearer(runner)))
+                .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/revocation/check").header("Authorization", bearer(runner)))
                 .andExpect(status().isAccepted());
         // jobs:run implies jobs:read, so the run can be asked after.

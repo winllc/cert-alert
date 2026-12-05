@@ -277,7 +277,8 @@ class DemoModeTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(table("subjectDn")))
                 .andExpect(status().isOk());
-        for (String export : new String[] {"/api/v1/pqc/export/certificates", "/api/v1/pqc/export/entities"}) {
+        for (String export : new String[] {
+            "/api/v1/pqc/export/certificates", "/api/v1/pqc/export/entities", "/api/v1/pqc/export/report"}) {
             mockMvc.perform(post(export).session(reader).with(csrf()).param("format", "csv"))
                     .andExpect(status().isOk());
         }
