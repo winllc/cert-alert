@@ -3575,6 +3575,28 @@ before it. The rule for this repository's migrations:
    otherwise in code, behind the job lock.
 4. **Contract migrations** say in their header comment which release stopped using what they
    drop, and are listed in the upgrade notes.
+5. **Nothing that blocks writes to a large table for long.** An index on a table that grows
+   with the directory or with time (`cached_certificate`, `directory_user_identifier`,
+   `notification`, `audit_event`) is built `CONCURRENTLY` on PostgreSQL, which cannot run in a
+   transaction: such a migration is a Java one in `src/main/java/db/migration` with
+   `canExecuteInTransaction()` false, as V42 is, and builds the index the ordinary way on H2.
+   For it, Flyway's own lock is held for the session (`spring.flyway.postgresql.transactional-lock:
+   false` in `application-postgres.yml`); in a transaction it would wait for the index build and
+   the build for it, for ever. A new `CHECK` or foreign key on such a table is added `NOT VALID`
+   and validated in a later statement; a backfill goes in batches.
+
+Older migrations predate rule 5 and are not changed (Flyway checks that an applied migration
+is never edited). Two of them take a long exclusive lock on a large table: V18 (a unique
+constraint and seven indexes on `audit_event`) and V40 (a validated `CHECK` and three indexes
+on `cached_certificate`), and V5 and V13 rewrite every row of `cached_certificate`. Upgrading
+from a release before V18 or V40 on a large installation, stop every replica first (scale to
+zero, or the bundle's `upgrade.sh`, which does), so the migration does not queue behind an old
+replica's long transaction while every query on the table queues behind it, and allow for the
+migration in the startup probe (`startupProbe.failureThreshold`).
+
+Version numbers V33-V36 and V38 were never used and must stay unused: Flyway refuses a
+migration numbered below the latest one an installation has applied (`outOfOrder` is off), so
+one added there later would stop every installation already past it from starting.
 
 V21-V29 are all expand-only. Before an upgrade, back up (the bundle's `upgrade.sh` does;
 Helm: `upgradeBackup`, or your own), because `helm rollback` and starting an older release do

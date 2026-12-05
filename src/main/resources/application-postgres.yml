@@ -21,6 +21,13 @@ spring:
       # WARN with the stack), to find what is holding them. Off (0) by default: a sweep's
       # page or a round-up may legitimately hold one for a minute or two.
       leak-detection-threshold: ${CERT_ALERT_DB_LEAK_DETECTION_MS:0}
+  flyway:
+    postgresql:
+      # Flyway's lock against two replicas migrating at once, held for the session rather
+      # than in a transaction. A migration that builds an index CONCURRENTLY (V42 on) waits
+      # for every transaction older than itself to end, Flyway's own included: with the lock
+      # in a transaction, that migration would wait for ever.
+      transactional-lock: false
 
 cert-alert:
   session:
