@@ -646,6 +646,9 @@ cert-alert:
       # started in. Set it in your own configuration, or in the environment as
       # CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY.
       # template-directory: /etc/cert-alert/templates
+    # Off by default. When on, removes notifications read more than "after" ago, and those
+    # addressed to nobody who can sign in to read them (a distribution list, a serverPOC that
+    # names no entry) once older than "after" and repeat-after.
     retention:
       enabled: false
       after: 90d
