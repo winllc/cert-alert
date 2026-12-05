@@ -7,6 +7,7 @@ import com.winllc.certalert.domain.ServerAttributeType;
 import com.winllc.certalert.repository.ServerAttributeDefinitionRepository;
 import com.winllc.certalert.support.RecordedStatements;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +32,12 @@ class AttributeDefinitionQueriesTest {
             attributes.create("choice" + i, "Choice " + i, null, ServerAttributeType.CHOICE, false,
                     List.of("a" + i, "b" + i), i, "alice");
         }
+    }
+
+    /** Nothing seeded here is left for the tests that share the database after this one. */
+    @AfterEach
+    void clearWhatWasSeeded() {
+        definitions.deleteAll();
     }
 
     @Test

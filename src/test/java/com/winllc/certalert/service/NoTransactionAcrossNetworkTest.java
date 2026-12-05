@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -97,6 +98,14 @@ class NoTransactionAcrossNetworkTest {
 
     private void record() {
         openDuringCalls.add(TransactionSynchronizationManager.isActualTransactionActive());
+    }
+
+    /** Nothing seeded here is left for the tests that share the database after this one. */
+    @AfterEach
+    void clearWhatWasSeeded() {
+        definitions.deleteAll();
+        auditRepository.deleteAll();
+        servers.deleteAll();
     }
 
     @Test

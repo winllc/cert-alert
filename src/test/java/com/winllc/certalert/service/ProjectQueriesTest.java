@@ -11,6 +11,7 @@ import com.winllc.certalert.repository.ProjectRepository;
 import com.winllc.certalert.support.RecordedStatements;
 import java.time.Instant;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,6 +68,15 @@ class ProjectQueriesTest {
         carol.setUid("carol");
         carol.markSynced(Instant.now());
         carolId = users.save(carol).getId();
+    }
+
+    /** Nothing seeded here is left for the tests that share the database after this one. */
+    @AfterEach
+    void clearWhatWasSeeded() {
+        projects.deleteAll();
+        auditRepository.deleteAll();
+        servers.deleteAll();
+        users.deleteAll();
     }
 
     @Test

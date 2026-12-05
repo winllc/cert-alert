@@ -10,6 +10,7 @@ import com.winllc.certalert.support.RecordedStatements;
 import com.winllc.certalert.web.dto.UserAddresses;
 import com.winllc.certalert.web.dto.UserEmailAliasRow;
 import java.time.Instant;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,6 +58,12 @@ class UserAddressQueriesTest {
         user.refreshIdentifiers(uid + "@example.gov");
         user.markSynced(Instant.now());
         return users.save(user).getId();
+    }
+
+    /** Nothing seeded here is left for the tests that share the database after this one. */
+    @AfterEach
+    void clearWhatWasSeeded() {
+        users.deleteAll();
     }
 
     @Test

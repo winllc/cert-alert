@@ -115,6 +115,14 @@ class RevocationPageTransactionTest {
         ((AbstractPlatformTransactionManager) transactions).getTransactionExecutionListeners().remove(counting);
     }
 
+    /** Nothing seeded here is left for the tests that share the database after this one. */
+    @AfterEach
+    void clearWhatWasSeeded() {
+        contacts.deleteAll();
+        servers.deleteAll();
+        users.deleteAll();
+    }
+
     @Test
     void theAuthoritiesAreAskedWithNoTransactionOpenOnThePage() {
         Thread page = Thread.currentThread();

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import java.time.Instant;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,12 @@ class DeepPagesTest {
         server.setCommonName("deep");
         server.markSynced(Instant.now());
         serverId = servers.save(server).getId();
+    }
+
+    /** Nothing seeded here is left for the tests that share the database after this one. */
+    @AfterEach
+    void clearWhatWasSeeded() {
+        servers.deleteAll();
     }
 
     @Test

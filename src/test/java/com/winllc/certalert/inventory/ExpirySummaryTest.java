@@ -13,6 +13,7 @@ import com.winllc.certalert.support.RecordedStatements;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,6 +66,14 @@ class ExpirySummaryTest {
                 2048, null, now);
         certificate.updateStatus(status, now);
         return certificate;
+    }
+
+    /** Nothing seeded here is left for the tests that share the database after this one. */
+    @AfterEach
+    void clearWhatWasSeeded() {
+        contacts.deleteAll();
+        servers.deleteAll();
+        users.deleteAll();
     }
 
     @Test
