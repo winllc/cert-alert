@@ -97,6 +97,9 @@ class AllowedBaseDnNotificationTest {
     private MailOutbox outbox;
 
     @Autowired
+    private DigestPreviews previews;
+
+    @Autowired
     private CapturingMailSender mailSender;
 
     @Autowired
@@ -210,6 +213,24 @@ class AllowedBaseDnNotificationTest {
         assertThat(rehearsal.dryRun()).isTrue();
         assertThat(rehearsal.note()).isEqualTo(AllowedBaseDnService.EMPTY_WARNING);
         assertThat(output).contains("WARN").contains("Expiry digest: " + AllowedBaseDnService.EMPTY_WARNING);
+    }
+
+    /** A preview of an entry outside the list says that is why nobody would hear. */
+    @Test
+    void aPreviewSaysWhenTheListIsWhyNobodyWouldBeTold() {
+        assertThat(previews.forEntry(OwnerType.SERVER, outsideServer)).get().satisfies(preview -> {
+            assertThat(preview.address()).isNull();
+            assertThat(preview.note()).contains("web02.example.com is not under any of the allowed base DNs");
+        });
+        assertThat(previews.forEntry(OwnerType.SERVER, insideServer)).get().satisfies(preview -> {
+            assertThat(preview.address()).isNotNull();
+            assertThat(preview.note()).isNull();
+        });
+
+        AllowedBaseDns.in(context).only();
+
+        assertThat(previews.forEntry(OwnerType.USER, insidePerson)).get()
+                .satisfies(preview -> assertThat(preview.note()).contains("No allowed base DNs are set"));
     }
 
     private CertificateAlert alert(OwnerType type, Long id, String name) {

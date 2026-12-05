@@ -1007,7 +1007,8 @@ public class NotificationService {
      * @param dryRun whether this was a rehearsal, in which case nothing was sent or saved
      * @param emailEnabled whether email is switched on - a rehearsal builds its messages
      *     either way, and this is what stops "3 would be sent" being read as "and they will"
-     * @param note why no messages were built, where none were; null where some were
+     * @param note why no messages were built, where none were; where some were, what else
+     *     the run has to say - the per-run cap, entries outside the allowed base DNs - or null
      * @param failures messages that could not be built or sent, and what went wrong
      * @param messages on a rehearsal, the messages as they would have gone out
      * @param notMailed messages not built this run because it reached
