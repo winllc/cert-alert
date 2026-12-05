@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.EnumSet;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import com.winllc.certalert.security.StaticAssetsConfig;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -111,15 +112,119 @@ public class SessionStoreConfig {
     }
 
     /**
-     * On every dispatch a session may be read in - an error page included - and ahead of
-     * the security filters, as Spring Boot registers it itself.
+     * Spring Session's own filter is not registered: {@link #storedSessionsFilter} is one of
+     * its own, over {@link SavedOnce}.
      */
     @Bean
     public FilterRegistrationBean<SessionRepositoryFilter<?>> sessionRepositoryFilterRegistration(
             SessionRepositoryFilter<?> filter) {
         FilterRegistrationBean<SessionRepositoryFilter<?>> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    /**
+     * Spring Session's filter, on every dispatch a session may be read in - an error page
+     * included - and ahead of the security filters, as Spring Boot registers it itself.
+     *
+     * <p>A request's session is saved through {@link SavedOnce}.
+     *
+     * <p>Except for what the pages are made of ({@link StaticAssetsConfig#isAsset}), which
+     * neither needs nor makes a session. Spring MVC looks in the session for flash attributes
+     * on every request it serves, and reading a stored session marks it used, which writes its
+     * row back at the end of the request: a dozen reads and writes of one row per page view,
+     * all at once. Passed by, those requests see the container's own sessions, which they
+     * never have.
+     */
+    @Bean
+    public FilterRegistrationBean<jakarta.servlet.Filter> storedSessionsFilter(
+            JdbcIndexedSessionRepository sessions, CookieSerializer cookie) {
+        SessionRepositoryFilter<?> filter = new SessionRepositoryFilter<>(new SavedOnce<>(sessions));
+        org.springframework.session.web.http.CookieHttpSessionIdResolver ids =
+                new org.springframework.session.web.http.CookieHttpSessionIdResolver();
+        ids.setCookieSerializer(cookie);
+        filter.setHttpSessionIdResolver(ids);
+        jakarta.servlet.Filter passingAssetsBy = (request, response, chain) -> {
+            if (request instanceof jakarta.servlet.http.HttpServletRequest http && StaticAssetsConfig.isAsset(http)) {
+                chain.doFilter(request, response);
+            } else {
+                filter.doFilter(request, response, chain);
+            }
+        };
+        FilterRegistrationBean<jakarta.servlet.Filter> registration = new FilterRegistrationBean<>(passingAssetsBy);
         registration.setDispatcherTypes(EnumSet.of(DispatcherType.REQUEST, DispatcherType.ERROR, DispatcherType.ASYNC));
         registration.setOrder(SessionRepositoryFilter.DEFAULT_ORDER);
         return registration;
+    }
+
+    /**
+     * Saves a request's session, but never tries again with the same changes once that has
+     * failed.
+     *
+     * <p>Spring Session saves a request's session when its response is committed and again
+     * when the request ends, and once more if an error page is rendered for it; a save that
+     * failed keeps its changes pending, so each of those tried them again - one database error
+     * as two or three stack traces, and an error page that failed as well. Now the first
+     * failure is the only one. Where the session is no longer there - another request ended it
+     * meanwhile (a sign-out, a session pushed out, the sweeper), which on PostgreSQL fails the
+     * save on the attributes' foreign key - its changes are logged and dropped: they were for
+     * a session that is gone, and the next request starts afresh. Any other failure is thrown,
+     * once.
+     */
+    static final class SavedOnce<S extends org.springframework.session.Session>
+            implements org.springframework.session.SessionRepository<S> {
+
+        private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SavedOnce.class);
+
+        private final org.springframework.session.SessionRepository<S> delegate;
+        /** The sessions - each request's own copy - whose save has failed. */
+        private final java.util.Set<org.springframework.session.Session> failed =
+                java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+        SavedOnce(org.springframework.session.SessionRepository<S> delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public S createSession() {
+            return delegate.createSession();
+        }
+
+        @Override
+        public void save(S session) {
+            if (failed.contains(session)) {
+                return;
+            }
+            try {
+                delegate.save(session);
+            } catch (RuntimeException e) {
+                failed.add(session);
+                if (!session.isExpired() && gone(session)) {
+                    log.warn("The changes to a session another request has just ended were not saved, "
+                            + "and are dropped: {}", String.valueOf(org.springframework.core.NestedExceptionUtils
+                                    .getMostSpecificCause(e)));
+                    return;
+                }
+                throw e;
+            }
+        }
+
+        private boolean gone(S session) {
+            try {
+                return delegate.findById(session.getId()) == null;
+            } catch (RuntimeException unreachable) {
+                return false;
+            }
+        }
+
+        @Override
+        public S findById(String id) {
+            return delegate.findById(id);
+        }
+
+        @Override
+        public void deleteById(String id) {
+            delegate.deleteById(id);
+        }
     }
 }

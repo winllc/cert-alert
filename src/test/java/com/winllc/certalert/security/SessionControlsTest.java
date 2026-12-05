@@ -127,8 +127,14 @@ class SessionControlsTest {
         assertThat(properties.getSession().getMaxPerUser()).isZero();
     }
 
+    /**
+     * A certificate's session keeps its id: the certificate is checked on every request and
+     * never read back from the session, so an id fixed on the browser beforehand gives whoever
+     * fixed it nothing signed in - and a new id, given by each of a page's requests at once,
+     * left the browser holding one the session no longer had (see StoredSessionsTest).
+     */
     @Test
-    void signingInSetsTheIdleTimeoutAndANewSessionId() throws Exception {
+    void signingInWithACertificateSetsTheIdleTimeoutAndKeepsTheSessionId() throws Exception {
         MockHttpSession session = new MockHttpSession();
         String before = session.getId();
 
@@ -136,7 +142,22 @@ class SessionControlsTest {
 
         assertThat(session.getMaxInactiveInterval()).isEqualTo(20 * 60);
         assertThat(session.getAttribute(SessionPolicy.SIGNED_IN_AT)).isInstanceOf(Instant.class);
-        assertThat(session.getId()).as("not the id the browser had before signing in").isNotEqualTo(before);
+        assertThat(session.getId()).isEqualTo(before);
+
+        // Whoever holds that id without the certificate is not signed in.
+        mockMvc.perform(get("/users").session(session)).andExpect(redirectedUrl("/login"));
+    }
+
+    /** A session the certificate holder's own request made is taken on by that request. */
+    @Test
+    void aSessionMadeByACertificateHoldersRequestIsTakenOnByIt() throws Exception {
+        MvcResult page = mockMvc.perform(get("/users").with(x509(daveCertificate))).andExpect(status().isOk())
+                .andReturn();
+
+        HttpSession made = page.getRequest().getSession(false);
+        assertThat(made).isNotNull();
+        assertThat(made.getAttribute(SessionPolicy.SIGNED_IN_AT)).isInstanceOf(Instant.class);
+        assertThat(made.getMaxInactiveInterval()).isEqualTo(20 * 60);
     }
 
     @Test
@@ -150,6 +171,44 @@ class SessionControlsTest {
 
         assertThat(auditStore.after(head, 1000).stream().filter(event -> "auth.login".equals(event.action())))
                 .hasSize(1);
+    }
+
+    /**
+     * Without a session to say so - a script calling the API with a certificate and no cookie -
+     * a certificate is recorded as signing in at most once a minute per person and address,
+     * not on every request. A request among those that makes a session (a browser's first
+     * page) is still recorded, as its session is taken on: every session's sign-in is.
+     */
+    @Test
+    void aCertificateWithoutASessionIsRecordedAsSigningInOnceAMinute() throws Exception {
+        long head = auditStore.headSeq();
+        for (int i = 0; i < 4; i++) {
+            MvcResult call = mockMvc.perform(get("/api/v1/stats/users").with(x509(erinCertificate))
+                            .with(from("10.1.2.3")))
+                    .andExpect(status().isOk()).andReturn();
+            assertThat(call.getRequest().getSession(false)).isNull();
+        }
+        mockMvc.perform(get("/api/v1/stats/users").with(x509(erinCertificate)).with(from("10.1.2.4")))
+                .andExpect(status().isOk());
+        assertThat(signIns(head)).hasSize(2);
+
+        MvcResult page = mockMvc.perform(get("/users").with(x509(erinCertificate)).with(from("10.1.2.3")))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(page.getRequest().getSession(false)).isNotNull();
+        assertThat(signIns(head)).hasSize(3);
+    }
+
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor from(String address) {
+        return request -> {
+            request.setRemoteAddr(address);
+            return request;
+        };
+    }
+
+    private List<StoredEvent> signIns(long head) {
+        return auditStore.after(head, 1000).stream()
+                .filter(event -> "auth.login".equals(event.action()) && event.line().contains("\"outcome\":\"success\""))
+                .toList();
     }
 
     @Test

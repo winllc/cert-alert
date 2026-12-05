@@ -22,6 +22,8 @@
     <meta th:if="${currentUser != null}" name="cert-alert-user" th:content="${currentUser.username}">
     <!-- How long without a request ends the session, so the page can warn before it does. -->
     <meta th:if="${idleTimeoutSeconds != null}" name="cert-alert-idle-timeout" th:content="${idleTimeoutSeconds}">
+    <!-- Where the application is, for script that builds its own URLs (a context path, if any). -->
+    <meta name="cert-alert-base" th:content="@{/}">
     <!-- Everything is served from the jar rather than a CDN: this runs on networks with no
          route to one. Tabler bundles the Bootstrap it is built on, so it comes first and
          DataTables' Bootstrap 5 integration layers on top. -->

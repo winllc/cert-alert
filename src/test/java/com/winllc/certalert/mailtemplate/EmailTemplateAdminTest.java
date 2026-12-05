@@ -91,7 +91,9 @@ class EmailTemplateAdminTest {
         versions.deleteAll();
         sources.refresh();
         Tripwire.TRIPPED.set(false);
-        Long newest = jdbc.queryForObject("select coalesce(max(id), 0) from audit_event", Long.class);
+        // By seq, which the chain hands out in order; ids come from per-context blocks of
+        // fifty, so another cached context's events can have higher ids than the next here.
+        Long newest = jdbc.queryForObject("select coalesce(max(seq), 0) from audit_event", Long.class);
         auditedBefore = newest == null ? 0 : newest;
     }
 
@@ -394,7 +396,7 @@ class EmailTemplateAdminTest {
 
     private int audited(String action) {
         Integer count = jdbc.queryForObject(
-                "select count(*) from audit_event where event_action = ? and id > ?", Integer.class, action,
+                "select count(*) from audit_event where event_action = ? and seq > ?", Integer.class, action,
                 auditedBefore);
         return count == null ? 0 : count;
     }

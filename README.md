@@ -856,7 +856,7 @@ The ENS platform baseline:
 | `ens_license_days_remaining` | gauge | Days until the license expires (or its grace ends); NaN for a perpetual one |
 | `ens_audit_events_total{category,outcome}` | counter | Events written to the audit trail |
 | `ens_audit_forward_failures_total{output}` | counter | Failed attempts to forward them (`splunk`, `syslog`) |
-| `ens_auth_attempts_total{method,outcome}` | counter | Sign-ins and refusals: `x509` (once per session) or `ldap`, `success` or `failure` |
+| `ens_auth_attempts_total{method,outcome}` | counter | Sign-ins and refusals: `x509` (once per session; without a session, once a minute per person and address) or `ldap`, `success` or `failure` |
 | `ens_certalert_certificates{status}` | gauge | Cached certificates by state: `none`, `valid`, `expiring_soon`, `expired` |
 | `ens_certalert_job_last_success_seconds{job}` | gauge | When each job last finished without failing (Unix time), since startup |
 | `ens_certalert_digest_truncated_total` | counter | Round-ups that stopped at `cert-alert.notifications.digest.scan-limit` (either read) |
@@ -960,8 +960,11 @@ the person and session it belonged to. A sign-out is `auth.logout`, not an expir
 
 The limits apply however somebody signed in. A client certificate is checked on every
 request rather than remembered by the session, so for its holder an ended session means a new
-one on the next request — and, with the consent banner on, agreeing to it again. The first
-signed-in request of every session also gives it a new id. The register of who holds which
+one on the next request — and, with the consent banner on, agreeing to it again. A sign-in
+by password, OpenID Connect or SAML gives the session a new id as it signs in, so an id fixed
+on the browser beforehand is not the one that ends up signed in. A certificate holder's
+session keeps its id: the certificate is never read back from the session, so whoever holds
+that id without the certificate holds nothing signed in. The register of who holds which
 sessions is in memory, like the sessions themselves: one instance, as the chart requires.
 
 ## Notice and consent banner
@@ -974,6 +977,7 @@ The DoD notice-and-consent banner (DISA STIG), shown before sign-in. Off by defa
 | `ENS_CONSENT_BANNER_TITLE` | `U.S. Government (USG) Information System (IS) Notice and Consent` | |
 | `ENS_CONSENT_BANNER_TEXT` | the standard DoD notice-and-consent text | Plain text: blank lines separate paragraphs, lines starting `- ` make a list. Shown as written, never as markup |
 | `ENS_CONSENT_BANNER_FILE` | — | Read the text from a file instead; wins over `_TEXT`. Read at startup, and a file that cannot be read stops the application starting |
+| `ENS_CONSENT_BANNER_PER_ADDRESS` | `10` | Agreements one client address may make a minute; beyond that, 429. Behind a proxy not listed in `ENS_X509_TRUSTED_PROXIES` every browser has the proxy's address and shares this: list the proxy, or raise it (the chart makes it `600` behind its ingress or route while `x509.trustedProxies` is empty) |
 
 **Enforced on the server, not just shown.** While it is on, every request from a browser
 session that has not pressed **I agree** is sent to `/consent` — before any sign-in filter
@@ -981,8 +985,8 @@ runs, so no sign-in of any kind succeeds first: not the form, not a client certi
 API call (`/api/**`) gets a 401 instead. The agreement is kept in the session, so signing out
 shows the banner again before the next sign-in. It is audited as `auth.consent-acknowledged`
 (category `authentication`, success, with the client's address) - once per session, and at
-most 10 times a minute from one client address; beyond that the agreement is refused (429),
-so the open form cannot be used to fill the audit trail.
+most `ENS_CONSENT_BANNER_PER_ADDRESS` (10) times a minute from one client address; beyond that
+the agreement is refused (429), so the open form cannot be used to fill the audit trail.
 
 Exempt, because they are not browser sessions or are what the banner is made of: `/consent`
 itself, `/css/**`, `/js/**`, `/img/**`, `/webjars/**`, `/favicon.ico`, `/error`, the health
@@ -1333,7 +1337,10 @@ Every setting has an environment variable (`CERT_ALERT_SSO_OIDC_ISSUER_URI`, ...
    (`https://<adfs>/FederationMetadata/2007-06/FederationMetadata.xml`). The metadata is
    read again every `metadata-refresh` (an hour), and at once - at most every five minutes -
    when a response's signature does not verify, so a rolled certificate is picked up without
-   a restart; a read that fails keeps the copy that last worked. Where ADFS requires
+   a restart; a read that fails keeps the copy that last worked. Every request to an identity
+   provider - SAML metadata from a URL, and OpenID Connect discovery, token, user info and key
+   set - has 5 seconds to connect and 10 seconds for each read, so a provider that stops
+   answering fails a sign-in rather than holding it. Where ADFS requires
    signed requests, give `signing-key-location` (PEM, PKCS#8) and `signing-certificate-location`.
 4. For an ADFS this application cannot reach, save the metadata and use
    `metadata-location: file:/path/to/metadata.xml` (Helm: `sso.saml.metadataConfigMap`).
@@ -3063,7 +3070,12 @@ from the entry (`serverURL`, then `icServerAddress`) with only the port chosen b
 and who may run it - and adds two of its own: the host is resolved once, every address
 checked against `cert-alert.pqc.endpoint-test.refused-networks` (loopback, link-local and
 cloud metadata, multicast ...), and the connection made to that checked address; and the same
-server is not tested again within `cooldown` (30 seconds). Each test is audited
+server is not tested again within `cooldown` (30 seconds), nor while a test of it is running on
+any replica. A test runs in the request that asked for it, so it is bounded: each connection
+by the probe's connect and read timeouts together (however slowly the endpoint drips its
+answer), the whole test by `time-limit` (60 seconds; questions not yet asked by then are
+reported as not asked), and at most `concurrent` (4) tests run at once on a replica - another
+is answered 503 Busy. Each test is audited
 (`ENDPOINT_PROBED`), and the last `history` (50) results per server are kept and shown, latest
 first, on the server's page and the Post-quantum page. Tests run when somebody asks: the
 endpoint probe has no schedule, so neither does this.
@@ -3074,9 +3086,12 @@ endpoint probe has no schedule, so neither does this.
 | `cert-alert.pqc.standards-file` | (bundled) | A newer standards file |
 | `cert-alert.pqc.backfill-on-startup` | `true` | Classify what is cached once started |
 | `cert-alert.pqc.page-size` | `500` | Certificates per page when classifying |
+| `cert-alert.pqc.report-for` | `60s` | How long the report is kept once worked out; a new policy or endpoint test shows at once |
 | `cert-alert.pqc.endpoint-test.refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Never connected to |
 | `cert-alert.pqc.endpoint-test.cooldown` | `30s` | Between two tests of one server |
 | `cert-alert.pqc.endpoint-test.history` | `50` | Results kept per server |
+| `cert-alert.pqc.endpoint-test.time-limit` | `60s` | The longest one test asks questions for |
+| `cert-alert.pqc.endpoint-test.concurrent` | `4` | Tests at once on one replica |
 
 ### API
 
@@ -3521,7 +3536,13 @@ More than one replica is supported. What makes it safe:
   request and OAuth2/SAML types, the flash map, its own principals); anything else - a
   deserialization gadget such as `java.util.PriorityQueue`, `java.rmi.*`, `java.net.URL` - is
   refused, logged, and reads as absent. A client certificate's authentication is kept without
-  the certificate.
+  the certificate. This application's own principals declare their serialized version, so an
+  upgrade that changes them does not sign anybody out; Spring Security's classes carry
+  Spring Security's version, so a release that upgrades Spring Security's minor version
+  signs everybody out once. What the pages are made of (`/css`, `/js`, `/img`, `/webjars`) is served
+  without reading the session, and when a session was last used is written at most every 30
+  seconds, so a page view reads and writes its session row once per request it needs it for,
+  not once per asset.
 - **Jobs started by hand** are recorded in `job_run`, so the page can ask any replica how one
   is going.
 - **SAML sign-in requests** wait in the database (`saml_authn_request`), so the identity
@@ -3749,7 +3770,7 @@ the documentation site: [audit-logging.md](https://github.com/winllc/ens-apps-do
 
 | Category | Actions |
 |---|---|
-| authentication | `auth.login` (success and failure; `details.method` `x509` or `ldap`, the attempted name as an `anonymous` actor on failure, `alert` severity after repeated failures for one name; a published client certificate refused as revoked, expired or not yet valid carries that as its reason and `details.fingerprint`, and a revoked one is `alert`), `auth.logout` |
+| authentication | `auth.login` (success and failure; `details.method` `x509` or `ldap`; a certificate sign-in once per session, and for requests without a session - a script with a certificate - once a minute per person and address; the attempted name as an `anonymous` actor on failure, `alert` severity after repeated failures for one name; a published client certificate refused as revoked, expired or not yet valid carries that as its reason and `details.fingerprint`, and a revoked one is `alert`), `auth.logout` |
 | authorization | `access.denied` for every 403: a role refused, `license_required`, `license_read_only`, `feature_not_licensed`, a CSRF failure — with method, path and reason code; the first is recorded at once, and identical refusals within the next 60 s are one more event with `details.count` |
 | account | `project.admin-added`, `project.admin-removed` (the one role this application grants) |
 | configuration | `settings.changed` (the round-up's lead days, `<field>.old`/`.new`), `server-attribute.defined`, `.changed`, `.retired`; `email-template.changed`, `.reverted`, `.reset` (with the version written) and `.test-sent` |

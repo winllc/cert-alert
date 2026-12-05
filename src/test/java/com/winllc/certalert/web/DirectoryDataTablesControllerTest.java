@@ -149,19 +149,25 @@ class DirectoryDataTablesControllerTest {
     }
 
     /**
-     * A query the library cannot run - here, a search on a column the entity does not have -
-     * is a plain 500, not a 200 carrying the exception's text.
+     * A column the table does not have - here, one the entity does not have either - is
+     * neither searched nor ordered by: the library would otherwise search whatever path it
+     * names. (It used to be how a failed query was provoked; see DataTablesRequestsTest.)
      */
     @Test
-    void aFailedQueryIsAnErrorWithoutItsDetail() throws Exception {
+    void aColumnTheTableDoesNotHaveIsIgnored() throws Exception {
         String[] columns = java.util.Arrays.copyOf(USER_COLUMNS, USER_COLUMNS.length + 1);
         columns[columns.length - 1] = "noSuchAttribute";
-        String body = mockMvc.perform(post(USERS).contentType(MediaType.APPLICATION_JSON)
+        String everyone = mockMvc.perform(post(USERS).contentType(MediaType.APPLICATION_JSON)
+                        .content(usersRequest(0, 10, null, null))
+                        .with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(post(USERS).contentType(MediaType.APPLICATION_JSON)
                         .content(request(columns, 0, 10, null, "noSuchAttribute", "x"))
                         .with(csrf()))
-                .andExpect(status().isInternalServerError())
-                .andReturn().getResponse().getContentAsString();
-        assertThat(body).doesNotContain("noSuchAttribute").doesNotContain("Exception");
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recordsFiltered").value(
+                        com.jayway.jsonpath.JsonPath.<Integer>read(everyone, "$.recordsFiltered")));
     }
 
     @Test

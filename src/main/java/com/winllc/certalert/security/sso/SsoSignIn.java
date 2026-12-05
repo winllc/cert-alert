@@ -235,13 +235,25 @@ public class SsoSignIn {
         require(oidc.getClientId(), "cert-alert.sso.oidc.client-id");
         ClientRegistrationRepository registrations = lazyRegistrations(oidc);
 
-        OidcIdTokenDecoderFactory decoders = new OidcIdTokenDecoderFactory();
-        decoders.setJwsAlgorithmResolver(registration -> SignatureAlgorithm.from(oidc.getJwsAlgorithm()));
-        decoders.setJwtValidatorFactory(registration -> {
-            OidcIdTokenValidator idToken = new OidcIdTokenValidator(registration);
-            idToken.setClockSkew(oidc.getClockSkew());
-            return new DelegatingOAuth2TokenValidator<>(new JwtTimestampValidator(oidc.getClockSkew()), idToken);
-        });
+        // As OidcIdTokenDecoderFactory builds its decoders, but reading the key set with the
+        // time limits every request to the provider has (SsoHttp); one decoder, as it keeps one.
+        java.util.Map<String, org.springframework.security.oauth2.jwt.JwtDecoder> built = new java.util.concurrent.ConcurrentHashMap<>();
+        org.springframework.security.oauth2.jwt.JwtDecoderFactory<ClientRegistration> decoders = registration ->
+                built.computeIfAbsent(registration.getRegistrationId(), id -> {
+                    org.springframework.security.oauth2.jwt.NimbusJwtDecoder decoder = org.springframework.security.oauth2.jwt.NimbusJwtDecoder
+                            .withJwkSetUri(registration.getProviderDetails().getJwkSetUri())
+                            .jwsAlgorithm(SignatureAlgorithm.from(oidc.getJwsAlgorithm()))
+                            .restOperations(SsoHttp.rest())
+                            .build();
+                    OidcIdTokenValidator idToken = new OidcIdTokenValidator(registration);
+                    idToken.setClockSkew(oidc.getClockSkew());
+                    decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(new JwtTimestampValidator(oidc.getClockSkew()), idToken));
+                    decoder.setClaimSetConverter(OidcIdTokenDecoderFactory.createDefaultClaimTypeConverter());
+                    return decoder;
+                });
+        org.springframework.security.oauth2.client.endpoint.RestClientAuthorizationCodeTokenResponseClient tokens =
+                new org.springframework.security.oauth2.client.endpoint.RestClientAuthorizationCodeTokenResponseClient();
+        tokens.setRestClient(SsoHttp.tokenClient());
 
         oidcRegistrations = registrations;
         SimpleUrlAuthenticationFailureHandler refused =
@@ -262,7 +274,7 @@ public class SsoSignIn {
                 .successHandler(success)
                 .clientRegistrationRepository(registrations)
                 .authorizedClientRepository(new NothingKept())
-                .tokenEndpoint(token -> { })
+                .tokenEndpoint(token -> token.accessTokenResponseClient(tokens))
                 .userInfoEndpoint(userInfo -> userInfo.oidcUserService(oidcUsers(oidc)))
                 .withObjectPostProcessor(new org.springframework.security.config.ObjectPostProcessor<Object>() {
                     @Override
@@ -279,7 +291,9 @@ public class SsoSignIn {
     private ClientRegistrationRepository lazyRegistrations(SsoProperties.Oidc oidc) {
         String publicUrl = properties.requirePublicUrl();
         Supplier<ClientRegistration> registration = SingletonSupplier.of(() -> {
-            ClientRegistration.Builder builder = ClientRegistrations.fromOidcIssuerLocation(oidc.getIssuerUri())
+            ClientRegistration.Builder builder = ClientRegistrations
+                    .fromOidcConfiguration(SsoHttp.discovery(oidc.getIssuerUri(), new org.springframework.web.client.RestTemplate(
+                            SsoHttp.requests(SsoHttp.CONNECT_TIMEOUT, SsoHttp.READ_TIMEOUT))))
                     .registrationId(SsoProperties.Oidc.REGISTRATION_ID)
                     .clientId(oidc.getClientId())
                     .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
@@ -315,6 +329,10 @@ public class SsoSignIn {
 
     private OAuth2UserService<OidcUserRequest, OidcUser> oidcUsers(SsoProperties.Oidc oidc) {
         OidcUserService provider = new OidcUserService();
+        org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService userInfo =
+                new org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService();
+        userInfo.setRestOperations(SsoHttp.rest());
+        provider.setOauth2UserService(userInfo);
         return request -> {
             OidcUser user = provider.loadUser(request);
             Map<String, Object> claims = user.getClaims();
@@ -670,8 +688,15 @@ public class SsoSignIn {
         String publicUrl = properties.requirePublicUrl();
         String entityId = entityIdOf(saml, publicUrl);
         Supplier<RelyingPartyRegistration> read = () -> {
-            RelyingPartyRegistration.Builder builder = RelyingPartyRegistrations
-                    .fromMetadataLocation(saml.getMetadataLocation())
+            RelyingPartyRegistration.Builder builder;
+            try (java.io.InputStream metadata =
+                    SsoHttp.metadata(saml.getMetadataLocation(), SsoHttp.CONNECT_TIMEOUT, SsoHttp.READ_TIMEOUT)) {
+                builder = RelyingPartyRegistrations.fromMetadata(metadata);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(
+                        "Could not read the SAML identity provider's metadata from " + saml.getMetadataLocation(), e);
+            }
+            builder
                     .registrationId(SsoProperties.Saml.REGISTRATION_ID)
                     // Both pinned: the audience and destination a response must carry are this
                     // deployment's, whatever Host or Forwarded header the request came with.

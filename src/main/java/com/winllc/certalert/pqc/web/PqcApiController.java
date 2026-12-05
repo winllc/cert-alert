@@ -65,12 +65,7 @@ public class PqcApiController {
     @RequiresFeature("risky-names")
     @GetMapping("/pqc/entities")
     public List<PqcReportService.EntityRow> entities(@RequestParam(required = false) String type) {
-        List<PqcReportService.EntityRow> rows = reports.allEntities();
-        if (type == null || type.isBlank()) {
-            return rows;
-        }
-        String wanted = type.trim().toLowerCase(Locale.ROOT);
-        return rows.stream().filter(row -> row.type().equals(wanted)).toList();
+        return reports.allEntities(type == null || type.isBlank() ? null : type.trim().toLowerCase(Locale.ROOT));
     }
 
     @RequiresFeature("risky-names")

@@ -71,6 +71,7 @@ final class SandboxExpressionEvaluator implements IStandardVariableExpressionEva
             IExpressionContext context,
             IStandardVariableExpression expression,
             StandardExpressionExecutionContext execution) {
+        RenderBudget.evaluating();
         String text = expression.getExpression();
         Expression compiled = parsed.get(text);
         if (compiled == null) {

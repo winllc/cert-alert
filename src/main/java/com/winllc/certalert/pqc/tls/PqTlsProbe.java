@@ -3,6 +3,7 @@ package com.winllc.certalert.pqc.tls;
 import com.winllc.certalert.config.ProbeProperties;
 import com.winllc.certalert.pqc.PqcStandards;
 import com.winllc.certalert.service.EndpointProbeException;
+import com.winllc.certalert.service.SocketDeadline;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -118,6 +119,23 @@ public class PqTlsProbe {
      * @throws EndpointProbeException where the endpoint cannot be reached at all
      */
     public Findings run(InetAddress address, String serverName, int port, PqcStandards standards) {
+        return run(address, serverName, port, standards, null);
+    }
+
+    /**
+     * As {@link #run(InetAddress, String, int, PqcStandards)}, asking nothing more once
+     * {@code deadline} (a {@link System#nanoTime()}) has passed: each question still asked is
+     * answered as an error saying so. The first question is always asked.
+     *
+     * @param deadline when to stop asking, or null for no limit but each exchange's own
+     */
+    public Findings run(InetAddress address, String serverName, int port, PqcStandards standards, Long deadline) {
+        Connector connector = deadline == null ? this.connector : (to, toPort, hello) -> {
+            if (System.nanoTime() - deadline > 0) {
+                throw new OutOfTimeException();
+            }
+            return this.connector.exchange(to, toPort, hello);
+        };
         List<Integer> schemes = standards.signatureSchemes().stream().map(PqcStandards.SignatureScheme::code).toList();
 
         // 1. Classical TLS 1.3. A failure to connect here is the endpoint being unreachable.
@@ -220,10 +238,23 @@ public class PqTlsProbe {
         return message == null || message.isBlank() ? e.getClass().getSimpleName() : message;
     }
 
-    /** One TCP connection per hello, with the endpoint probe's timeouts. */
+    /** A question not asked because the test had run out of time. */
+    static final class OutOfTimeException extends IOException {
+        OutOfTimeException() {
+            super("Not asked: the test ran out of time");
+        }
+    }
+
+    /**
+     * One TCP connection per hello, with the endpoint probe's timeouts - and together they
+     * bound the whole exchange, not only each wait in it: an endpoint that answers a byte at a
+     * time, just inside the read timeout, would otherwise hold the connection for as long as it
+     * took to send the most that is read.
+     */
     private static Connector socketConnector(ProbeProperties properties) {
         return (address, port, hello) -> {
-            try (Socket socket = new Socket()) {
+            java.time.Duration limit = properties.getConnectTimeout().plus(properties.getReadTimeout());
+            try (Socket socket = new Socket(); SocketDeadline deadline = SocketDeadline.after(socket, limit)) {
                 socket.connect(new InetSocketAddress(address, port), (int) properties.getConnectTimeout().toMillis());
                 socket.setSoTimeout((int) properties.getReadTimeout().toMillis());
                 // Connected: from here a failure is an answer about TLS, not about reaching it.
@@ -237,6 +268,10 @@ public class PqTlsProbe {
                     return new ServerReply(ServerReply.Kind.NOT_TLS, 0, 0, null, null,
                             "No answer within " + properties.getReadTimeout().toSeconds() + "s");
                 } catch (IOException e) {
+                    if (deadline.passed()) {
+                        return new ServerReply(ServerReply.Kind.NOT_TLS, 0, 0, null, null,
+                                "No complete answer within " + limit.toSeconds() + "s");
+                    }
                     return new ServerReply(ServerReply.Kind.CLOSED, 0, 0, null, null,
                             "The connection failed: " + describe(e));
                 }

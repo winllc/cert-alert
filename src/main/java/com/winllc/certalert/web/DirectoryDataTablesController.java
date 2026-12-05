@@ -84,7 +84,7 @@ public class DirectoryDataTablesController {
             @RequestParam(required = false) String risk,
             @RequestParam(required = false) Long projectId) {
 
-        DataTablesRequests.bounded(input, apiProperties.getMaxPageSize());
+        DataTablesRequests.bounded(input, apiProperties.getMaxPageSize(), DataTablesRequests.USERS);
         Specification<DirectoryUser> filter =
                 certificateFilter(certificateStatus, expired, hideExpired, expiringWithinDays, hasCertificates);
         filter = filter.and(latestExpiryFilter(latestExpiryFrom, latestExpiryTo));
@@ -112,7 +112,7 @@ public class DirectoryDataTablesController {
             @RequestParam(required = false) String risk,
             @RequestParam(required = false) Long projectId) {
 
-        DataTablesRequests.bounded(input, apiProperties.getMaxPageSize());
+        DataTablesRequests.bounded(input, apiProperties.getMaxPageSize(), DataTablesRequests.SERVERS);
         Specification<DirectoryServer> filter =
                 certificateFilter(certificateStatus, expired, hideExpired, expiringWithinDays, hasCertificates);
         filter = filter.and(latestExpiryFilter(latestExpiryFrom, latestExpiryTo));

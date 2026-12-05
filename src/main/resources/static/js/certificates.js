@@ -153,11 +153,23 @@
             + '<div class="small text-secondary">' + (row.ownerType === 'SERVER' ? 'Server' : 'Person') + '</div>';
     }
 
+    // The request in flight, if any. Typing in the search box or paging quickly starts a new
+    // one before the last has answered; the last is abandoned, so a slower, older answer can
+    // never arrive after the newer one and replace it - rows, count and pages alike.
+    var loading = null;
+
     function load() {
         var query = filterQuery();
         $('#certificate-count').text('Loading…');
-        $.getJSON(API + '?page=' + page + '&size=' + PAGE_SIZE + (query ? '&' + query : ''))
+        if (loading) {
+            loading.abort();
+        }
+        var request = loading = $.getJSON(API + '?page=' + page + '&size=' + PAGE_SIZE + (query ? '&' + query : ''));
+        request
             .done(function (result) {
+                if (request !== loading) {
+                    return;
+                }
                 totalPages = result.totalPages;
                 $('#certificate-count').text(result.totalElements + ' certificate' + (result.totalElements === 1 ? '' : 's'));
                 $('#certificate-page').text(result.totalPages ? 'Page ' + (result.page + 1) + ' of ' + result.totalPages : '');
@@ -183,9 +195,18 @@
                 updateBulk();
             })
             .fail(function (xhr) {
+                // Abandoned for a newer request: that one says what there is.
+                if (xhr.statusText === 'abort' || request !== loading) {
+                    return;
+                }
                 if (!CertAlert.handleUnauthorized(xhr)) {
                     var body = xhr.responseJSON || {};
                     $('#certificate-count').text(body.detail || 'The certificates could not be loaded.');
+                }
+            })
+            .always(function () {
+                if (loading === request) {
+                    loading = null;
                 }
             });
     }

@@ -53,6 +53,18 @@ spring:
   jackson:
     default-property-inclusion: non_null
 
+  # What the pages are made of: kept by the browser, which asks whether each has changed
+  # and is answered 304 by its content's ETag until a release changes it. Not by modification
+  # time, which is the same for every file of every release in a reproducibly built jar.
+  # Served on a filter chain of their own that never reads the session (StaticAssetsConfig).
+  # The pages themselves are never cached.
+  web:
+    resources:
+      cache:
+        use-last-modified: false
+        cachecontrol:
+          no-cache: true
+
   thymeleaf:
     # The pages only. The emails are rendered by an engine of their own, in a sandbox, from
     # whichever of an edit, a template directory and the jar has them: see EmailTemplateConfig.
@@ -543,15 +555,26 @@ cert-alert:
     # refresh does the same, so off only delays it.
     backfill-on-startup: true
     page-size: 500
+    # How long the report (the Post-quantum page, /api/v1/pqc/summary) is kept once worked out:
+    # some twenty grouped counts over every certificate. A new policy or endpoint test shows at
+    # once, a sweep's reclassification within this. 0s works it out on every view.
+    report-for: 60s
     endpoint-test:
       # Never connected to, whatever a directory entry says: loopback, link-local (cloud
       # metadata), unspecified, multicast, broadcast. The probe's switch and timeouts
       # (cert-alert.probe) apply as well.
       refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
-      # The same server is not tested again sooner than this.
+      # The same server is not tested again sooner than this, nor while it is being tested,
+      # on this replica or another.
       cooldown: 30s
       # Results kept per server.
       history: 50
+      # The longest one test asks questions for; each connection is bounded by the probe's
+      # timeouts as well. Questions still unasked when it passes are reported as not asked.
+      time-limit: 60s
+      # Tests at once on one replica; each holds the request that asked for it. More are
+      # turned away as busy (503).
+      concurrent: 4
 
   # A person is issued two certificates at once - one to sign with, one to be encrypted to -
   # and a CA signs them minutes apart. This is how close together they have to be to count
@@ -788,6 +811,10 @@ ens:
     title: ${ENS_CONSENT_BANNER_TITLE:}
     text: ${ENS_CONSENT_BANNER_TEXT:}
     file: ${ENS_CONSENT_BANNER_FILE:}
+    # Acknowledgments one client address may make a minute; beyond that, 429, so the open
+    # form cannot fill the audit trail. Behind a proxy not listed in ENS_X509_TRUSTED_PROXIES
+    # every browser has the proxy's address and shares this: list the proxy, or raise it.
+    per-address: ${ENS_CONSENT_BANNER_PER_ADDRESS:10}
 
   # The shared ENS audit trail (ens-audit/1): one JSON line per event, chained by SHA-256,
   # stored in the database and, optionally, sent on. Every product reads the same ENS_AUDIT_*

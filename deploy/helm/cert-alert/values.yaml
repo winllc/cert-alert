@@ -518,6 +518,12 @@ consentBanner:
   enabled: false
   title: ""
   text: ""
+  # ENS_CONSENT_BANNER_PER_ADDRESS: agreements one client address may make a minute (beyond
+  # that, 429), so the open form cannot fill the audit trail. Behind the ingress or route the
+  # application sees the controller's address for every browser unless x509.trustedProxies
+  # lists it, so they all share this. Empty: 10, or 600 behind an ingress or route while
+  # x509.trustedProxies is empty - enough for a whole user base signing in at once.
+  perAddress: ""
 
 # Classification bars across the top and bottom of every page.
 banner:

@@ -170,7 +170,10 @@
             })
             .fail(function (xhr) {
                 if (!CertAlert.handleUnauthorized(xhr)) {
-                    $('#audit-verify-result').html('<div class="alert alert-danger mb-0">Verification could not run.</div>');
+                    // 503: one is running already, and the server says so.
+                    var said = xhr.status === 503 && xhr.responseJSON && xhr.responseJSON.detail;
+                    $('#audit-verify-result').html('<div class="alert ' + (said ? 'alert-warning' : 'alert-danger')
+                        + ' mb-0">' + esc(said || 'Verification could not run.') + '</div>');
                 }
             })
             .always(function () {

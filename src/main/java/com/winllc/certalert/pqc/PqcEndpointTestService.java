@@ -1,5 +1,6 @@
 package com.winllc.certalert.pqc;
 
+import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.config.ProbeProperties;
 import com.winllc.certalert.domain.AuditAction;
 import com.winllc.certalert.domain.AuditEvent;
@@ -27,6 +28,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.slf4j.Logger;
@@ -51,7 +54,12 @@ import tools.jackson.databind.ObjectMapper;
  *       cloud metadata services listen - and the like), and the connections go to the checked
  *       address, so a name cannot be re-pointed between the check and the connection.
  *   <li>The endpoint probe's switch and timeouts ({@code cert-alert.probe}) apply.
- *   <li>The same server is not tested again within {@code cooldown}.
+ *   <li>The same server is not tested again within {@code cooldown}, nor while it is being
+ *       tested: the check and the test are made holding a lock on the server ({@link JobLocks}),
+ *       so two clicks, or two replicas, cannot both pass the check before either has a result.
+ *   <li>A test runs in the request that asked for it, so it is bounded: every connection by the
+ *       probe's timeouts together, the whole by {@code time-limit}, and the number at once on
+ *       this replica by {@code concurrent} - past which a test is turned away as busy.
  *   <li>Nothing but ClientHellos is ever sent, and nothing is read past the server's first
  *       handshake message - apart from the one ordinary handshake that reads the served
  *       certificate chain, as the endpoint probe does.
@@ -77,6 +85,8 @@ public class PqcEndpointTestService {
     private final ObjectMapper json;
     private final Clock clock;
     private final List<AddressRange> refused;
+    private final JobLocks locks;
+    private final Semaphore running;
 
     public PqcEndpointTestService(
             DirectoryServerRepository servers,
@@ -89,7 +99,8 @@ public class PqcEndpointTestService {
             AuditService audit,
             PlatformTransactionManager transactionManager,
             ObjectMapper json,
-            Clock clock) {
+            Clock clock,
+            JobLocks locks) {
         this.servers = servers;
         this.tests = tests;
         this.tlsProbe = tlsProbe;
@@ -101,6 +112,8 @@ public class PqcEndpointTestService {
         this.transactions = new TransactionTemplate(transactionManager);
         this.json = json;
         this.clock = clock;
+        this.locks = locks;
+        this.running = new Semaphore(Math.max(1, properties.getEndpointTest().getConcurrent()));
         this.refused = properties.getEndpointTest().getRefusedNetworks().stream()
                 .filter(range -> range != null && !range.isBlank())
                 .map(String::trim)
@@ -114,7 +127,8 @@ public class PqcEndpointTestService {
      * @param port the port, or null for the one its URL names
      * @param actor who asked, for the audit trail and the history
      * @throws ProbeUnavailableException where probing is switched off, the entry names no
-     *     address, or the server was tested within the cooldown
+     *     address, or the server was tested within the cooldown or is being tested now
+     * @throws RejectedExecutionException where as many tests as may run at once already are
      */
     public PqcEndpointTest test(Long serverId, Integer port, String actor) {
         if (!probeProperties.isEnabled()) {
@@ -126,7 +140,24 @@ public class PqcEndpointTestService {
                 .orElseThrow(() -> new ProbeUnavailableException(
                         "Nowhere to test",
                         "This entry publishes neither a serverURL nor an icServerAddress, so there is no address to connect to"));
+        if (!running.tryAcquire()) {
+            throw new RejectedExecutionException("As many post-quantum tests as may run at once are running now; "
+                    + "try again in a minute");
+        }
+        try {
+            return locks.runExclusively("pqc-endpoint-test-" + serverId, () -> test(server, address, actor))
+                    .orElseThrow(() -> new ProbeUnavailableException("Being tested",
+                            "This server is being tested now; the result will be on its page when the test finishes"));
+        } finally {
+            running.release();
+        }
+    }
+
+    /** The test itself, holding the server's lock. */
+    private PqcEndpointTest test(DirectoryServer server, EndpointAddress address, String actor) {
+        Long serverId = server.getId();
         Instant now = Instant.now(clock);
+        long deadline = System.nanoTime() + properties.getEndpointTest().getTimeLimit().toNanos();
         Duration cooldown = properties.getEndpointTest().getCooldown();
         tests.findFirstByServerIdOrderByTestedAtDescIdDesc(serverId).ifPresent(last -> {
             Instant ready = last.getTestedAt().plus(cooldown);
@@ -142,21 +173,25 @@ public class PqcEndpointTestService {
         try {
             InetAddress target = resolveAndCheck(address.host());
             String serverName = isIpLiteral(address.host()) ? null : address.host();
-            PqTlsProbe.Findings findings = tlsProbe.run(target, serverName, address.port(), policies.standards());
+            PqTlsProbe.Findings findings = tlsProbe.run(target, serverName, address.port(), policies.standards(), deadline);
 
             List<PqcEndpointEvaluator.ChainEntry> chain = new ArrayList<>();
             String chainError = null;
-            try {
-                TlsEndpointProbe.Handshake handshake = certificateProbe.probe(target, address.host(), address.port());
-                for (X509Certificate certificate : handshake.chain()) {
-                    chain.add(new PqcEndpointEvaluator.ChainEntry(
-                            certificate.getSubjectX500Principal().getName(),
-                            PqcClassifier.classify(facts(certificate), policy, policies.today())));
+            if (System.nanoTime() - deadline > 0) {
+                chainError = "Not read: the test ran out of time";
+            } else {
+                try {
+                    TlsEndpointProbe.Handshake handshake = certificateProbe.probe(target, address.host(), address.port());
+                    for (X509Certificate certificate : handshake.chain()) {
+                        chain.add(new PqcEndpointEvaluator.ChainEntry(
+                                certificate.getSubjectX500Principal().getName(),
+                                PqcClassifier.classify(facts(certificate), policy, policies.today())));
+                    }
+                } catch (EndpointProbeException e) {
+                    // Java 21's TLS cannot finish a handshake whose only certificate is ML-DSA, and a
+                    // server that refuses classical key exchange refuses it too: said, not fatal.
+                    chainError = e.getMessage();
                 }
-            } catch (EndpointProbeException e) {
-                // Java 21's TLS cannot finish a handshake whose only certificate is ML-DSA, and a
-                // server that refuses classical key exchange refuses it too: said, not fatal.
-                chainError = e.getMessage();
             }
 
             fill(result, findings, chain, chainError, policy);

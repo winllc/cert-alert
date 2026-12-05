@@ -34,7 +34,24 @@ public class PqcProperties {
     /** Certificates classified per transaction by the backfill. */
     private int pageSize = 500;
 
+    /**
+     * How long the report - the Post-quantum page and {@code /api/v1/pqc/summary} - is kept
+     * once worked out. It is some twenty grouped counts over every cached certificate, so a
+     * page left refreshing, or several people looking at once, would each work it out again.
+     * A change of policy or a new endpoint test shows at once; a sweep's reclassification
+     * within this. Zero works it out on every view.
+     */
+    private Duration reportFor = Duration.ofSeconds(60);
+
     private final EndpointTest endpointTest = new EndpointTest();
+
+    public Duration getReportFor() {
+        return reportFor;
+    }
+
+    public void setReportFor(Duration reportFor) {
+        this.reportFor = reportFor;
+    }
 
     public String getFramework() {
         return framework;
@@ -94,6 +111,20 @@ public class PqcProperties {
         /** Results kept per server; older ones are removed as new ones arrive. */
         private int history = 50;
 
+        /**
+         * The longest one test asks questions for. Each connection is bounded by the probe's
+         * timeouts already; this bounds the dozen of them together, and the questions still
+         * unasked when it passes are reported as not asked.
+         */
+        private Duration timeLimit = Duration.ofSeconds(60);
+
+        /**
+         * Tests that may run at once on one replica. Each holds the request that asked for it,
+         * so one person cannot start a test of every server they look after and take every
+         * thread the pages need; a test past this is turned away as busy.
+         */
+        private int concurrent = 4;
+
         public List<String> getRefusedNetworks() {
             return refusedNetworks;
         }
@@ -116,6 +147,22 @@ public class PqcProperties {
 
         public void setHistory(int history) {
             this.history = history;
+        }
+
+        public Duration getTimeLimit() {
+            return timeLimit;
+        }
+
+        public void setTimeLimit(Duration timeLimit) {
+            this.timeLimit = timeLimit;
+        }
+
+        public int getConcurrent() {
+            return concurrent;
+        }
+
+        public void setConcurrent(int concurrent) {
+            this.concurrent = concurrent;
         }
     }
 }

@@ -49,7 +49,8 @@ import org.thymeleaf.templateresource.ITemplateResource;
  *       most, and the check in {@link SandboxPolicy} is made on whatever it loads, as it loads
  *       it (which is also what keeps a template from inserting itself for ever);
  *   <li>builds no links and looks up no messages: both refuse;
- *   <li>and escapes what it writes into HTML, as it always has.
+ *   <li>escapes what it writes into HTML, as it always has;
+ *   <li>and stops a rendering that does too much work ({@link RenderBudget}).
  * </ul>
  *
  * <p>The packaged templates, a template directory's and an edit made in the browser are all
@@ -96,12 +97,12 @@ public class EmailRenderer {
 
     /** One half of the message a round-up of this kind is sent as. */
     public String render(Part part, ExpiryDigest digest) {
-        return engine.process(name(digest, part), context(digest));
+        return RenderBudget.process(engine, name(digest, part), context(digest));
     }
 
     /** Into a writer: a rehearsal past its previews writes into nothing. */
     public void render(Part part, ExpiryDigest digest, Writer out) {
-        engine.process(name(digest, part), context(digest), out);
+        RenderBudget.process(engine, name(digest, part), context(digest), out);
     }
 
     /**
@@ -115,8 +116,8 @@ public class EmailRenderer {
         Context context = context(digest);
         EmailTemplate message = EmailTemplate.forOwner(digest.getOwnerType());
         return new Message(
-                drafting.process(message.name(Part.HTML), context),
-                message.hasText() ? drafting.process(message.name(Part.TEXT), context) : null);
+                RenderBudget.process(drafting, message.name(Part.HTML), context),
+                message.hasText() ? RenderBudget.process(drafting, message.name(Part.TEXT), context) : null);
     }
 
     /**
@@ -146,7 +147,7 @@ public class EmailRenderer {
                 }
                 for (ExpiryDigest sample : DigestPreviews.samples(type, now)) {
                     try {
-                        drafting.process(message.name(part), context(sample), Writer.nullWriter());
+                        RenderBudget.process(drafting, message.name(part), context(sample), Writer.nullWriter());
                     } catch (RuntimeException e) {
                         problems.add("Rendering " + message.name(part) + " against the sample "
                                 + (sample.getRecipientName() == null ? "without a name" : "with a name")

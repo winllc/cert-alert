@@ -83,7 +83,12 @@ public class TlsEndpointProbe {
     public Handshake probe(java.net.InetAddress address, String host, int port) {
         log.debug("Probing {}:{}", host, port);
         long startedNanos = System.nanoTime();
-        try (Socket plain = new Socket()) {
+        // The timeouts bound each wait; together they bound the whole probe too, so an endpoint
+        // dripping its handshake a byte at a time cannot hold the request that asked for it.
+        Duration limit = properties.getConnectTimeout().plus(properties.getReadTimeout());
+        Socket plain = new Socket();
+        SocketDeadline deadline = SocketDeadline.after(plain, limit);
+        try (plain; deadline) {
             plain.connect(
                     address == null ? new InetSocketAddress(host, port) : new InetSocketAddress(address, port),
                     (int) properties.getConnectTimeout().toMillis());
@@ -99,8 +104,11 @@ public class TlsEndpointProbe {
                         Duration.ofNanos(System.nanoTime() - startedNanos));
             }
         } catch (IOException e) {
+            String why = deadline.passed()
+                    ? "no complete handshake within " + limit.toSeconds() + "s"
+                    : describe(e);
             throw new EndpointProbeException(
-                    "Could not read a certificate from %s:%d - %s".formatted(host, port, describe(e)), e);
+                    "Could not read a certificate from %s:%d - %s".formatted(host, port, why), e);
         }
     }
 

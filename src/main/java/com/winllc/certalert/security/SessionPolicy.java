@@ -48,9 +48,19 @@ import org.springframework.stereotype.Component;
  * which notices a session's first signed-in request - so a client certificate is held to the
  * same limits as a password. A certificate is checked on every request rather than kept in
  * the session, so for its holder an ended session means a new one on the next request - and,
- * with the consent banner on, agreeing to it again. That first request also gives the
- * session a new id, so an id somebody fixed on the browser before sign-in is not the one
- * that ends up signed in.
+ * with the consent banner on, agreeing to it again.
+ *
+ * <p><b>Session ids.</b> A password, OpenID Connect or SAML sign-in is given a new session id
+ * by Spring Security as it signs in, so an id somebody fixed on the browser beforehand is not
+ * the one that ends up signed in; the session is taken on in that same request
+ * ({@link #signedInBy}). A certificate's session keeps its id: the certificate is never read
+ * back from the session (its sign-in is kept for the request only), so whoever holds a fixed
+ * id without the certificate holds nothing signed in. Giving it a new id was not only
+ * pointless but harmful: its first signed-in requests are a page's requests at once, each
+ * gave the session a new id, and whichever was written last left its own on the session -
+ * Spring Session writes back the id each request holds - so the browser, keeping whichever
+ * cookie came back last, was signed out. Its session is taken on by the request that made it
+ * where it can be ({@link SessionPolicyFilter}), otherwise by its first signed-in request.
  *
  * <p>Ended sessions go to the sign-in page ({@code /login?expired}); an API call gets a 401.
  *
@@ -89,20 +99,28 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
     static final String LAST_SEEN = SessionPolicy.class.getName() + ".lastSeen";
 
     /** Its idle limit, with sessions in the database: its stored expiry is a little later. */
-    static final String IDLE_LIMIT = SessionPolicy.class.getName() + ".idleLimit";
+    public static final String IDLE_LIMIT = SessionPolicy.class.getName() + ".idleLimit";
 
     /**
      * How far beyond its idle limit a stored session's expiry is put, with sessions in the
      * database: long enough that the session is still there to be refused - and recorded as
      * idle - on its next request, rather than having vanished under it.
      */
-    static final Duration STORED_SLACK = Duration.ofMinutes(5);
+    public static final Duration STORED_SLACK = Duration.ofMinutes(5);
+
+    /**
+     * How stale {@link #LAST_SEEN} may be before a request writes it again. Every request
+     * wrote it: one more row written per request, by each of a page's requests at once. The
+     * idle limit is enforced against it, so it may end a session up to this much later.
+     */
+    static final Duration LAST_SEEN_GRANULARITY = Duration.ofSeconds(30);
 
     private final EnsSecurityProperties properties;
     private final SessionAudit audit;
     private final Clock clock;
     @SuppressWarnings("rawtypes")
     private final ObjectProvider<FindByIndexNameSessionRepository> stored;
+    private final ObjectProvider<org.springframework.jdbc.core.JdbcOperations> jdbc;
 
     /** Each person's signed-in sessions, by who they are. */
     private final Map<String, List<Held>> byUser = new ConcurrentHashMap<>();
@@ -116,11 +134,13 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
             EnsSecurityProperties properties,
             SessionAudit audit,
             Clock clock,
-            ObjectProvider<FindByIndexNameSessionRepository> stored) {
+            ObjectProvider<FindByIndexNameSessionRepository> stored,
+            ObjectProvider<org.springframework.jdbc.core.JdbcOperations> jdbc) {
         this.properties = properties;
         this.audit = audit;
         this.clock = clock;
         this.stored = stored;
+        this.jdbc = jdbc;
     }
 
     /** The database's sessions, where they are kept there; null where they are in memory. */
@@ -137,7 +157,7 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
     String check(HttpServletRequest request, HttpSession session, Authentication authentication) {
         Object signedIn = session.getAttribute(SIGNED_IN_AT);
         if (!(signedIn instanceof Instant at)) {
-            signedIn(request, authentication);
+            signedIn(request, authentication, needsNewId(authentication));
             return null;
         }
         if (session.getAttribute(SIGNED_IN_AS) instanceof Authentication previous
@@ -148,7 +168,7 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
             log.info("A session held by {} was signed in to by {}; it is now theirs",
                     LogSafe.oneLine(previous.getName()), LogSafe.oneLine(authentication.getName()));
             handOver(session);
-            signedIn(request, authentication);
+            signedIn(request, authentication, needsNewId(authentication));
             return null;
         }
         if (pushedOut.contains(session.getId()) || "concurrent".equals(session.getAttribute(ENDED))) {
@@ -157,7 +177,6 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         Instant now = Instant.now(clock);
         Duration absolute = properties.getSession().getAbsoluteTimeout();
         if (absolute != null && !absolute.isZero() && !now.isBefore(at.plus(absolute))) {
-            audit.expired(authentication, session.getId(), "absolute", request.getRemoteAddr());
             return "absolute";
         }
         if (stored() != null) {
@@ -166,10 +185,12 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
                     && session.getAttribute(IDLE_LIMIT) instanceof Duration limit
                     && !limit.isZero()
                     && !now.isBefore(last.plus(limit))) {
-                audit.expired(authentication, session.getId(), "idle", request.getRemoteAddr());
                 return "idle";
             }
-            session.setAttribute(LAST_SEEN, now);
+            if (!(session.getAttribute(LAST_SEEN) instanceof Instant last)
+                    || !now.isBefore(last.plus(LAST_SEEN_GRANULARITY))) {
+                session.setAttribute(LAST_SEEN, now);
+            }
         }
         return null;
     }
@@ -187,13 +208,55 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         }
     }
 
-    /** Ends a session this policy has ruled on: marked first, so its destruction is not read as idling. */
-    void end(HttpSession session, String reason) {
+    /**
+     * Ends a session this policy has ruled on - marked first, so its destruction is not read
+     * as idling - and records why: an absolute or idle limit here, once; one pushed out was
+     * recorded when it was.
+     *
+     * <p>Once however many requests found it over its limit together - a page's requests, all
+     * at once - and on whichever replicas: only the request that actually removes it records
+     * it, rather than each of them.
+     */
+    void end(HttpServletRequest request, HttpSession session, Authentication authentication, String reason) {
+        String id = session.getId();
+        boolean ours = claimEnd(id);
         try {
             session.setAttribute(ENDED, reason);
             session.invalidate();
         } catch (IllegalStateException alreadyGone) {
             // invalidated by somebody else in the meantime
+        }
+        if (ours && !"concurrent".equals(reason)) {
+            audit.expired(authentication, id, reason, request.getRemoteAddr());
+        }
+    }
+
+    /** Sessions this replica has ended lately, so each is recorded once here. */
+    private final com.winllc.certalert.RecentlySeen<String, Boolean> endedHere =
+            new com.winllc.certalert.RecentlySeen<>(10_000);
+
+    /**
+     * Whether this request is the one that ends the session: the first here to try, and with
+     * sessions in the database the one whose delete removed its row.
+     */
+    private boolean claimEnd(String sessionId) {
+        boolean[] first = new boolean[1];
+        endedHere.compute(sessionId, (key, held) -> {
+            first[0] = held == null;
+            return Boolean.TRUE;
+        });
+        if (!first[0]) {
+            return false;
+        }
+        org.springframework.jdbc.core.JdbcOperations database = stored() == null ? null : jdbc.getIfAvailable();
+        if (database == null) {
+            return true;
+        }
+        try {
+            return database.update("DELETE FROM SPRING_SESSION WHERE SESSION_ID = ?", sessionId) > 0;
+        } catch (org.springframework.dao.DataAccessException e) {
+            log.warn("Could not end a stored session: {}", e.toString());
+            return true;
         }
     }
 
@@ -235,12 +298,34 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         }
     }
 
-    private void signedIn(HttpServletRequest request, Authentication authentication) {
-        signedIn(request, authentication, true);
+    /**
+     * A session made by a signed-in request - a certificate holder's first page, making it
+     * for its CSRF token - taken on in that request, before its cookie has been handed out:
+     * the page's own requests, which follow all at once, find it taken on rather than each
+     * taking it on. Its id is the one just made for it, so it needs no other.
+     */
+    void madeBy(HttpServletRequest request, Authentication authentication) {
+        signedInBy(request, authentication);
+    }
+
+    /**
+     * Whether taking a session on should give it a new id: not for a client certificate (see
+     * the class comment), which is what reaches here. Anything else was given one as it
+     * signed in, and is taken on there; one that somehow was not gets one here.
+     */
+    private static boolean needsNewId(Authentication authentication) {
+        return !(authentication instanceof org.springframework.security.web.authentication.preauth
+                .PreAuthenticatedAuthenticationToken);
     }
 
     /** A session's first signed-in request: a new id, its timeouts, and its place in the register. */
     private void signedIn(HttpServletRequest request, Authentication authentication, boolean newId) {
+        if (request.getAttribute(com.winllc.certalert.audit.AuthenticationAudit.PENDING_SIGN_IN)
+                instanceof Runnable pending) {
+            // A certificate sign-in not recorded for having no session: it has one now.
+            request.removeAttribute(com.winllc.certalert.audit.AuthenticationAudit.PENDING_SIGN_IN);
+            pending.run();
+        }
         if (newId) {
             request.changeSessionId();
         }

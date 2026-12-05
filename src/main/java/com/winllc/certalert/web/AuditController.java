@@ -129,7 +129,7 @@ public class AuditController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             Authentication authentication) {
 
-        DataTablesRequests.bounded(input, apiProperties.getMaxPageSize());
+        DataTablesRequests.bounded(input, apiProperties.getMaxPageSize(), DataTablesRequests.AUDIT);
         Specification<AuditEvent> filter = AuditSpecifications.actionIn(action)
                 .and(AuditSpecifications.actorLike(actor))
                 .and(AuditSpecifications.subjectLike(subject))
