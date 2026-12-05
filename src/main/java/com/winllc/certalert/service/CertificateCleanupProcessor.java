@@ -11,6 +11,7 @@ import com.winllc.certalert.ldap.LdapCertificateStore;
 import com.winllc.certalert.ldap.LdapProperties;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.DirectoryUserRepository;
+import com.winllc.certalert.revocation.RevocationChecker;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -72,10 +73,16 @@ public class CertificateCleanupProcessor {
      * @param missing whether the entry is not there at all any more - which is not a
      *     refusal, and saying so would send somebody looking through access control for a
      *     reason that is not there
+     * @param unverified how many were left alone because the only reason to remove them was
+     *     a revocation nobody could show was the authority's
      */
-    public record Outcome(int removed, int alreadyGone, boolean refused, boolean missing) {
+    public record Outcome(int removed, int alreadyGone, boolean refused, boolean missing, int unverified) {
 
-        static final Outcome NOTHING = new Outcome(0, 0, false, false);
+        static final Outcome NOTHING = new Outcome(0, 0, false, false, 0);
+
+        Outcome(int removed, int alreadyGone, boolean refused, boolean missing) {
+            this(removed, alreadyGone, refused, missing, 0);
+        }
     }
 
     /**
@@ -92,11 +99,33 @@ public class CertificateCleanupProcessor {
             return Outcome.NOTHING;
         }
         DirectoryEntry entry = found.get();
-        List<CachedCertificate> wanted = entry.getCertificates().stream()
+        List<CachedCertificate> chosen = entry.getCertificates().stream()
                 .filter(certificate -> ids.contains(certificate.getId()))
                 .toList();
+
+        // A revocation is only a reason to delete published data when it is provably the
+        // authority's. An unverified list - every list, on a deployment with no issuer
+        // certificates - is whatever answered a plain-HTTP address, and an on-path attacker,
+        // or a configured default pointing at another generation of the same CA, could list
+        // any serial in it. Such a certificate still goes once it has expired long enough.
+        List<CachedCertificate> wanted = new ArrayList<>();
+        List<CachedCertificate> unproven = new ArrayList<>();
+        for (CachedCertificate certificate : chosen) {
+            if (expiredLongEnough(certificate, now) || RevocationChecker.provablyRevoked(certificate)) {
+                wanted.add(certificate);
+            } else {
+                unproven.add(certificate);
+            }
+        }
+        if (!unproven.isEmpty()) {
+            log.warn("Not deleting {} certificate(s) from '{}': revoked only according to a CRL whose signature "
+                            + "could not be verified (configure cert-alert.revocation.issuer-directory)",
+                    unproven.size(), entry.getDn());
+            // To the back of the next run's list, so they cannot fill every run.
+            unproven.forEach(certificate -> certificate.cleanupAttempted(now));
+        }
         if (wanted.isEmpty()) {
-            return Outcome.NOTHING;
+            return unproven.isEmpty() ? Outcome.NOTHING : new Outcome(0, 0, false, false, unproven.size());
         }
 
         String attribute = type == OwnerType.USER
@@ -163,7 +192,15 @@ public class CertificateCleanupProcessor {
         entry.refreshCertificateSummary();
         save(entry, type);
 
-        return new Outcome(wanted.size() - gone.size(), gone.size(), false, false);
+        return new Outcome(wanted.size() - gone.size(), gone.size(), false, false, unproven.size());
+    }
+
+    /** Whether it would go as finished with, whatever is or is not known about its revocation. */
+    private boolean expiredLongEnough(CachedCertificate certificate, Instant now) {
+        LdapProperties.CertificateCleanup settings = properties.getCertificateCleanup();
+        return settings.isRemoveExpired()
+                && certificate.getNotAfter() != null
+                && certificate.getNotAfter().isBefore(now.minus(settings.getExpiredAfter()));
     }
 
     private static String summary(CachedCertificate certificate) {

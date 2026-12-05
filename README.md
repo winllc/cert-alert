@@ -2202,6 +2202,14 @@ the one that was deleted. So —
   Revoked certificates are taken first, so a run that hits the cap spends it on the ones
   that matter. One it could not remove — the entry gone from the directory, the modify
   refused — waits behind everything not yet tried, so such rows cannot fill every run.
+- **Only a revocation that is provably the authority's.** An OCSP answer, or a CRL whose
+  signature checked out against `revocation.issuer-directory`. A certificate revoked only
+  according to a list nobody could verify — every list, with no issuer certificates
+  configured, fetched over plain HTTP from wherever the certificate says — is left in the
+  directory, logged and counted as `unverified` in the run's result; whatever answered that
+  address could have listed any serial. Nor is one whose latest check went unanswered, since
+  what it was found revoked on is no longer recorded. Such a certificate still goes once it
+  has been expired for `expired-after`.
 - **A preview**, which counts what would go and takes nothing:
 
 ```
@@ -3884,7 +3892,7 @@ Scraping, under `cert-alert.ldap`:
 | `certificate-cleanup.enabled` | `false` | Whether finished certificates are deleted from the directory |
 | `certificate-cleanup.cron` | `0 0 3 * * SAT` | When that runs                       |
 | `certificate-cleanup.remove-expired` / `.expired-after` | `true` / `90d` | Delete certificates finished with for this long |
-| `certificate-cleanup.remove-revoked` / `.revoked-after` | `true` / `7d` | Delete revoked ones this long after finding out |
+| `certificate-cleanup.remove-revoked` / `.revoked-after` | `true` / `7d` | Delete revoked ones this long after finding out, where the revocation is provably the authority's (OCSP, or a CRL whose signature checked out) |
 | `certificate-cleanup.max-per-run` | `500` | Most removals in one run                  |
 | `prune.enabled`      | `false` | Whether stale entries are deleted at all        |
 | `prune.cron`         | `0 0 6 * * SUN` | Prune schedule                          |

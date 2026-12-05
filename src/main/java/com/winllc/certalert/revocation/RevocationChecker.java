@@ -37,6 +37,16 @@ public class RevocationChecker {
 
     private static final Logger log = LoggerFactory.getLogger(RevocationChecker.class);
 
+    /** What the detail of an answer from a list whose signature could not be checked says. */
+    public static final String UNVERIFIED = " (signature not verified)";
+
+    /**
+     * What a certificate's recorded detail starts with where a later check got no answer and
+     * left an earlier REVOKED in place (see {@code CachedCertificate.recordRevocation}); the
+     * earlier answer's own detail is gone.
+     */
+    private static final String STILL_REVOKED = "Still revoked;";
+
     private final CrlStore crls;
     private final IssuerCertificates issuers;
     private final RevocationProperties properties;
@@ -194,7 +204,7 @@ public class RevocationChecker {
         }
         String where = "CRL from " + crl.url()
                 + (certificate.getCrlUrls().isEmpty() ? " (configured default)" : "")
-                + (crl.verified() ? "" : " (signature not verified)");
+                + (crl.verified() ? "" : UNVERIFIED);
 
         X509CRLEntry entry = crl.crl().getRevokedCertificate(serial);
         if (entry == null) {
@@ -333,6 +343,28 @@ public class RevocationChecker {
     static String describeResponder(CachedCertificate certificate, String responder) {
         boolean named = certificate.getOcspUrl() != null && !certificate.getOcspUrl().isBlank();
         return "OCSP responder " + responder + (named ? "" : " (configured default)");
+    }
+
+    /**
+     * Whether a certificate's recorded revocation is provably the authority's: an OCSP answer,
+     * which the path validator checked, or a list whose signature checked out against the
+     * issuer's certificate. Not one from a list nobody could verify - with no issuer
+     * certificates configured, every list is one, fetched over plain HTTP from wherever the
+     * certificate or the configuration says, and only its issuer's name is compared.
+     *
+     * <p>Read from what was recorded. Where a later check went unanswered the earlier answer's
+     * detail has been replaced, so whether it was verified can no longer be told, and the
+     * answer is no until the next check that gets through.
+     */
+    public static boolean provablyRevoked(CachedCertificate certificate) {
+        if (certificate.getRevocationStatus() != RevocationStatus.REVOKED || certificate.getRevocationMethod() == null) {
+            return false;
+        }
+        String detail = certificate.getRevocationDetail();
+        if (detail == null || detail.startsWith(STILL_REVOKED)) {
+            return false;
+        }
+        return certificate.getRevocationMethod() == RevocationMethod.OCSP || !detail.contains(UNVERIFIED.trim());
     }
 
     /** Whether a responder could be asked at all, for a status the UI can show. */
