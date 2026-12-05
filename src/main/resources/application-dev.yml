@@ -41,6 +41,12 @@ cert-alert:
       user-search-base: ou=people
       user-search-filter: "(uid={0})"
 
+  # The sample directory, so the notifications page has something to show from the first
+  # sweep. Applied only while the list is empty; manage it on the notifications page after.
+  notifications:
+    allowed-base-dns:
+      - dc=example,dc=test
+
   ldap:
     # Small pages and batches, so the sample directory still exercises the paging loop.
     page-size: 2

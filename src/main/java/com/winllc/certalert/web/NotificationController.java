@@ -8,9 +8,12 @@ import org.springframework.http.ResponseEntity;
 import com.winllc.certalert.license.RequiresFeature;
 import com.winllc.certalert.config.NotificationProperties;
 import com.winllc.certalert.security.SignedInDirectoryUser;
+import com.winllc.certalert.service.AllowedBaseDnService;
 import com.winllc.certalert.service.AuditActors;
 import com.winllc.certalert.service.NotificationService;
 import com.winllc.certalert.service.NotificationSettingsService;
+import com.winllc.certalert.web.dto.AllowedBaseDnRequest;
+import com.winllc.certalert.web.dto.AllowedBaseDnsView;
 import com.winllc.certalert.web.dto.NotificationRow;
 import com.winllc.certalert.web.dto.NotificationSettingsRequest;
 import com.winllc.certalert.web.dto.NotificationSettingsView;
@@ -19,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -64,12 +68,14 @@ public class NotificationController {
 
     private final NotificationService notificationService;
     private final NotificationSettingsService settingsService;
+    private final AllowedBaseDnService allowedBaseDns;
     private final NotificationProperties properties;
     private final SignedInDirectoryUser signedIn;
 
     public NotificationController(
             NotificationService notificationService,
             NotificationSettingsService settingsService,
+            AllowedBaseDnService allowedBaseDns,
             NotificationProperties properties,
             SignedInDirectoryUser signedIn,
             JobRuns runs,
@@ -78,6 +84,7 @@ public class NotificationController {
         this.locks = locks;
         this.notificationService = notificationService;
         this.settingsService = settingsService;
+        this.allowedBaseDns = allowedBaseDns;
         this.properties = properties;
         this.signedIn = signedIn;
     }
@@ -138,6 +145,37 @@ public class NotificationController {
                 settingsService.update(request.leadDays(), AuditActors.current(AuditActors.SYSTEM)),
                 properties.getEmail().isEnabled(),
                 isAdmin(authentication));
+    }
+
+    /**
+     * The base DNs notifications are sent about, and how many servers and people are outside
+     * them. Anybody signed in may read it - it decides whether they are told about their own
+     * certificate at all - and administrators may change it.
+     */
+    @GetMapping("/allowed-dns")
+    public AllowedBaseDnsView allowedDns(Authentication authentication) {
+        return AllowedBaseDnsView.of(allowedBaseDns.list(), allowedBaseDns.outside(), isAdmin(authentication));
+    }
+
+    /**
+     * Adds a base DN. Administrators only; see SecurityConfig. 400 where it is not a DN, 409
+     * where it is on the list already.
+     */
+    @PostMapping("/allowed-dns")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AllowedBaseDnsView.Entry addAllowedDn(@RequestBody AllowedBaseDnRequest request) {
+        if (request == null || request.dn() == null) {
+            throw new IllegalArgumentException("A base DN is required, for example ou=servers,dc=example,dc=com");
+        }
+        return AllowedBaseDnsView.Entry.of(
+                allowedBaseDns.add(request.dn(), AuditActors.current(AuditActors.SYSTEM)));
+    }
+
+    /** Takes a base DN off the list. Administrators only; see SecurityConfig. */
+    @DeleteMapping("/allowed-dns/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeAllowedDn(@PathVariable long id) {
+        allowedBaseDns.remove(id, AuditActors.current(AuditActors.SYSTEM));
     }
 
     /**
