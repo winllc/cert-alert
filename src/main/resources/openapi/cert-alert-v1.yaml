@@ -652,8 +652,11 @@ paths:
         alone. Only the server's first handshake message is read. Then reads the served chain and
         classifies it. Judged against the policy as `PASS`, `PARTIAL` or `FAIL` (`ERROR` where it
         could not run), with each check explained, and kept. `409` where probing is off, the
-        entry names no address, or the server was tested within `cert-alert.pqc.endpoint-test.cooldown`.
-        Addresses in `cert-alert.pqc.endpoint-test.refused-networks` are never connected to.
+        entry names no address, the server was tested within `cert-alert.pqc.endpoint-test.cooldown`,
+        or it is being tested now; `503` where `cert-alert.pqc.endpoint-test.concurrent` tests are
+        running already. The whole test takes at most `cert-alert.pqc.endpoint-test.time-limit`
+        and one connection's timeouts more. Addresses in
+        `cert-alert.pqc.endpoint-test.refused-networks` are never connected to.
       x-required-scope: admin
       security:
         - apiToken: [admin]
@@ -662,7 +665,8 @@ paths:
         - { name: port, in: query, schema: { type: integer, minimum: 1, maximum: 65535 } }
       responses:
         "200": { $ref: "#/components/responses/Json" }
-        "409": { description: "Probing is switched off, the entry names no address, or the server was tested moments ago" }
+        "409": { description: "Probing is switched off, the entry names no address, or the server was tested moments ago or is being tested now" }
+        "503": { description: As many tests as may run at once are running }
 
   /api/v1/pqc/export/certificates:
     post:
