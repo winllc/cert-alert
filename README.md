@@ -3524,7 +3524,10 @@ More than one replica is supported. What makes it safe:
   request and OAuth2/SAML types, the flash map, its own principals); anything else - a
   deserialization gadget such as `java.util.PriorityQueue`, `java.rmi.*`, `java.net.URL` - is
   refused, logged, and reads as absent. A client certificate's authentication is kept without
-  the certificate. What the pages are made of (`/css`, `/js`, `/img`, `/webjars`) is served
+  the certificate. This application's own principals declare their serialized version, so an
+  upgrade that changes them does not sign anybody out; Spring Security's classes carry
+  Spring Security's version, so a release that upgrades Spring Security's minor version
+  signs everybody out once. What the pages are made of (`/css`, `/js`, `/img`, `/webjars`) is served
   without reading the session, and when a session was last used is written at most every 30
   seconds, so a page view reads and writes its session row once per request it needs it for,
   not once per asset.
