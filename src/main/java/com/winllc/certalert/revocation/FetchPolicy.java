@@ -38,10 +38,12 @@ import java.util.Set;
  *       somebody's decision, and a certificate pointing there is not.
  * </ul>
  *
- * <p>The check resolves the name itself, so it is a check of where the name points now.
- * The client resolves it again to connect; the JVM's own address cache normally gives it
- * the same answer, but a name that changes in between is not something this can rule out,
- * which is what the allowlist is for where it matters.
+ * <p>The check resolves the name itself, so it is a check of where the name points now. A
+ * list read from a directory is then fetched from exactly the addresses checked (see
+ * {@link #resolveChecked}). The HTTP client cannot be told where to connect, so it resolves
+ * the name again; the JVM's address cache - thirty seconds by default - gives it the answer
+ * the check just got, but a name whose cached answer runs out in between is not something
+ * this can rule out, which is what the allowlist is for where it matters.
  */
 public final class FetchPolicy {
 
@@ -136,6 +138,17 @@ public final class FetchPolicy {
 
     /** The same rules, for a host and port taken out of a URL some other way. */
     public void checkHost(String host) throws IOException {
+        resolveChecked(host);
+    }
+
+    /**
+     * The addresses the host resolves to, every one of them checked: for a client that can be
+     * told where to connect, so that it does not look the name up again and get a different
+     * answer.
+     *
+     * @throws RefusedDestinationException where any of them may not be fetched from
+     */
+    public InetAddress[] resolveChecked(String host) throws IOException {
         if (host == null || host.isBlank()) {
             throw new RefusedDestinationException("no host to fetch from");
         }
@@ -168,6 +181,7 @@ public final class FetchPolicy {
                         name + " is not in cert-alert.revocation.allowed-hosts");
             }
         }
+        return addresses;
     }
 
     private void check(URI uri, Set<String> schemes) throws IOException {

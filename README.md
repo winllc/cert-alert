@@ -2165,6 +2165,12 @@ three — only to http or https, and every hop is checked the same way; an OCSP 
 is a POST, follows none. A refused address is logged as a warning naming the certificate's
 URL and counts as *Unknown*, never as an answer.
 
+The name is resolved to be checked, and a list read from a directory (`ldap://`) is then read
+from exactly the addresses checked. Java's HTTP client cannot be told where to connect, so an
+`http://` fetch looks the name up again; the JVM's address cache (thirty seconds by default)
+answers with what the check just got, but a name re-pointed at the moment its cached answer
+runs out is not ruled out. Where that matters, `allowed-hosts` is the control.
+
 ```
 GET  /api/v1/revocation        the counts, and whether OCSP is possible here
 POST /api/v1/revocation/check  run it now (admin)
