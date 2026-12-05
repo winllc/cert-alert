@@ -2218,7 +2218,10 @@ POST /api/v1/sync/certificate-cleanup          (administrators)
 ```
 
 - **An audit record per certificate removed**, naming which and why, against the entry it
-  was taken from.
+  was taken from. It is committed as soon as the directory has accepted the modify, on its
+  own, so a cache update that fails afterwards — the sweep changing the same entry — cannot
+  take it back; that entry is counted as `failed`, the run carries on, and the next sweep
+  drops the stale rows.
 
 The work is one search and one modify per entry: the cache holds a fingerprint rather than
 the bytes, so the entry's certificates are read, the values with matching fingerprints are

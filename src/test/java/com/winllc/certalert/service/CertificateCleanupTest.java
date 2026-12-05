@@ -52,7 +52,8 @@ class CertificateCleanupTest {
     @Autowired
     private DirectorySyncService syncService;
 
-    @Autowired
+    /** Spied on so a test can make the cache write fail after the directory has been changed. */
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     private DirectoryUserRepository users;
 
     @Autowired
@@ -93,7 +94,7 @@ class CertificateCleanupTest {
     /** Every person this class makes, so each case starts from an empty directory. */
     private static final List<String> UIDS =
             List.of("lapsed", "recent", "compromised", "both", "untouched", "audited", "vanished",
-                    "unverified", "unanswered");
+                    "unverified", "unanswered", "torn");
 
     /**
      * A fresh directory each time, because the subject of every case is what the directory
@@ -305,6 +306,32 @@ class CertificateCleanupTest {
     void itIsOffUnlessSomebodyTurnsItOn() {
         assertThat(new com.winllc.certalert.ldap.LdapProperties().getCertificateCleanup().isEnabled())
                 .isFalse();
+    }
+
+    /**
+     * The directory modify cannot be rolled back, so its audit record must not be either: a
+     * cache write that fails afterwards - the user sweep updating the same entry - leaves a
+     * stale row for the next sweep, and the deletion still on record.
+     */
+    @Test
+    void aDeletionIsRecordedEvenWhenTheCacheCannotBeUpdatedAfterIt() {
+        byte[] ancient = TestCertificates.der("torn", NOW.minus(Duration.ofDays(800)), NOW.minus(Duration.ofDays(300)));
+        byte[] current = TestCertificates.der("torn-new", NOW.minus(Duration.ofDays(10)), NOW.plus(Duration.ofDays(355)));
+        String dn = add("torn", ancient, current);
+        syncService.syncUsers();
+        Long id = users.findByDn(dn).orElseThrow().getId();
+        org.mockito.Mockito.doThrow(new org.springframework.orm.ObjectOptimisticLockingFailureException(DirectoryUser.class, id))
+                .when(users).save(org.mockito.ArgumentMatchers.<DirectoryUser>argThat(user -> user != null && dn.equals(user.getDn())));
+
+        CertificateCleanupService.Result result = cleanupService.run();
+
+        assertThat(result.failed()).isEqualTo(1);
+        assertThat(published(dn)).containsExactly(TestCertificates.sha256(current));
+        assertThat(audit.history(OwnerType.USER, id, PageRequest.of(0, 20)))
+                .anySatisfy(event -> {
+                    assertThat(event.getAction()).isEqualTo(AuditAction.CERTIFICATE_DELETED);
+                    assertThat(event.getCertificateFingerprint()).isEqualTo(TestCertificates.sha256(ancient));
+                });
     }
 
     @Test

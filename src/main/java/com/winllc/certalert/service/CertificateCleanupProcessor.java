@@ -21,7 +21,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ldap.NameNotFoundException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * One entry's worth of the cleanup: read what it publishes, delete what it should not, and
@@ -37,6 +40,12 @@ import org.springframework.transaction.annotation.Transactional;
  * the certificate has gone and removes them - the cache is derived from the directory, and
  * correcting itself is what it does. The other order would leave a certificate deleted from
  * the index and still published.
+ *
+ * <p>The audit records are the exception to everything else in the entry's transaction. They
+ * describe the directory modify, which no rollback here can undo, so they are committed on
+ * their own as soon as it has succeeded - before the cache is touched. A cache write that then
+ * fails (the user sweep updating the same entry, say) costs a stale row until the next sweep,
+ * and not the only record of an irreversible change to somebody else's system.
  */
 @Service
 public class CertificateCleanupProcessor {
@@ -48,18 +57,22 @@ public class CertificateCleanupProcessor {
     private final LdapCertificateStore store;
     private final LdapProperties properties;
     private final AuditService audit;
+    private final TransactionTemplate independent;
 
     public CertificateCleanupProcessor(
             DirectoryUserRepository users,
             DirectoryServerRepository servers,
             LdapCertificateStore store,
             LdapProperties properties,
-            AuditService audit) {
+            AuditService audit,
+            PlatformTransactionManager transactions) {
         this.users = users;
         this.servers = servers;
         this.store = store;
         this.properties = properties;
         this.audit = audit;
+        this.independent = new TransactionTemplate(transactions);
+        this.independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
@@ -177,12 +190,23 @@ public class CertificateCleanupProcessor {
             }
         }
 
+        List<AuditEvent> deleted = new ArrayList<>();
         for (CachedCertificate certificate : wanted) {
             if (!gone.contains(certificate)) {
-                audit.record(AuditEvent.about(subjectOf(entry, type), AuditAction.CERTIFICATE_DELETED,
+                deleted.add(AuditEvent.about(subjectOf(entry, type), AuditAction.CERTIFICATE_DELETED,
                                 summary(certificate), now)
                         .by(actor)
                         .forCertificate(certificate.getSha256Fingerprint()));
+            }
+        }
+        if (!deleted.isEmpty()) {
+            try {
+                independent.executeWithoutResult(status -> audit.recordAll(deleted));
+            } catch (RuntimeException e) {
+                // The modify is done whatever happens here; the log has to carry it instead.
+                log.error("Deleted {} certificate(s) from '{}' but could not record it in the audit trail: {}",
+                        deleted.size(), entry.getDn(),
+                        deleted.stream().map(AuditEvent::getSummary).toList(), e);
             }
         }
         // Removing them from the entry's collection is what deletes the rows: the mapping

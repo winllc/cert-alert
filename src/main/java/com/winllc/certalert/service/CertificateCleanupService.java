@@ -69,11 +69,21 @@ public class CertificateCleanupService {
      *
      * @param unverified certificates left alone because their only reason to go was a
      *     revocation from a list whose signature could not be verified
+     * @param failed entries whose cleanup failed for some other reason - most often the
+     *     cache write after the directory had already been changed, which the next sweep
+     *     puts right
      */
     public record Result(
-            int removed, int entries, int alreadyGone, int refused, int missing, int unverified, Duration duration) {
+            int removed,
+            int entries,
+            int alreadyGone,
+            int refused,
+            int missing,
+            int unverified,
+            int failed,
+            Duration duration) {
 
-        static final Result NOTHING = new Result(0, 0, 0, 0, 0, 0, Duration.ZERO);
+        static final Result NOTHING = new Result(0, 0, 0, 0, 0, 0, 0, Duration.ZERO);
     }
 
     /**
@@ -123,14 +133,25 @@ public class CertificateCleanupService {
         int refused = 0;
         int missing = 0;
         int unverified = 0;
+        int failed = 0;
         int entriesTouched = 0;
         try {
             Map<Owner, List<Long>> byOwner = candidates(settings, now);
             for (Map.Entry<Owner, List<Long>> owner : byOwner.entrySet()) {
                 // Between entries: a run whose lock was lost stops rather than overlap another.
                 JobLocks.ensureHeld();
-                CertificateCleanupProcessor.Outcome outcome =
-                        processor.clean(owner.getKey().type(), owner.getKey().id(), owner.getValue(), actor, now);
+                CertificateCleanupProcessor.Outcome outcome;
+                try {
+                    outcome = processor.clean(owner.getKey().type(), owner.getKey().id(), owner.getValue(), actor, now);
+                } catch (RuntimeException e) {
+                    // One entry is not the run. Most likely the directory has been changed and
+                    // audited, and the cache write lost a race with the sweep: the next sweep
+                    // sees the certificates gone and drops them.
+                    failed++;
+                    log.warn("Certificate cleanup of {} {} failed; carrying on with the rest: {}",
+                            owner.getKey().type(), owner.getKey().id(), e.toString());
+                    continue;
+                }
                 removed += outcome.removed();
                 alreadyGone += outcome.alreadyGone();
                 unverified += outcome.unverified();
@@ -149,15 +170,16 @@ public class CertificateCleanupService {
         }
 
         Result result = new Result(
-                removed, entriesTouched, alreadyGone, refused, missing, unverified,
+                removed, entriesTouched, alreadyGone, refused, missing, unverified, failed,
                 Duration.ofNanos(System.nanoTime() - startedNanos));
         runRecorder.finished(runId, Instant.now(clock), new DirectorySyncResult(
                 com.winllc.certalert.domain.SyncJob.CERTIFICATE_CLEANUP,
-                entriesTouched, 0, 0, removed, 0, 0, refused, result.duration()));
+                entriesTouched, 0, 0, removed, 0, 0, refused + failed, result.duration()));
         log.info("Certificate cleanup finished in {} ms: {} removed from {} entr(ies), "
                         + "{} already gone, {} refused by the directory, {} entr(ies) no longer there, "
-                        + "{} left alone as revoked only by an unverified list",
-                result.duration().toMillis(), removed, entriesTouched, alreadyGone, refused, missing, unverified);
+                        + "{} left alone as revoked only by an unverified list, {} entr(ies) failed",
+                result.duration().toMillis(), removed, entriesTouched, alreadyGone, refused, missing, unverified,
+                failed);
         return result;
     }
 
