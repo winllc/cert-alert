@@ -179,6 +179,45 @@ class AllowedBaseDnApiTest {
         mockMvc.perform(get(ALLOWED).with(anonymous())).andExpect(status().is4xxClientError());
     }
 
+    /**
+     * An empty list is said on the notifications page to everybody, and under the bar on
+     * every page to administrators, who are the ones who can do something about it.
+     */
+    @Test
+    void anEmptyListIsImpossibleToMissOnThePages() throws Exception {
+        String notificationsPage = page("/notifications", user("alice").roles("USER", "ADMIN"));
+        assertThat(notificationsPage)
+                .contains("No notifications are being sent to anybody")
+                .contains("id=\"notifications-silenced\"")
+                .contains("id=\"allowed-dn-form\"");
+        assertThat(bannerOf(notificationsPage)).doesNotContain("d-none");
+        assertThat(page("/users", user("alice").roles("USER", "ADMIN"))).contains("id=\"notifications-silenced\"");
+
+        String readersPage = page("/notifications", user("reader").roles("USER"));
+        assertThat(bannerOf(readersPage)).doesNotContain("d-none");
+        assertThat(readersPage).doesNotContain("id=\"notifications-silenced\"").doesNotContain("id=\"allowed-dn-form\"");
+
+        AllowedBaseDns.in(context).only("ou=servers,dc=example,dc=com");
+
+        String listed = page("/notifications", user("alice").roles("USER", "ADMIN"));
+        assertThat(bannerOf(listed)).contains("d-none");
+        assertThat(listed).doesNotContain("id=\"notifications-silenced\"");
+    }
+
+    private String page(String path, org.springframework.test.web.servlet.request.RequestPostProcessor who)
+            throws Exception {
+        return mockMvc.perform(get(path).with(who))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    /** The opening tag of the page's warning, which says by its class whether it is shown. */
+    private static String bannerOf(String page) {
+        int at = page.indexOf("id=\"allowed-dns-empty-banner\"");
+        assertThat(at).isPositive();
+        return page.substring(page.lastIndexOf("<div", at), page.indexOf(">", at) + 1);
+    }
+
     /** The DNs here hold no quote or backslash, so they go into the JSON as they are. */
     private ResultActions add(String dn) throws Exception {
         return mockMvc.perform(post(ALLOWED)

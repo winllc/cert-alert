@@ -8,6 +8,7 @@ import com.winllc.certalert.license.Licensing;
 import com.winllc.certalert.security.DirectoryPrincipal;
 import com.winllc.certalert.security.DirectoryPrincipalResolver;
 import com.winllc.certalert.security.ReadOnlyRoleFilter;
+import com.winllc.certalert.service.AllowedBaseDnService;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.webmvc.autoconfigure.error.BasicErrorController;
@@ -40,16 +41,19 @@ public class CurrentUserAdvice {
     /** Absent unless this is a demo, which is the only thing that offers accounts. */
     private final ObjectProvider<DemoAccounts> demoAccounts;
     private final ObjectProvider<com.winllc.certalert.security.EnsSecurityProperties> ens;
+    private final ObjectProvider<AllowedBaseDnService> allowedBaseDns;
 
     public CurrentUserAdvice(
             Licensing licensing,
             DemoProperties demoProperties,
             ObjectProvider<DemoAccounts> demoAccounts,
-            ObjectProvider<com.winllc.certalert.security.EnsSecurityProperties> ens) {
+            ObjectProvider<com.winllc.certalert.security.EnsSecurityProperties> ens,
+            ObjectProvider<AllowedBaseDnService> allowedBaseDns) {
         this.licensing = licensing;
         this.demoProperties = demoProperties;
         this.demoAccounts = demoAccounts;
         this.ens = ens;
+        this.allowedBaseDns = allowedBaseDns;
     }
 
     /**
@@ -130,6 +134,25 @@ public class CurrentUserAdvice {
     @ModelAttribute("canReadAdmin")
     public boolean canReadAdmin() {
         return isAdmin() || isAuditor();
+    }
+
+    /**
+     * Whether nobody is being notified about anything, because the list of allowed base DNs
+     * is empty - shown to administrators on every page, under the bar, since they are the
+     * only ones who can do something about it and an upgrade starts every deployment there.
+     * One count of a handful of rows; never a reason for a page to fail.
+     */
+    @ModelAttribute("notificationsSilenced")
+    public boolean notificationsSilenced() {
+        if (!isAdmin()) {
+            return false;
+        }
+        AllowedBaseDnService allowed = allowedBaseDns.getIfAvailable();
+        try {
+            return allowed != null && allowed.isEmpty();
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     @ModelAttribute("license")
