@@ -890,18 +890,27 @@ public class NotificationService {
                 .orElse(List.of(fingerprint));
     }
 
-    /** Removes notifications that have been read and gone stale, when asked to. */
+    /**
+     * Removes notifications that have been read and gone stale, when asked to; and those to an
+     * address alone, which nobody can read, once they are as old. Not before the repeat window
+     * has passed, though: those are what says an address-only recipient has already been told.
+     * Round-ups are left to the round-up, which replaces its own.
+     */
     @Transactional
     public int trim() {
         NotificationProperties.Retention retention = properties.getRetention();
         if (!retention.isEnabled()) {
             return 0;
         }
-        int removed = notifications.deleteReadBefore(Instant.now(clock).minus(retention.getAfter()));
-        if (removed > 0) {
-            log.info("Removed {} read notification(s)", removed);
+        Instant now = Instant.now(clock);
+        int removed = notifications.deleteReadBefore(now.minus(retention.getAfter()));
+        Duration unread = retention.getAfter().compareTo(properties.getRepeatAfter()) > 0
+                ? retention.getAfter() : properties.getRepeatAfter();
+        int addressOnly = notifications.deleteAddressOnlyBefore(now.minus(unread), NotificationKind.EXPIRY_DIGEST);
+        if (removed + addressOnly > 0) {
+            log.info("Removed {} read notification(s) and {} to an address alone", removed, addressOnly);
         }
-        return removed;
+        return removed + addressOnly;
     }
 
     /**

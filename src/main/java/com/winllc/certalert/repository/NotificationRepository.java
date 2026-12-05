@@ -128,4 +128,15 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     @Modifying
     @Query("delete from Notification n where n.createdAt < :cutoff and n.readAt is not null")
     int deleteReadBefore(@Param("cutoff") Instant cutoff);
+
+    /**
+     * Notifications to an address nobody in the directory has (a distribution list, a serverPOC
+     * that names nobody), other than of this kind. Nobody can read those, so retention by
+     * reading never removed them.
+     */
+    @Modifying
+    @Query("delete from Notification n where n.createdAt < :cutoff and n.recipientUserId is null "
+            + "and n.kind <> :keep")
+    int deleteAddressOnlyBefore(
+            @Param("cutoff") Instant cutoff, @Param("keep") com.winllc.certalert.domain.NotificationKind keep);
 }
