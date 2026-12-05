@@ -1303,11 +1303,15 @@ paths:
       tags: [Administration]
       operationId: verifyAuditChain
       summary: Check the audit trail's hash chain
+      description: |
+        Reads and hashes every retained event, which on a large trail takes minutes; one runs
+        at a time across every replica, and `503` answers a request made while one is running.
       x-required-scope: admin
       security:
         - apiToken: [admin]
       responses:
         "200": { $ref: "#/components/responses/Json" }
+        "503": { description: A verification is running already }
   /api/v1/admin/audit/delivery:
     get:
       tags: [Administration]

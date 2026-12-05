@@ -49,6 +49,9 @@ import tools.jackson.databind.ObjectMapper;
 @Controller
 public class AuditAdminController {
 
+    /** One verification at a time ({@link #verify}). */
+    static final String VERIFY_LOCK = "audit-verify";
+
     /** Most events one export carries. */
     public static final int MAX_EXPORT = 100_000;
 
@@ -64,6 +67,7 @@ public class AuditAdminController {
     private final AuditTokens tokens;
     private final ObjectMapper json;
     private final Clock clock;
+    private final com.winllc.certalert.cluster.JobLocks locks;
 
     public AuditAdminController(
             AuditStore store,
@@ -74,7 +78,9 @@ public class AuditAdminController {
             AuditRetention retention,
             AuditTokens tokens,
             ObjectMapper json,
-            Clock clock) {
+            Clock clock,
+            com.winllc.certalert.cluster.JobLocks locks) {
+        this.locks = locks;
         this.store = store;
         this.repository = repository;
         this.audit = audit;
@@ -254,11 +260,18 @@ public class AuditAdminController {
 
     // --- verification ------------------------------------------------------------------
 
+    /**
+     * Reads and hashes the whole retained trail, which on a large one takes minutes - so one
+     * at a time, across every replica: a second press while one runs is answered 503 Busy
+     * rather than starting another full scan beside it.
+     */
     @PostMapping("/api/v1/admin/audit/verify")
     @ResponseBody
     public Map<String, Object> verify(Authentication authentication) {
         requireAuditReader(authentication);
-        AuditVerifier.Result result = verifier.verify();
+        AuditVerifier.Result result = locks.runExclusively(VERIFY_LOCK, verifier::verify)
+                .orElseThrow(() -> new java.util.concurrent.RejectedExecutionException(
+                        "The audit trail is being verified already; its result will be recorded as audit.verified"));
         AuditRecord event = AuditRecord.of(AuditRecord.Category.AUDIT, "audit.verified")
                 .outcome(result.intact() ? AuditRecord.Outcome.SUCCESS : AuditRecord.Outcome.FAILURE)
                 .severity(result.intact() ? AuditRecord.Severity.INFO : AuditRecord.Severity.ALERT)
