@@ -257,6 +257,10 @@ class AuditChainTest {
                         event("test.export").detail("run", run)))).join();
             }
             seen.add(e.getSeq());
+            // Each batch is read in its own short transaction; none is open while the
+            // consumer writes to a client that may be slow.
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive()).isFalse();
         });
 
         assertThat(handed).isEqualTo(1_005);
