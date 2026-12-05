@@ -127,6 +127,15 @@ public class RevocationProperties {
      */
     private int workers = 8;
 
+    /**
+     * The longest one run of the scheduled check may take. A run still going holds the job's
+     * lock, so a run that never finishes - against responders that are slow rather than
+     * dead, say - would have every later night's run skipped. One that reaches this stops
+     * between pages, says so in the log and its result, and the next run starts again from
+     * the beginning. Keep it below the interval between runs.
+     */
+    private Duration maxRunTime = Duration.ofHours(20);
+
     private Duration connectTimeout = Duration.ofSeconds(10);
 
     private Duration readTimeout = Duration.ofSeconds(30);
@@ -217,6 +226,14 @@ public class RevocationProperties {
 
     public void setWorkers(int workers) {
         this.workers = Math.max(1, workers);
+    }
+
+    public Duration getMaxRunTime() {
+        return maxRunTime;
+    }
+
+    public void setMaxRunTime(Duration maxRunTime) {
+        this.maxRunTime = maxRunTime == null || maxRunTime.isNegative() ? Duration.ofHours(20) : maxRunTime;
     }
 
     public Duration getConnectTimeout() {

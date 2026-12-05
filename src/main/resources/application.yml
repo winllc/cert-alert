@@ -511,6 +511,9 @@ cert-alert:
     read-timeout: 30s
     # The whole of one download, redirects included.
     max-fetch-time: 60s
+    # The longest one scheduled run may take. A run still going holds its lock and the next
+    # night's is skipped, so one that reaches this stops and the next run starts afresh.
+    max-run-time: 20h
     # Where lists and responders may be fetched from, when set: host names, *.domain, or
     # addresses and ranges (10.20.0.0/16). Empty: wherever the certificates say - except
     # link-local and cloud metadata addresses, which are never fetched from, and loopback,
