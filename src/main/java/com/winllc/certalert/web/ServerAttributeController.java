@@ -109,8 +109,12 @@ public class ServerAttributeController {
     // What one server holds, on its details page
     // -------------------------------------------------------------------------------------
 
+    /**
+     * No transaction around this: the values come from the directory, and a pooled database
+     * connection held while it answers is one nobody else can have. See
+     * {@link ServerAttributeService#valuesFor}.
+     */
     @GetMapping("/servers/{id}/attributes")
-    @Transactional(readOnly = true)
     public ServerAttributes forServer(@PathVariable Long id, Authentication authentication) {
         if (!serverRepository.existsById(id)) {
             throw ResourceNotFoundException.server(id);
