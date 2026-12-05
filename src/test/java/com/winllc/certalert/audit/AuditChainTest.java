@@ -185,6 +185,33 @@ class AuditChainTest {
         repository.deleteAll();
     }
 
+    /** A backlog is pruned a chunk at a time, the anchor moving with each, and recorded once. */
+    @Test
+    void aBacklogIsPrunedInChunksAndRecordedOnce() {
+        Instant old = Instant.now().minus(Duration.ofDays(40));
+        long head = store.headSeq();
+        for (int i = 0; i < 5; i++) {
+            audit.record(event("test.old").time(old.plusSeconds(i)));
+        }
+        audit.record(event("test.recent"));
+        audit.record(event("test.recent"));
+
+        properties.setRetentionDays(30);
+        retention.chunk(2);
+        try {
+            assertThat(retention.prune()).isEqualTo(5);
+        } finally {
+            retention.chunk(AuditRetention.CHUNK);
+        }
+
+        assertThat(store.firstSeq()).isEqualTo(head + 6);
+        assertThat(store.chainState().prunedThroughSeq()).isEqualTo(head + 5);
+        assertThat(verifier.verify().intact()).isTrue();
+        List<StoredEvent> recorded = store.after(head + 7, 10);
+        assertThat(recorded).singleElement().satisfies(pruned -> assertThat(pruned.line())
+                .contains("\"count\":5", "\"fromSeq\":" + (head + 1), "\"toSeq\":" + (head + 5)));
+    }
+
     @Test
     void verificationAfterPruningReportsTheAnchor() {
         Instant old = Instant.now().minus(Duration.ofDays(40));

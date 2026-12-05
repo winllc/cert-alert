@@ -26,6 +26,9 @@ public class AuditRetention {
 
     private static final Logger log = LoggerFactory.getLogger(AuditRetention.class);
 
+    /** Events deleted per transaction: rows here carry up to 100 KB of line each. */
+    static final int CHUNK = 10_000;
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -36,6 +39,7 @@ public class AuditRetention {
     private final AuditLog audit;
     private final TransactionTemplate transaction;
     private final Clock clock;
+    private int chunk = CHUNK;
 
     public AuditRetention(
             EnsAuditProperties properties,
@@ -93,21 +97,19 @@ public class AuditRetention {
         if (ceiling <= 0) {
             return 0;
         }
-        Range range = transaction.execute(status -> {
-            Object[] bounds = (Object[]) entityManager.createQuery(
-                            "select min(e.seq), max(e.seq), count(e) from AuditEvent e "
-                                    + "where e.seq <= :ceiling and e.occurredAt < :cutoff")
+        // Where to stop: an unbroken run from the oldest retained event, so the trail is always
+        // a contiguous stretch of the chain with one anchor.
+        long[] bounds = transaction.execute(status -> {
+            Long first = store.firstSeq();
+            Long to = entityManager.createQuery(
+                            "select max(e.seq) from AuditEvent e where e.seq <= :ceiling and e.occurredAt < :cutoff",
+                            Long.class)
                     .setParameter("ceiling", ceiling)
                     .setParameter("cutoff", cutoff)
                     .getSingleResult();
-            if (bounds[0] == null) {
+            if (first == null || to == null) {
                 return null;
             }
-            long from = ((Number) bounds[0]).longValue();
-            long to = ((Number) bounds[1]).longValue();
-            // Only an unbroken run from the oldest retained event, so the trail is always a
-            // contiguous stretch of the chain with one anchor.
-            Long first = store.firstSeq();
             long upTo = to;
             Long gap = entityManager.createQuery(
                             "select min(e.seq) from AuditEvent e where e.seq <= :to and e.occurredAt >= :cutoff",
@@ -118,25 +120,34 @@ public class AuditRetention {
             if (gap != null) {
                 upTo = gap - 1;
             }
-            if (first == null || upTo < first) {
-                return null;
-            }
-            String hash = entityManager.createQuery("select e.hash from AuditEvent e where e.seq = :upTo", String.class)
-                    .setParameter("upTo", upTo)
-                    .getResultStream().findFirst().orElse(null);
-            int removed = entityManager.createQuery("delete from AuditEvent e where e.seq <= :upTo")
-                    .setParameter("upTo", upTo)
-                    .executeUpdate();
-            // What verification anchors on, in the same transaction as the delete.
-            entityManager.createQuery("update AuditChainHead h set h.prunedThroughSeq = :upTo, "
-                            + "h.prunedThroughHash = :hash where h.id = :id and h.prunedThroughSeq < :upTo")
-                    .setParameter("upTo", upTo)
-                    .setParameter("hash", hash)
-                    .setParameter("id", AuditChainHead.ID)
-                    .executeUpdate();
-            return new Range(first, upTo, removed);
+            return upTo < first ? null : new long[] {first, upTo};
         });
-        if (range == null || range.removed() == 0) {
+        if (bounds == null) {
+            return 0;
+        }
+        // A chunk at a time, each its own transaction that moves the anchor with it: a large
+        // backlog - the first run after retention is set, or after a forwarder catches up -
+        // is not one statement holding locks for the lot, and a run that fails part way keeps
+        // what it did, so the next makes progress rather than failing the same way again.
+        long from = bounds[0];
+        long upTo = bounds[1];
+        int removedInAll = 0;
+        long through = from - 1;
+        RuntimeException failed = null;
+        try {
+            while (through < upTo) {
+                long chunkEnd = Math.min(upTo, through + chunk);
+                removedInAll += transaction.execute(status -> pruneThrough(chunkEnd));
+                through = chunkEnd;
+            }
+        } catch (RuntimeException e) {
+            failed = e;
+        }
+        Range range = new Range(from, through, removedInAll);
+        if (range.removed() == 0) {
+            if (failed != null) {
+                throw failed;
+            }
             return 0;
         }
         log.info("Pruned {} audit event(s), seq {} to {}, older than {} day(s)", range.removed(), range.from(),
@@ -149,7 +160,33 @@ public class AuditRetention {
                 .detail("toSeq", range.to())
                 .detail("retentionDays", days)
                 .detail("cutoff", AuditFormat.time(cutoff)));
+        if (failed != null) {
+            throw failed;
+        }
         return range.removed();
+    }
+
+    /** Deletes everything up to {@code upTo} and anchors the chain on it, in the caller's transaction. */
+    private int pruneThrough(long upTo) {
+        String hash = entityManager.createQuery("select e.hash from AuditEvent e where e.seq = :upTo", String.class)
+                .setParameter("upTo", upTo)
+                .getResultStream().findFirst().orElse(null);
+        int removed = entityManager.createQuery("delete from AuditEvent e where e.seq <= :upTo")
+                .setParameter("upTo", upTo)
+                .executeUpdate();
+        // What verification anchors on, in the same transaction as the delete.
+        entityManager.createQuery("update AuditChainHead h set h.prunedThroughSeq = :upTo, "
+                        + "h.prunedThroughHash = :hash where h.id = :id and h.prunedThroughSeq < :upTo")
+                .setParameter("upTo", upTo)
+                .setParameter("hash", hash)
+                .setParameter("id", AuditChainHead.ID)
+                .executeUpdate();
+        return removed;
+    }
+
+    /** Events deleted per transaction. */
+    void chunk(int chunk) {
+        this.chunk = Math.max(1, chunk);
     }
 
     private record Range(long from, long to, int removed) {}
