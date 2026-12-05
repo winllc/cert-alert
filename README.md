@@ -960,8 +960,11 @@ the person and session it belonged to. A sign-out is `auth.logout`, not an expir
 
 The limits apply however somebody signed in. A client certificate is checked on every
 request rather than remembered by the session, so for its holder an ended session means a new
-one on the next request — and, with the consent banner on, agreeing to it again. The first
-signed-in request of every session also gives it a new id. The register of who holds which
+one on the next request — and, with the consent banner on, agreeing to it again. A sign-in
+by password, OpenID Connect or SAML gives the session a new id as it signs in, so an id fixed
+on the browser beforehand is not the one that ends up signed in. A certificate holder's
+session keeps its id: the certificate is never read back from the session, so whoever holds
+that id without the certificate holds nothing signed in. The register of who holds which
 sessions is in memory, like the sessions themselves: one instance, as the chart requires.
 
 ## Notice and consent banner

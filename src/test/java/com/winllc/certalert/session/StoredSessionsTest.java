@@ -53,6 +53,7 @@ class StoredSessionsTest {
 
     private static EmbeddedDirectory directory;
     private static boolean synced;
+    private static java.security.cert.X509Certificate coraCertificate;
 
     @Autowired
     private WebApplicationContext context;
@@ -84,6 +85,11 @@ class StoredSessionsTest {
         directory = new EmbeddedDirectory();
         directory.addUser("sam", "Sam Stored", "sam@example.gov");
         directory.addUser("admin", "Ada Admin", "ada@example.gov");
+        Instant now = Instant.now();
+        byte[] cora = com.winllc.certalert.support.TestCertificates.der(
+                "cora@example.gov", now.minus(Duration.ofDays(30)), now.plus(Duration.ofDays(365)));
+        coraCertificate = com.winllc.certalert.support.TestCertificates.certificateOf(cora);
+        directory.addUser("cora", "Cora Certificate", "cora@example.gov", cora);
     }
 
     @AfterAll
@@ -113,10 +119,14 @@ class StoredSessionsTest {
         jdbc.update("DELETE FROM SPRING_SESSION");
     }
 
-    /** A replica: its own filter chain, and nothing in common with another but the database. */
+    /**
+     * A replica: its own filter chain, and nothing in common with another but the database.
+     * The request context comes after the session filter, as in the application, so what reads
+     * the request from it (the audit trail) sees the stored session.
+     */
     private MockMvc replica() {
         return MockMvcBuilders.webAppContextSetup(context)
-                .addFilters(sessionFilter)
+                .addFilters(sessionFilter, new org.springframework.web.filter.RequestContextFilter())
                 .apply(SecurityMockMvcConfigurers.springSecurity())
                 .build();
     }
@@ -316,6 +326,76 @@ class StoredSessionsTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    /**
+     * A client certificate signs in on every request, so a certificate holder's session is
+     * taken on by the request that made it - a page, whose own requests then follow it all at
+     * once - and keeps its id. Those requests each used to give it a new one, and whichever
+     * was written last left its own on the session: the browser, holding whichever cookie
+     * came back last, was often left with an id the session no longer had, and started
+     * afresh (another sign-in, the consent banner again). Here every cookie handed out still
+     * finds the session, and the certificate signed in once.
+     */
+    @Test
+    void aCertificateHoldersPageAndItsRequestsAtOnceKeepOneWorkingSession() throws Exception {
+        int together = 8;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(together);
+        try {
+            for (int round = 0; round < 3; round++) {
+                long head = auditStore.headSeq();
+                // The page: it makes the session (its CSRF token), and hands out the cookie.
+                MvcResult page = replica().perform(get("/users")
+                                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.x509(coraCertificate)))
+                        .andReturn();
+                assertThat(page.getResponse().getStatus()).isEqualTo(200);
+                Cookie first = page.getResponse().getCookie("SESSION");
+                assertThat(first).as("a SESSION cookie").isNotNull();
+                assertThat((Object) sessions.findById(idOf(first)).getAttribute(SessionPolicy.SIGNED_IN_AT))
+                        .as("taken on by the request that made it").isInstanceOf(Instant.class);
+
+                // Its own requests, all at once.
+                java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(together);
+                List<java.util.concurrent.Future<MockHttpServletResponse>> answers = new java.util.ArrayList<>();
+                for (int i = 0; i < together; i++) {
+                    MockMvc replica = replica();
+                    answers.add(pool.submit(() -> {
+                        start.await();
+                        return replica.perform(get("/api/v1/stats/users").cookie(first)
+                                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.x509(coraCertificate)))
+                                .andReturn().getResponse();
+                    }));
+                }
+                List<Cookie> handedOut = new java.util.ArrayList<>(List.of(first));
+                for (java.util.concurrent.Future<MockHttpServletResponse> answer : answers) {
+                    MockHttpServletResponse response = answer.get(60, java.util.concurrent.TimeUnit.SECONDS);
+                    assertThat(response.getStatus()).isEqualTo(200);
+                    if (response.getCookie("SESSION") != null) {
+                        handedOut.add(response.getCookie("SESSION"));
+                    }
+                }
+
+                // Whichever cookie the browser kept, it still finds the one session.
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION", Integer.class)).isEqualTo(1);
+                for (Cookie cookie : handedOut) {
+                    assertThat(sessions.findById(idOf(cookie))).as("the session behind " + idOf(cookie)).isNotNull();
+                    MockHttpServletResponse next = replica().perform(get("/users").cookie(cookie)
+                                    .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.x509(coraCertificate)))
+                            .andReturn().getResponse();
+                    assertThat(next.getStatus()).isEqualTo(200);
+                    assertThat(next.getCookie("SESSION")).as("no new session for " + idOf(cookie)).isNull();
+                }
+                assertThat(auditStore.after(head, 1000).stream().filter(event -> "auth.login".equals(event.action())))
+                        .as("one sign-in").hasSize(1);
+                jdbc.update("DELETE FROM SPRING_SESSION");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static String idOf(Cookie cookie) {
+        return new String(Base64.getDecoder().decode(cookie.getValue()));
     }
 
     /**

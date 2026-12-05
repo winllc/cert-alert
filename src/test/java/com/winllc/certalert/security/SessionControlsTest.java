@@ -127,8 +127,14 @@ class SessionControlsTest {
         assertThat(properties.getSession().getMaxPerUser()).isZero();
     }
 
+    /**
+     * A certificate's session keeps its id: the certificate is checked on every request and
+     * never read back from the session, so an id fixed on the browser beforehand gives whoever
+     * fixed it nothing signed in - and a new id, given by each of a page's requests at once,
+     * left the browser holding one the session no longer had (see StoredSessionsTest).
+     */
     @Test
-    void signingInSetsTheIdleTimeoutAndANewSessionId() throws Exception {
+    void signingInWithACertificateSetsTheIdleTimeoutAndKeepsTheSessionId() throws Exception {
         MockHttpSession session = new MockHttpSession();
         String before = session.getId();
 
@@ -136,7 +142,22 @@ class SessionControlsTest {
 
         assertThat(session.getMaxInactiveInterval()).isEqualTo(20 * 60);
         assertThat(session.getAttribute(SessionPolicy.SIGNED_IN_AT)).isInstanceOf(Instant.class);
-        assertThat(session.getId()).as("not the id the browser had before signing in").isNotEqualTo(before);
+        assertThat(session.getId()).isEqualTo(before);
+
+        // Whoever holds that id without the certificate is not signed in.
+        mockMvc.perform(get("/users").session(session)).andExpect(redirectedUrl("/login"));
+    }
+
+    /** A session the certificate holder's own request made is taken on by that request. */
+    @Test
+    void aSessionMadeByACertificateHoldersRequestIsTakenOnByIt() throws Exception {
+        MvcResult page = mockMvc.perform(get("/users").with(x509(daveCertificate))).andExpect(status().isOk())
+                .andReturn();
+
+        HttpSession made = page.getRequest().getSession(false);
+        assertThat(made).isNotNull();
+        assertThat(made.getAttribute(SessionPolicy.SIGNED_IN_AT)).isInstanceOf(Instant.class);
+        assertThat(made.getMaxInactiveInterval()).isEqualTo(20 * 60);
     }
 
     @Test

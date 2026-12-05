@@ -12,6 +12,7 @@ import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.OnCommittedResponseWrapper;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -45,14 +46,28 @@ public final class SessionPolicyFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        HttpSession session = request.getSession(false);
-        if (session == null
-                || authentication == null
-                || !authentication.isAuthenticated()
-                || authentication instanceof AnonymousAuthenticationToken
-                || ASSETS.matches(request)) {
+        // The path first: looking for a session reads it from the store, and with sessions in
+        // the database marks it used, which writes it back at the end of the request.
+        if (ASSETS.matches(request)) {
             chain.doFilter(request, response);
+            return;
+        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            chain.doFilter(request, response);
+            return;
+        }
+        HttpSession session = request.getSession(false);
+        if (session == null) {
+            // A session this request makes - a certificate holder's page, for its CSRF token -
+            // is taken on here rather than by the requests that page then makes all at once:
+            // as the response is committed, which is when it is written and its cookie
+            // handed out, or at the end where nothing committed it sooner.
+            TakesOnAMadeSession takingOn = new TakesOnAMadeSession(request, response, authentication);
+            chain.doFilter(request, takingOn);
+            takingOn.takeOn();
             return;
         }
         String ended = policy.check(request, session, authentication);
@@ -67,5 +82,33 @@ public final class SessionPolicyFilter extends OncePerRequestFilter {
             return;
         }
         response.sendRedirect(request.getContextPath() + "/login?expired");
+    }
+
+    /** Takes on the session its request made, once, no later than when the response is committed. */
+    private final class TakesOnAMadeSession extends OnCommittedResponseWrapper {
+        private final HttpServletRequest request;
+        private final Authentication authentication;
+        private boolean done;
+
+        TakesOnAMadeSession(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
+            super(response);
+            this.request = request;
+            this.authentication = authentication;
+        }
+
+        @Override
+        protected void onResponseCommitted() {
+            takeOn();
+        }
+
+        void takeOn() {
+            if (done) {
+                return;
+            }
+            done = true;
+            if (request.getSession(false) != null) {
+                policy.madeBy(request, authentication);
+            }
+        }
     }
 }

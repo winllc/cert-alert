@@ -48,9 +48,19 @@ import org.springframework.stereotype.Component;
  * which notices a session's first signed-in request - so a client certificate is held to the
  * same limits as a password. A certificate is checked on every request rather than kept in
  * the session, so for its holder an ended session means a new one on the next request - and,
- * with the consent banner on, agreeing to it again. That first request also gives the
- * session a new id, so an id somebody fixed on the browser before sign-in is not the one
- * that ends up signed in.
+ * with the consent banner on, agreeing to it again.
+ *
+ * <p><b>Session ids.</b> A password, OpenID Connect or SAML sign-in is given a new session id
+ * by Spring Security as it signs in, so an id somebody fixed on the browser beforehand is not
+ * the one that ends up signed in; the session is taken on in that same request
+ * ({@link #signedInBy}). A certificate's session keeps its id: the certificate is never read
+ * back from the session (its sign-in is kept for the request only), so whoever holds a fixed
+ * id without the certificate holds nothing signed in. Giving it a new id was not only
+ * pointless but harmful: its first signed-in requests are a page's requests at once, each
+ * gave the session a new id, and whichever was written last left its own on the session -
+ * Spring Session writes back the id each request holds - so the browser, keeping whichever
+ * cookie came back last, was signed out. Its session is taken on by the request that made it
+ * where it can be ({@link SessionPolicyFilter}), otherwise by its first signed-in request.
  *
  * <p>Ended sessions go to the sign-in page ({@code /login?expired}); an API call gets a 401.
  *
@@ -137,7 +147,7 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
     String check(HttpServletRequest request, HttpSession session, Authentication authentication) {
         Object signedIn = session.getAttribute(SIGNED_IN_AT);
         if (!(signedIn instanceof Instant at)) {
-            signedIn(request, authentication);
+            signedIn(request, authentication, needsNewId(authentication));
             return null;
         }
         if (session.getAttribute(SIGNED_IN_AS) instanceof Authentication previous
@@ -148,7 +158,7 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
             log.info("A session held by {} was signed in to by {}; it is now theirs",
                     LogSafe.oneLine(previous.getName()), LogSafe.oneLine(authentication.getName()));
             handOver(session);
-            signedIn(request, authentication);
+            signedIn(request, authentication, needsNewId(authentication));
             return null;
         }
         if (pushedOut.contains(session.getId()) || "concurrent".equals(session.getAttribute(ENDED))) {
@@ -235,8 +245,24 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         }
     }
 
-    private void signedIn(HttpServletRequest request, Authentication authentication) {
-        signedIn(request, authentication, true);
+    /**
+     * A session made by a signed-in request - a certificate holder's first page, making it
+     * for its CSRF token - taken on in that request, before its cookie has been handed out:
+     * the page's own requests, which follow all at once, find it taken on rather than each
+     * taking it on. Its id is the one just made for it, so it needs no other.
+     */
+    void madeBy(HttpServletRequest request, Authentication authentication) {
+        signedInBy(request, authentication);
+    }
+
+    /**
+     * Whether taking a session on should give it a new id: not for a client certificate (see
+     * the class comment), which is what reaches here. Anything else was given one as it
+     * signed in, and is taken on there; one that somehow was not gets one here.
+     */
+    private static boolean needsNewId(Authentication authentication) {
+        return !(authentication instanceof org.springframework.security.web.authentication.preauth
+                .PreAuthenticatedAuthenticationToken);
     }
 
     /** A session's first signed-in request: a new id, its timeouts, and its place in the register. */
