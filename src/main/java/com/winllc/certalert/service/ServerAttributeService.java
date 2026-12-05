@@ -186,9 +186,13 @@ public class ServerAttributeService {
      * What this server's entry holds for each managed attribute, read from the directory
      * rather than from here.
      *
+     * <p>Not one transaction: the server and the definitions are read in short ones of their
+     * own, and the directory with none open. A directory that is slow to answer (up to the
+     * read timeout, a minute) would otherwise hold a pooled database connection for each
+     * server page being looked at, and a handful of them would leave nothing for anybody.
+     *
      * @return values by definition id, in the order the directory returned them
      */
-    @Transactional(readOnly = true)
     public Map<Long, List<String>> valuesFor(Long serverId) {
         DirectoryServer server = requireServer(serverId);
         List<ServerAttributeDefinition> managed = list();
@@ -220,8 +224,12 @@ public class ServerAttributeService {
      * <p>The whole attribute at once, because that is what the page edits and because a
      * replace is one operation where a sequence of adds and removes is several - and a
      * half-applied change to who is responsible for a server is worse than a refused one.
+     *
+     * <p>Not one transaction either, for the reason {@link #valuesFor} gives: the directory
+     * is read, written and read back with no database transaction open, and the cached copy
+     * and the audit record are each written in a short one of their own afterwards. The
+     * write to the directory could never be rolled back with the database anyway.
      */
-    @Transactional
     public List<String> setValues(Long serverId, Long definitionId, List<String> wanted, String actor) {
         DirectoryServer server = requireServer(serverId);
         ServerAttributeDefinition definition = get(definitionId);

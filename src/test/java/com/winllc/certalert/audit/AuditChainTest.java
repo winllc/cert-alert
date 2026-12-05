@@ -267,6 +267,26 @@ class AuditChainTest {
         assertThat(seen).doesNotHaveDuplicates().allMatch(seq -> seq <= upTo);
     }
 
+    /** An export writes to whoever downloads it at their pace: no transaction is open meanwhile. */
+    @Test
+    void anExportHandsOnEachBatchWithNoTransactionOpen() {
+        String run = "export-" + System.nanoTime();
+        List<AuditRecord> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 1_005; i++) {
+            many.add(event("test.export").detail("run", run));
+        }
+        audit.recordAll(many);
+        AuditQuery query = new AuditQuery(null, null, null, "test.export", null, null, null, null, null, run);
+
+        List<Boolean> inTransaction = new java.util.ArrayList<>();
+        int handed = store.forEach(query, store.headSeq(), 2_000,
+                e -> inTransaction.add(org.springframework.transaction.support.TransactionSynchronizationManager
+                        .isActualTransactionActive()));
+
+        assertThat(handed).isEqualTo(1_005);
+        assertThat(inTransaction).hasSize(1_005).containsOnly(false);
+    }
+
     @Test
     void theRecordedActionsForTheFilterAreReadAtMostHourly() {
         store.actions();

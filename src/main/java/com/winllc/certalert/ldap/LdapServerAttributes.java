@@ -59,10 +59,7 @@ public class LdapServerAttributes {
         if (attributes.isEmpty()) {
             return Map.of();
         }
-        SearchControls controls = new SearchControls();
-        controls.setSearchScope(SearchControls.OBJECT_SCOPE);
-        controls.setReturningAttributes(attributes.toArray(String[]::new));
-        controls.setCountLimit(1);
+        SearchControls controls = OneEntry.controls(attributes.toArray(String[]::new));
 
         List<Map<String, List<String>>> found = template.search(
                 dn, "(objectClass=*)", controls, (ContextMapper<Map<String, List<String>>>) ctx -> {
@@ -102,10 +99,7 @@ public class LdapServerAttributes {
 
     /** The entry as the sweep would read it, so a cached copy can be brought back in step. */
     public LdapServerEntry reread(String dn) {
-        SearchControls controls = new SearchControls();
-        controls.setSearchScope(SearchControls.OBJECT_SCOPE);
-        controls.setReturningAttributes(mapper.serverAttributes());
-        controls.setCountLimit(1);
+        SearchControls controls = OneEntry.controls(mapper.serverAttributes());
 
         List<LdapServerEntry> found = template.search(
                 dn, properties.getServer().getSearchFilter(), controls, (ContextMapper<LdapServerEntry>) ctx -> {

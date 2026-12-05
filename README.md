@@ -843,10 +843,13 @@ The ENS platform baseline:
   either way. The Helm chart sets the port (`metrics.enabled`, default on, port `9090`) and
   points its probes at it.
 - **Health**: `/actuator/health/liveness` is the process alone; `/actuator/health/readiness`
-  is the database and the audit log being writable (`auditLog`: the `ENS_AUDIT_FILE` output,
-  when set). The directory is deliberately not in readiness — everything is served from the
-  cache, and certificates sign in from it — add `ldap` with
-  `MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE=readinessState,db,auditLog,ldap` to make it
+  is the audit log being writable (`auditLog`: the `ENS_AUDIT_FILE` output, when set). The
+  database is not in readiness: every replica shares it, so a slow database or a busy
+  connection pool would take every replica out of the load balancer at once, turning slow
+  into down. It is still in `/actuator/health`, for monitoring. The directory is deliberately
+  not in readiness either — everything is served from the cache, and certificates sign in from
+  it. Add either with
+  `MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE=readinessState,auditLog,db,ldap` to make it
   one. Details are shown only to administrators.
 - **Business metrics** (Prometheus names):
 
@@ -2962,6 +2965,11 @@ for.
 | `GET`  | `/api/v1/servers/{id}/audit`        | A server's history, `?page=&size=`       |
 | `POST` | `/api/v1/datatables/audit`          | One entry's history as a search table, `?subjectType=&subjectId=&action=` |
 
+The three `?page=&size=` lists go back 10,000 records: a page that would start
+further in is answered 400. The database reaches page *n* by counting past every
+row before it, and nobody reads that far a page at a time; the search table
+above, and the exports, are the way to the rest.
+
 Errors come back as RFC 7807 problem details. Actuator is at `/actuator`
 (`health`, `info`, `metrics`, `loggers`); the LDAP health indicator reports the
 directory connection.
@@ -3621,8 +3629,8 @@ bound to it. Upgrade with the volume mounted (and, in Helm, with one replica), t
 **Helm.** `replicaCount: 2` (with the license volume as above) gives a `RollingUpdate`
 strategy with `maxUnavailable: 0` and `minReadySeconds`, a PodDisruptionBudget
 (`minAvailable: 1`), a preference for spreading the pods across nodes, and a short `preStop`
-pause so a pod leaves the Service before it stops taking requests. Readiness is the database
-and the audit log; a pod is not sent traffic until it is ready. With one replica nothing
+pause so a pod leaves the Service before it stops taking requests. Readiness is the audit
+log (not the shared database, see Health); a pod is not sent traffic until it is ready. With one replica nothing
 changes: `Recreate`, no budget.
 
 ### Schema migrations: expand and contract
@@ -3644,6 +3652,29 @@ before it. The rule for this repository's migrations:
    otherwise in code, behind the job lock.
 4. **Contract migrations** say in their header comment which release stopped using what they
    drop, and are listed in the upgrade notes.
+5. **Nothing that blocks writes to a large table for long.** An index on a table that grows
+   with the directory or with time (`cached_certificate`, `directory_user_identifier`,
+   `notification`, `audit_event`) is built `CONCURRENTLY` on PostgreSQL, which cannot run in a
+   transaction: such a migration is a Java one in `src/main/java/db/migration` with
+   `canExecuteInTransaction()` false, as V42 is, and builds the index the ordinary way on H2
+   (or, for an expression index such as V43's `lower(dn)`, which H2 cannot build, not at all).
+   For it, Flyway's own lock is held for the session (`spring.flyway.postgresql.transactional-lock:
+   false` in `application-postgres.yml`); in a transaction it would wait for the index build and
+   the build for it, for ever. A new `CHECK` or foreign key on such a table is added `NOT VALID`
+   and validated in a later statement; a backfill goes in batches.
+
+Older migrations predate rule 5 and are not changed (Flyway checks that an applied migration
+is never edited). Two of them take a long exclusive lock on a large table: V18 (a unique
+constraint and seven indexes on `audit_event`) and V40 (a validated `CHECK` and three indexes
+on `cached_certificate`), and V5 and V13 rewrite every row of `cached_certificate`. Upgrading
+from a release before V18 or V40 on a large installation, stop every replica first (scale to
+zero, or the bundle's `upgrade.sh`, which does), so the migration does not queue behind an old
+replica's long transaction while every query on the table queues behind it, and allow for the
+migration in the startup probe (`startupProbe.failureThreshold`).
+
+Version numbers V33-V36 and V38 were never used and must stay unused: Flyway refuses a
+migration numbered below the latest one an installation has applied (`outOfOrder` is off), so
+one added there later would stop every installation already past it from starting.
 
 V21-V29 are all expand-only. Before an upgrade, back up (the bundle's `upgrade.sh` does;
 Helm: `upgradeBackup`, or your own), because `helm rollback` and starting an older release do

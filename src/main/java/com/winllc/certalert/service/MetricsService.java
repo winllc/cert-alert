@@ -14,6 +14,7 @@ import com.winllc.certalert.repository.NotificationRepository;
 import com.winllc.certalert.repository.ProjectRepository;
 import com.winllc.certalert.web.dto.Metrics;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
@@ -22,6 +23,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +56,7 @@ public class MetricsService {
     private final ProjectRepository projects;
     private final Licensing licensing;
     private final Clock clock;
+    private final ObjectProvider<MetricsService> proxied;
 
     public MetricsService(
             MetricsRepository metrics,
@@ -63,7 +67,9 @@ public class MetricsService {
             AuditEventRepository audit,
             ProjectRepository projects,
             Licensing licensing,
-            Clock clock) {
+            Clock clock,
+            ObjectProvider<MetricsService> proxied) {
+        this.proxied = proxied;
         this.metrics = metrics;
         this.certificates = certificates;
         this.users = users;
@@ -75,6 +81,60 @@ public class MetricsService {
         this.clock = clock;
     }
 
+    /**
+     * How long the page's numbers are kept before they are worked out again. They are some
+     * thirty aggregates, most of them over every certificate, and change with a sweep or a
+     * refresh rather than from one second to the next; worked out per view, a few people
+     * refreshing the page kept the database scanning the certificate table.
+     */
+    static final Duration KEPT_FOR = Duration.ofMinutes(1);
+
+    /** The numbers last worked out, when, and whether risks were licensed then. */
+    private record Kept(Metrics metrics, long at, boolean risks) {}
+
+    private volatile Kept kept;
+    private final ReentrantLock working = new ReentrantLock();
+
+    /**
+     * The numbers for the page: as last worked out, if that was under {@link #KEPT_FOR} ago and
+     * the license still shows the same. Worked out by one request at a time; the others are
+     * given the previous numbers meanwhile, or wait for these if there are none.
+     */
+    public Metrics current() {
+        boolean risks = licensing.shows("risky-names");
+        Kept known = kept;
+        if (fresh(known, risks)) {
+            return known.metrics();
+        }
+        if (known != null && known.risks() == risks && !working.tryLock()) {
+            return known.metrics();
+        }
+        if (!working.isHeldByCurrentThread()) {
+            working.lock();
+        }
+        try {
+            known = kept;
+            if (fresh(known, risks)) {
+                return known.metrics();
+            }
+            Metrics metrics = self().gather();
+            kept = new Kept(metrics, System.nanoTime(), risks);
+            return metrics;
+        } finally {
+            working.unlock();
+        }
+    }
+
+    /** Forgets the numbers kept, so the next {@link #current()} works them out again. */
+    public void forget() {
+        kept = null;
+    }
+
+    private static boolean fresh(Kept known, boolean risks) {
+        return known != null && known.risks() == risks && System.nanoTime() - known.at() < KEPT_FOR.toNanos();
+    }
+
+    /** The numbers, worked out now. */
     @Transactional(readOnly = true)
     public Metrics gather() {
         Instant now = Instant.now(clock);
@@ -93,6 +153,11 @@ public class MetricsService {
                 revocation(now),
                 attributes(),
                 projects.count());
+    }
+
+    /** This bean through its proxy, so {@link #gather()} runs in its read-only transaction. */
+    private MetricsService self() {
+        return proxied.getObject();
     }
 
     /**

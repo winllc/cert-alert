@@ -17,7 +17,6 @@ import com.winllc.certalert.web.dto.NotificationSettingsView;
 import com.winllc.certalert.web.dto.PageResponse;
 import java.util.List;
 import java.util.Map;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -93,9 +92,8 @@ public class NotificationController {
         if (userId == null) {
             return new PageResponse<>(List.of(), 0, size, 0, 0, true, true);
         }
-        int bounded = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         return PageResponse.of(
-                notificationService.forRecipient(userId, PageRequest.of(Math.max(page, 0), bounded)),
+                notificationService.forRecipient(userId, PageLimits.of(page, size, MAX_PAGE_SIZE)),
                 NotificationRow::from);
     }
 

@@ -44,6 +44,9 @@ class MetricsTest {
     private WebApplicationContext context;
 
     @Autowired
+    private com.winllc.certalert.service.MetricsService metricsService;
+
+    @Autowired
     private DirectoryUserRepository userRepository;
 
     @Autowired
@@ -56,6 +59,8 @@ class MetricsTest {
 
     @BeforeEach
     void seed() {
+        // The page's numbers are kept for a minute; each test seeds its own.
+        metricsService.forget();
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(SecurityMockMvcConfigurers.springSecurity())
                 .build();
@@ -240,6 +245,23 @@ class MetricsTest {
                 .andExpect(jsonPath("$.attributes.userDutySubOrganizations.length()").value(2))
                 .andExpect(jsonPath("$.attributes.userEmployeeTypes.length()").value(2))
                 .andExpect(jsonPath("$.attributes.serverDutyOrganizations.length()").value(0));
+    }
+
+    /** Worked out once a minute at most, however often the page is opened. */
+    @Test
+    void theNumbersAreKeptForAMinute() throws Exception {
+        long before = metricsService.current().entries().get("users");
+
+        DirectoryUser another = new DirectoryUser("uid=another,ou=people");
+        another.setUid("another");
+        another.markSynced(Instant.now());
+        userRepository.save(another);
+
+        mockMvc.perform(get("/api/v1/metrics"))
+                .andExpect(jsonPath("$.entries.users").value(before));
+        metricsService.forget();
+        mockMvc.perform(get("/api/v1/metrics"))
+                .andExpect(jsonPath("$.entries.users").value(before + 1));
     }
 
     @Test

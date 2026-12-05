@@ -25,7 +25,6 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Asks a server what certificate it is actually serving, and compares the answer with what
@@ -115,7 +114,9 @@ public class ServerProbeService {
      * @throws ProbeUnavailableException if probing is switched off, or the entry says
      *     nothing about where the server is
      */
-    @Transactional
+    // No transaction around the whole: the handshake can take ten seconds and more, and a
+    // pooled database connection held for it is one nobody else can have. The server (with
+    // its certificates) is read in a short one, and the audit record written in another.
     public Result probe(Long serverId, Integer port, String actor) {
         if (!properties.isEnabled()) {
             throw new ProbeUnavailableException(

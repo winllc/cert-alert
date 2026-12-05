@@ -12,7 +12,10 @@ import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.repository.ProjectRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -58,10 +61,28 @@ public class ProjectService {
         return projects.findAllByOrderByNameAsc();
     }
 
+    /** The project alone; its sides load when they are first asked for. */
     @Transactional(readOnly = true)
     public Project get(Long id) {
-        return projects.findWithMembersAndServersById(id).orElseThrow(() -> notFound(id));
+        return projects.findById(id).orElseThrow(() -> notFound(id));
     }
+
+    /**
+     * A project with the people and servers in it, sorted by name, and the ids of the people
+     * who run it: what its page shows. Each side is one query of its own.
+     */
+    @Transactional(readOnly = true)
+    public Detail detail(Long id) {
+        Project project = get(id);
+        List<DirectoryUser> members = new ArrayList<>(projects.findMembersOf(id));
+        members.sort(Comparator.comparing(DirectoryUser::getDisplayName, Comparator.nullsLast(Comparator.naturalOrder())));
+        List<DirectoryServer> inProject = new ArrayList<>(projects.findServersOf(id));
+        inProject.sort(Comparator.comparing(DirectoryServer::getCommonName, Comparator.nullsLast(Comparator.naturalOrder())));
+        return new Detail(project, members, inProject, Set.copyOf(projects.findAdminIdsOf(id)));
+    }
+
+    /** What {@link #detail} returns. */
+    public record Detail(Project project, List<DirectoryUser> members, List<DirectoryServer> servers, Set<Long> adminIds) {}
 
     @Transactional
     public Project create(String name, String description, String createdBy) {
