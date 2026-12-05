@@ -258,7 +258,7 @@ public class AuditAdminController {
     @ResponseBody
     public Map<String, Object> verify(Authentication authentication) {
         requireAuditReader(authentication);
-        AuditVerifier.Result result = verifier.verify();
+        AuditVerifier.Result result = verifier.verifyOnce();
         AuditRecord event = AuditRecord.of(AuditRecord.Category.AUDIT, "audit.verified")
                 .outcome(result.intact() ? AuditRecord.Outcome.SUCCESS : AuditRecord.Outcome.FAILURE)
                 .severity(result.intact() ? AuditRecord.Severity.INFO : AuditRecord.Severity.ALERT)

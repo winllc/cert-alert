@@ -1,6 +1,9 @@
 package com.winllc.certalert.audit;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -60,6 +63,36 @@ public class AuditVerifier {
                 return "Intact: " + checked + " event(s) verified " + anchor + " to seq " + lastSeq + ".";
             }
             return "Broken at seq " + brokenSeq + ": " + problem + ". Checked " + anchor + ".";
+        }
+    }
+
+    /** The walk in progress, which a request arriving meanwhile waits on rather than repeating. */
+    private final AtomicReference<CompletableFuture<Result>> walking = new AtomicReference<>();
+
+    /**
+     * {@link #verify()}, once at a time: asked again while a walk is in progress, the answer
+     * is that walk's. A walk reads every event and hashes it, minutes on a trail of millions,
+     * and each click or call started another one alongside the rest.
+     */
+    public Result verifyOnce() {
+        CompletableFuture<Result> mine = new CompletableFuture<>();
+        CompletableFuture<Result> theirs = walking.compareAndExchange(null, mine);
+        if (theirs != null) {
+            try {
+                return theirs.join();
+            } catch (CompletionException e) {
+                throw e.getCause() instanceof RuntimeException runtime ? runtime : e;
+            }
+        }
+        try {
+            Result result = verify();
+            mine.complete(result);
+            return result;
+        } catch (RuntimeException | Error e) {
+            mine.completeExceptionally(e);
+            throw e;
+        } finally {
+            walking.set(null);
         }
     }
 
