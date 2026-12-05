@@ -3670,6 +3670,12 @@ the alerts doubled, and left deleted entries in place until the prune.
 An entry that no longer matches the sweep's search filter — its objectClass changed, say —
 is removed rather than left behind as a stale row.
 
+A change that fails because the directory or the database did — a dropped or refused
+connection, a read that timed out, no database connection to be had — stops the batch there,
+without moving past it, and is tried again after the usual back-off. One that fails for any
+other reason, or the same change failing five times in a row, is counted as an error and
+stepped over, with the next sweep as the backstop.
+
 Whether a changed DN is a person, a server or neither takes two tests, not one. The
 sweep's **search filter** says what shape the entry has to be, and its **search base** says
 where it has to live; the connector applies both, so what it caches is exactly what a

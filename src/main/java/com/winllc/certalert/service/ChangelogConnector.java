@@ -72,7 +72,14 @@ public class ChangelogConnector implements SmartLifecycle {
     /** The lock a poll holds, from the loop or started by hand. */
     public static final String LOCK = "changelog";
 
+    /** Tries at a change that keeps failing as if it could succeed later, before stepping over it. */
+    static final int ATTEMPTS_PER_CHANGE = 5;
+
     private final AtomicBoolean running = new AtomicBoolean(false);
+
+    /** The change that failed last, and how many times in a row; only the lock holder polls. */
+    private long failingChange = -1;
+    private int failures;
     private volatile Thread worker;
 
     public ChangelogConnector(
@@ -251,14 +258,75 @@ public class ChangelogConnector implements SmartLifecycle {
         DirectoryChangeApplier.Outcome outcome;
         try {
             outcome = applier.apply(change, now);
+            failingChange = -1;
         } catch (RuntimeException e) {
+            if (couldSucceedLater(e) && !givenUpOn(change)) {
+                // The directory or the database failed, not the change: stop here, without
+                // moving past it, and let the loop back off and try it again. Stepping over
+                // it would lose the change until the next sweep - and every change after it
+                // in the batch with it, as the directory went on failing.
+                log.warn("Could not apply change {} at '{}' ({}); stopping this batch to try it again",
+                        change.changeNumber(), change.targetDn(), e.toString());
+                throw e;
+            }
             // Step over a change that cannot be applied rather than wedging on it; the
             // nightly sweep is the backstop, and the error is counted and surfaced.
             recordError(e);
             log.error("Could not apply change {} at '{}'; skipping it", change.changeNumber(), change.targetDn(), e);
             outcome = DirectoryChangeApplier.Outcome.IGNORED;
+            failingChange = -1;
         }
         cursorStore.advance(cursorId, change.changeNumber(), now, outcome == DirectoryChangeApplier.Outcome.APPLIED);
+    }
+
+    /**
+     * Whether this is the change's last try. A failure that looks passing but comes back
+     * every time - one entry the directory times out on, say - must not stop the connector
+     * for good either.
+     */
+    private boolean givenUpOn(ChangelogEntry change) {
+        if (change.changeNumber() != failingChange) {
+            failingChange = change.changeNumber();
+            failures = 0;
+        }
+        failures++;
+        if (failures < ATTEMPTS_PER_CHANGE) {
+            return false;
+        }
+        log.error("Change {} has failed {} times in a row; giving up on it", change.changeNumber(), failures);
+        return true;
+    }
+
+    /**
+     * A failure to reach the directory or the database - a dropped or refused connection, a
+     * read that timed out, a pool with no connection to give - rather than anything about the
+     * change itself.
+     */
+    static boolean couldSucceedLater(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof org.springframework.ldap.CommunicationException
+                    || cause instanceof org.springframework.ldap.ServiceUnavailableException
+                    || cause instanceof javax.naming.CommunicationException
+                    || cause instanceof javax.naming.ServiceUnavailableException
+                    || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.net.ConnectException
+                    || cause instanceof org.springframework.dao.TransientDataAccessException
+                    || cause instanceof org.springframework.dao.DataAccessResourceFailureException
+                    || cause instanceof org.springframework.transaction.CannotCreateTransactionException) {
+                return true;
+            }
+            // How JNDI reports com.sun.jndi.ldap.read.timeout running out: a plain
+            // NamingException, told apart only by what it says.
+            if (cause instanceof javax.naming.NamingException
+                    && cause.getMessage() != null
+                    && cause.getMessage().contains("timed out")) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
     }
 
     // --- gap handling ------------------------------------------------------------------
