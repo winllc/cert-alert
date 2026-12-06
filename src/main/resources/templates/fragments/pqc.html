@@ -2,6 +2,13 @@
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <body>
 
+<!--/* The page header's own button for the whole report as one PDF. It submits the report form
+       beside the certificates' exports, so it carries the same filters and the CSRF token. */-->
+<button th:fragment="reportButton" type="submit" class="btn btn-primary" form="pqc-report-export"
+        id="pqc-report-header-button">
+    <svg class="icon me-1" aria-hidden="true"><use href="#icon-download"></use></svg>PDF report
+</button>
+
 <!--/* A certificate's post-quantum class, drawn as every status here is: what needs attention
        (non-compliant, quantum-vulnerable, unknown) a tinted badge, what does not (quantum-safe,
        hybrid) quiet text with a dot. The label is always written, so colour is never the only

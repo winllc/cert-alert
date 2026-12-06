@@ -3136,8 +3136,8 @@ Two files, as CSV or Excel, and the whole report as a PDF, each a `POST` audited
 - **Entity summary** (`POST /api/v1/pqc/export/entities`): every server, person, project,
   organisation and sub-organisation, its counts by class, its earliest migrate-by date and its
   worst class.
-- **Report** (`POST /api/v1/pqc/export/report`, **Export inventory → PDF report** above the
-  drill-down table): the report to hand on, on landscape US Letter. It opens with what it is -
+- **Report** (`POST /api/v1/pqc/export/report`, the **PDF report** button at the top of the page,
+  or **Export inventory → PDF report** above the drill-down table): the report to hand on, on landscape US Letter. It opens with what it is -
   when it was exported (UTC), by whom, the framework, the standards revision, the filters and how
   many certificates it lists - then the page's headline counts (certificates, quantum-safe, need
   migrating, non-compliant now), by class (people, servers, all) and what is due by each

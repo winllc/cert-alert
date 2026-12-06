@@ -219,6 +219,9 @@ class PqcModuleTest {
                 .containsPattern("<form method=\"post\" action=\"/api/v1/pqc/export/report\" id=\"pqc-report-export\"\\s+"
                         + "class=\"d-none pqc-export-form\"><input type=\"hidden\" name=\"_csrf\"")
                 .contains("form=\"pqc-report-export\"")
+                // And again in the page header, where it is seen without opening a menu.
+                .containsPattern("<div class=\"page-header d-print-none\">(?s:(?!</h1>).)*</h1>(?s:(?!id=\"pqc-page\").)*"
+                        + "form=\"pqc-report-export\"\\s+id=\"pqc-report-header-button\"")
                 // A reader is not offered the policy form.
                 .doesNotContain("id=\"pqc-policy-form\"");
     }

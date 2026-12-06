@@ -12,7 +12,7 @@
           th:attr="data-can-edit=${isAdmin and !demo}, data-can-send-test=${isAdmin and !demo and canSendTest},
                    data-max-chars=${maxTemplateChars}">
         <div th:replace="~{fragments/layout :: pagehead('Administration', 'Email templates',
-             'What the daily round-up says, and where each of its templates comes from', false)}"></div>
+             'What the daily round-up says, and where each of its templates comes from', false, null)}"></div>
 
         <div class="page-body">
             <div class="container-xl">

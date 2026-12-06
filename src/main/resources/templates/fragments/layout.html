@@ -290,10 +290,11 @@
   the title, and the sweep.
 */-->
 <th:block th:fragment="pageheader(title, subtitle)">
-    <div th:replace="~{fragments/layout :: pagehead('IC Full Service Directory', ${title}, ${subtitle}, true)}"></div>
+    <div th:replace="~{fragments/layout :: pagehead('IC Full Service Directory', ${title}, ${subtitle}, true, null)}"></div>
 </th:block>
 
-<div th:fragment="pagehead(pretitle, title, subtitle, sync)" class="page-header d-print-none">
+<!--/* actions: a fragment of the page's own buttons for the header, or null for none. */-->
+<div th:fragment="pagehead(pretitle, title, subtitle, sync, actions)" class="page-header d-print-none">
     <div class="container-xl">
         <div class="row g-2 align-items-center">
             <div class="col">
@@ -306,6 +307,7 @@
                     <!-- Only appears when the changelog connector is enabled and licensed. -->
                     <span id="changelog-status" class="d-none"
                           th:if="${@licensing.isEnabled('changelog-sync')}"></span>
+                    <th:block th:if="${actions != null}"><th:block th:replace="${actions}"></th:block></th:block>
                     <th:block th:if="${sync}">
                         <span id="sync-status" class="text-secondary small" role="status" aria-live="polite"></span>
                         <button type="button" id="sync-now" class="btn btn-primary"

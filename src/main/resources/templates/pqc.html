@@ -12,7 +12,7 @@
     <main class="page-wrapper" id="main-content" tabindex="-1"
           th:with="policy=${report.policy()}, counts=${report.byReadiness()}">
         <div th:replace="~{fragments/layout :: pagehead('IC Full Service Directory', 'Post-quantum',
-             ${'How ready every certificate is for a quantum computer, judged by ' + policy.name()}, false)}"></div>
+             ${'How ready every certificate is for a quantum computer, judged by ' + policy.name()}, false, ~{fragments/pqc :: reportButton})}"></div>
 
         <div class="page-body" id="pqc-page">
             <div class="container-xl">
