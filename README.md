@@ -3408,7 +3408,10 @@ query string or a form body).
   whose first character after any white space is `=`, `+`, `-` or `@`, is written with a
   leading apostrophe, in CSV and in Excel: a certificate's
   subject or a contact's address is somebody else's text, and opening an export must not run
-  it. Numbers and dates are typed cells and written as they are.
+  it. Numbers and dates are typed cells and written as they are. In CSV the same goes for
+  each part of a value after a `;` or a tab, and such a value is quoted: Excel where the list
+  separator is `;` splits a CSV line there, so `x;=HYPERLINK(…)` would otherwise open as a
+  cell of its own. The audit trail's CSV export is written the same way.
 - CSV is UTF-8 with a byte-order mark (so Excel reads it as UTF-8), RFC 4180 quoting, times
   in ISO-8601 UTC. The workbook has a frozen header row, real date cells (UTC), and an
   **About** sheet saying when, by whom and with which filters it was exported; with the

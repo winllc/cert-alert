@@ -270,16 +270,12 @@ public class AuditAdminController {
         return value == null || value.isNull() ? "" : value.asString();
     }
 
-    /** RFC 4180 quoting, and a leading quote on anything a spreadsheet would run as a formula. */
+    /**
+     * RFC 4180 quoting, and a leading quote on anything a spreadsheet would run as a formula -
+     * as every CSV export writes text, separators other than a comma included.
+     */
     static String csv(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-        String safe = com.winllc.certalert.export.TableWriter.neutralise(value);
-        if (safe.contains(",") || safe.contains("\"") || safe.contains("\n") || safe.contains("\r")) {
-            return "\"" + safe.replace("\"", "\"\"") + "\"";
-        }
-        return safe;
+        return com.winllc.certalert.export.CsvTableWriter.text(value);
     }
 
     // --- verification ------------------------------------------------------------------

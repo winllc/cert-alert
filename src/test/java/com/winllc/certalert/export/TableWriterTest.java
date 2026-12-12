@@ -32,6 +32,24 @@ class TableWriterTest {
         assertThat(CsvTableWriter.format(TableWriter.time(Instant.parse("2026-10-21T00:00:00Z")))).isEqualTo("2026-10-21T00:00:00Z");
     }
 
+    /**
+     * Excel where the list separator is ";" splits a CSV line there, and only a quote at the
+     * very start of a field means anything to it: what follows a ";" or a tab is a cell of its
+     * own, and is neutralised as one. A value holding either is quoted, so a reader splitting
+     * at commas still sees one field.
+     */
+    @Test
+    void whatFollowsASemicolonOrATabIsNeutralisedAndTheValueQuoted() {
+        assertThat(CsvTableWriter.format(TableWriter.text("a;=1+1"))).isEqualTo("\"a;'=1+1\"");
+        assertThat(CsvTableWriter.format(TableWriter.text("x; @SUM(A1);-2"))).isEqualTo("\"x;' @SUM(A1);'-2\"");
+        assertThat(CsvTableWriter.format(TableWriter.text("a\t+1"))).isEqualTo("\"a\t'+1\"");
+        assertThat(CsvTableWriter.format(TableWriter.text("x;=HYPERLINK(\"http://evil\",\"click\")")))
+                .isEqualTo("\"x;'=HYPERLINK(\"\"http://evil\"\",\"\"click\"\")\"");
+        // Nothing to neutralise: quoted, and otherwise as it was.
+        assertThat(CsvTableWriter.format(TableWriter.text("plain;text"))).isEqualTo("\"plain;text\"");
+        assertThat(CsvTableWriter.format(TableWriter.text("CN=web01;O=Example"))).isEqualTo("\"CN=web01;O=Example\"");
+    }
+
     @Test
     void anXlsxCellCarriesNeitherAFormulaNorACharacterXmlCannotHold() throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();

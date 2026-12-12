@@ -46,12 +46,57 @@ public final class CsvTableWriter implements TableWriter {
         if (cell == null) {
             return "";
         }
-        String value = switch (cell) {
-            case Text text -> TableWriter.neutralise(text.value());
-            case Number number -> number.value().toString();
-            case Time time -> time.value().toString();
+        return switch (cell) {
+            case Text text -> text(text.value());
+            case Number number -> quoted(number.value().toString());
+            case Time time -> quoted(time.value().toString());
         };
-        if (value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
+    }
+
+    /**
+     * Text as one CSV field: neutralised as {@link TableWriter#neutralise} says, then quoted
+     * as RFC 4180 says.
+     *
+     * <p>A comma is not the only separator a spreadsheet splits at. Excel where the list
+     * separator is {@code ;} - much of Europe - opens a CSV by splitting each line at
+     * {@code ;}, and only a quote at the very start of a field means anything to it there.
+     * So a directory value such as {@code x;=HYPERLINK(...)} became a cell of its own
+     * starting with {@code =}, which a check on the start of the whole value never saw. Every
+     * part after a {@code ;} or a tab is neutralised as the start is, and a value holding
+     * either is quoted, so a reader that splits at commas still reads it as one field.
+     */
+    public static String text(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        return quoted(neutraliseParts(TableWriter.neutralise(value)));
+    }
+
+    /** Each part after a {@code ;} or a tab, neutralised as a cell of its own would be. */
+    static String neutraliseParts(String value) {
+        if (value.indexOf(';') < 0 && value.indexOf('\t') < 0) {
+            return value;
+        }
+        StringBuilder parts = new StringBuilder(value.length() + 4);
+        int start = 0;
+        for (int i = 0; i <= value.length(); i++) {
+            if (i == value.length() || value.charAt(i) == ';' || value.charAt(i) == '\t') {
+                String part = value.substring(start, i);
+                // The first part is the start of the value, already seen to.
+                parts.append(start == 0 ? part : TableWriter.neutralise(part));
+                if (i < value.length()) {
+                    parts.append(value.charAt(i));
+                }
+                start = i + 1;
+            }
+        }
+        return parts.toString();
+    }
+
+    /** RFC 4180 quoting, where the field holds a separator - a {@code ;} or tab among them - a quote or a line end. */
+    static String quoted(String value) {
+        if (value.contains(",") || value.contains(";") || value.contains("\t")
+                || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
             return "\"" + value.replace("\"", "\"\"") + "\"";
         }
         return value;

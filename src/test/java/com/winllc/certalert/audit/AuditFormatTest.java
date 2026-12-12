@@ -126,5 +126,7 @@ class AuditFormatTest {
         assertThat(AuditAdminController.csv("a,b")).isEqualTo("\"a,b\"");
         assertThat(AuditAdminController.csv("say \"hi\"")).isEqualTo("\"say \"\"hi\"\"\"");
         assertThat(AuditAdminController.csv("=SUM(A1)")).isEqualTo("'=SUM(A1)");
+        // Excel where the list separator is ";" makes a cell of what follows one.
+        assertThat(AuditAdminController.csv("a;=1+1")).isEqualTo("\"a;'=1+1\"");
     }
 }
