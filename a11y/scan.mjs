@@ -415,6 +415,41 @@ try {
     console.log('skip FE-7: no token form');
   }
 
+  // FE-8: the copy button of a secret shown once says "Copied" only when it was copied. The
+  // demo makes no token or webhook, so the field is filled in the page; the clipboard is made
+  // to refuse, and the older way of copying with it, and then to accept.
+  for (const [path, field, button] of [
+    ['/admin/integrations', '#api-token-secret', '#api-token-copy'],
+    ['/admin/integrations', '#webhook-secret', '#webhook-copy'],
+    ['/admin/audit', '#audit-token-secret', '#audit-token-copy'],
+  ]) {
+    await page.goto(base + path, { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    if (!(await page.locator(button).count())) {
+      console.log(`skip FE-8 ${button}: not on the page`);
+      continue;
+    }
+    const said = await page.evaluate(async ({ field, button }) => {
+      const input = document.querySelector(field);
+      const copy = document.querySelector(button);
+      input.value = 'fe8-probe, not a secret';
+      const press = async (accepted) => {
+        navigator.clipboard.writeText = () => (accepted
+          ? Promise.resolve()
+          : Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError')));
+        document.execCommand = () => false;
+        copy.textContent = 'Copy';
+        copy.click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return copy.textContent.trim();
+      };
+      return { refused: await press(false), accepted: await press(true) };
+    }, { field, button });
+    check(said.refused !== 'Copied' && said.accepted === 'Copied',
+      `FE-8 ${button} says it copied only when it did (refused: "${said.refused}"; accepted: "${said.accepted}")`,
+      path, 'copy-outcome', 'A copy button says whether it copied', ['wcag2a', 'wcag413']);
+  }
+
   // FE-3: a refused change keeps a signed-in person where they are and says so. The demo
   // says it is a demo instead, so the page is served without its demo marker for this.
   await page.route('**/projects', async (route) => {

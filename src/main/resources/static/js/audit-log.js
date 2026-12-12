@@ -367,20 +367,15 @@
             sent.done(function (created) {
                 $('#audit-token-secret').val(created.secret);
                 $('#audit-token-created').removeClass('d-none');
+                // A new secret, not yet copied, whatever the button said of the last one.
+                $('#audit-token-copy').text('Copy');
                 $('#audit-token-name').val('');
                 loadTokens();
                 load();
             }).fail(sayTokenError);
         });
         $('#audit-token-copy').on('click', function () {
-            var secret = document.getElementById('audit-token-secret');
-            secret.select();
-            if (navigator.clipboard) {
-                navigator.clipboard.writeText(secret.value);
-            } else {
-                document.execCommand('copy');
-            }
-            $(this).text('Copied');
+            CertAlert.copyField(document.getElementById('audit-token-secret'), this);
         });
         $('#audit-tokens').on('click', '.audit-token-revoke', function () {
             var id = this.getAttribute('data-id');

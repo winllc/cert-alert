@@ -33,17 +33,6 @@
         }
     }
 
-    function copy(input, button) {
-        var field = document.getElementById(input);
-        field.select();
-        if (navigator.clipboard) {
-            navigator.clipboard.writeText(field.value);
-        } else {
-            document.execCommand('copy');
-        }
-        $(button).text('Copied');
-    }
-
     // --- API tokens -------------------------------------------------------------------
 
     function loadScopes() {
@@ -200,7 +189,7 @@
             });
         });
         $('#api-token-copy').on('click', function () {
-            copy('api-token-secret', this);
+            CertAlert.copyField(document.getElementById('api-token-secret'), this);
         });
         $('#api-tokens').on('click', '.api-token-revoke', function () {
             if (!window.confirm('Revoke this token? Anything using it stops working at once.')) {
@@ -245,7 +234,7 @@
             });
         });
         $('#webhook-copy').on('click', function () {
-            copy('webhook-secret', this);
+            CertAlert.copyField(document.getElementById('webhook-secret'), this);
         });
         $('#webhooks').on('click', '.webhook-log', function () {
             loadDeliveries(this.getAttribute('data-id'), this.getAttribute('data-name'));

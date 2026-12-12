@@ -736,6 +736,43 @@
     }
 
     /**
+     * Copies what a read-only field holds - a token or a secret shown once - and says on the
+     * button whether it did (FE-8).
+     *
+     * <p>The clipboard can refuse: a permissions policy, a page that is not focused, a
+     * connection that is not secure. Then the older way is tried, and when that fails too the
+     * button says so and the field is left selected to be copied by hand. It used to say
+     * "Copied" whatever happened, over a clipboard still holding something else, for a secret
+     * that is never shown again.
+     */
+    function copyField(field, button) {
+        var $button = $(button);
+        field.select();
+        function copied() {
+            $button.text('Copied');
+        }
+        function byHand() {
+            var done = false;
+            try {
+                field.select();
+                done = document.execCommand('copy');
+            } catch (ignored) {
+                done = false;
+            }
+            if (done) {
+                copied();
+            } else {
+                $button.text('Select and press Ctrl+C');
+            }
+        }
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(field.value).then(copied, byHand);
+        } else {
+            byHand();
+        }
+    }
+
+    /**
      * Sends a change with its button disabled until the answer arrives, so a double click
      * or a second Enter sends nothing more (FE-7). Returns the request, or null when one from
      * this button is still on its way.
@@ -860,6 +897,7 @@
     window.CertAlert = {
         combobox: combobox,
         whileSending: whileSending,
+        copyField: copyField,
         initTable: initTable,
         describeFilters: describeFilters,
         reload: reload,
