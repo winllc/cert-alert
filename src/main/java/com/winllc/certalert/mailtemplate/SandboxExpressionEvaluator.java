@@ -97,6 +97,7 @@ final class SandboxExpressionEvaluator implements IStandardVariableExpressionEva
         Object result;
         try {
             result = compiled.getValue(contextFor(root));
+            RenderBudget.produced(result);
         } catch (EvaluationException e) {
             throw new TemplateProcessingException(
                     "Could not evaluate \"" + text + "\": " + e.getMessage(), e);

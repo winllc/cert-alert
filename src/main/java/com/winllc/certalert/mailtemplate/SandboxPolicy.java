@@ -16,7 +16,6 @@ import org.springframework.expression.spel.ast.CompoundExpression;
 import org.springframework.expression.spel.ast.Elvis;
 import org.springframework.expression.spel.ast.FloatLiteral;
 import org.springframework.expression.spel.ast.Indexer;
-import org.springframework.expression.spel.ast.InlineList;
 import org.springframework.expression.spel.ast.IntLiteral;
 import org.springframework.expression.spel.ast.LongLiteral;
 import org.springframework.expression.spel.ast.MethodReference;
@@ -98,15 +97,22 @@ public final class SandboxPolicy {
     private static final Set<Class<? extends SpelNode>> ALLOWED = Set.of(
             PropertyOrFieldReference.class, CompoundExpression.class, Indexer.class,
             StringLiteral.class, IntLiteral.class, LongLiteral.class, RealLiteral.class, FloatLiteral.class,
-            BooleanLiteral.class, NullLiteral.class, InlineList.class,
+            BooleanLiteral.class, NullLiteral.class,
             OpEQ.class, OpNE.class, OpLT.class, OpGT.class, OpLE.class, OpGE.class, OpAnd.class, OpOr.class,
             OperatorNot.class, OpPlus.class, OpMinus.class, OpMultiply.class, OpDivide.class, OpModulus.class,
             Ternary.class, Elvis.class, Selection.class, Projection.class,
             // Checked by name below.
             MethodReference.class, VariableReference.class);
 
-    static final SpelExpressionParser PARSER = new SpelExpressionParser(
-            new SpelParserConfiguration(SpelCompilerMode.OFF, null, false, false, 0, MAX_EXPRESSION_CHARS));
+    /**
+     * Operations one evaluation may perform. SpEL's own default is 10,000, and one evaluation
+     * is one charge against the rendering's budget however many it performs (NOTIFY-1); an
+     * email template's expressions read a property or compare two values.
+     */
+    static final int MAX_OPERATIONS = 1_000;
+
+    static final SpelExpressionParser PARSER = new SpelExpressionParser(new SpelParserConfiguration(
+            SpelCompilerMode.OFF, null, false, false, 0, MAX_EXPRESSION_CHARS, MAX_OPERATIONS));
 
     /** {@code __} beside an expression, either end: preprocessing. */
     private static final Pattern PREPROCESSING = Pattern.compile("__\\s*[$*#@~]\\{|}\\s*__");

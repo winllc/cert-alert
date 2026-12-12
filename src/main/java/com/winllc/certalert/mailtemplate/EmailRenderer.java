@@ -116,8 +116,10 @@ public class EmailRenderer {
         Context context = context(digest);
         EmailTemplate message = EmailTemplate.forOwner(digest.getOwnerType());
         return new Message(
-                RenderBudget.process(drafting, message.name(Part.HTML), context),
-                message.hasText() ? RenderBudget.process(drafting, message.name(Part.TEXT), context) : null);
+                RenderBudget.process(drafting, message.name(Part.HTML), context, RenderBudget.INTERACTIVE),
+                message.hasText()
+                        ? RenderBudget.process(drafting, message.name(Part.TEXT), context, RenderBudget.INTERACTIVE)
+                        : null);
     }
 
     /**
@@ -147,7 +149,8 @@ public class EmailRenderer {
                 }
                 for (ExpiryDigest sample : DigestPreviews.samples(type, now)) {
                     try {
-                        RenderBudget.process(drafting, message.name(part), context(sample), Writer.nullWriter());
+                        RenderBudget.process(
+                                drafting, message.name(part), context(sample), Writer.nullWriter(), RenderBudget.INTERACTIVE);
                     } catch (RuntimeException e) {
                         problems.add("Rendering " + message.name(part) + " against the sample "
                                 + (sample.getRecipientName() == null ? "without a name" : "with a name")

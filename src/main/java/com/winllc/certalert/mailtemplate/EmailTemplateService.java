@@ -60,6 +60,15 @@ public class EmailTemplateService {
     private final TransactionTemplate transactions;
     private final Clock clock;
 
+    /**
+     * Previews and the check before a save, rendering at once on this replica. Each is held to
+     * RenderBudget's limits; this holds how many may use them together, so a few requests
+     * cannot take every thread or most of the heap between them (NOTIFY-1).
+     */
+    static final int CONCURRENT_RENDERS = 2;
+
+    private final java.util.concurrent.Semaphore rendering = new java.util.concurrent.Semaphore(CONCURRENT_RENDERS);
+
     public EmailTemplateService(
             EmailTemplateVersionRepository versions,
             EmailTemplateSources sources,
@@ -313,7 +322,9 @@ public class EmailTemplateService {
         }
         EmailRenderer.Message rendered;
         try {
-            rendered = renderer.preview(digest, draft);
+            rendered = whileRendering(() -> renderer.preview(digest, draft));
+        } catch (org.springframework.web.server.ResponseStatusException busy) {
+            throw busy;
         } catch (RuntimeException e) {
             throw new TemplateRejectedException(List.of(EmailRenderer.describe(e)));
         }
@@ -374,9 +385,22 @@ public class EmailTemplateService {
     // -------------------------------------------------------------------------------------
 
     private void requireValid(Draft draft) {
-        List<String> problems = renderer.validate(draft);
+        List<String> problems = whileRendering(() -> renderer.validate(draft));
         if (!problems.isEmpty()) {
             throw new TemplateRejectedException(problems);
+        }
+    }
+
+    private <T> T whileRendering(java.util.function.Supplier<T> render) {
+        if (!rendering.tryAcquire()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
+                    "Other email templates are being rendered just now; try again in a moment");
+        }
+        try {
+            return render.get();
+        } finally {
+            rendering.release();
         }
     }
 

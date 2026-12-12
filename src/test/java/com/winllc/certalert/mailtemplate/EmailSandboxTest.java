@@ -246,6 +246,78 @@ class EmailSandboxTest {
         assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(60));
     }
 
+    /**
+     * NOTIFY-1, memory: 1.5 KB that chains {@code #strings.listJoin} over an inline list of
+     * about 400 elements eight {@code th:with} levels deep. Previewing it ended the JVM with
+     * an OutOfMemoryError. Inline lists are refused, so it is turned away before rendering.
+     */
+    @Test
+    void aTemplateThatBuildsHugeValuesIsStopped() throws Exception {
+        String html = poc("builds-huge-values.html");
+        long started = System.nanoTime();
+
+        assertThat(renderer.validate(new Draft(EmailTemplate.EXPIRING_USER, html, packagedText())))
+                .anySatisfy(problem -> assertThat(problem).contains("InlineList"));
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(5));
+    }
+
+    /** NOTIFY-1, CPU: nested selections over inline lists took about 4.6 minutes a rendering. */
+    @Test
+    void aTemplateOfNestedSelectionsIsStopped() throws Exception {
+        String html = poc("nested-selection.html");
+        long started = System.nanoTime();
+
+        assertThat(renderer.validate(new Draft(EmailTemplate.EXPIRING_USER, html, packagedText())))
+                .isNotEmpty();
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(5));
+    }
+
+    /** A rendering that runs past its time stops, however little it evaluates. */
+    @Test
+    void aRenderingHasADeadline() {
+        org.thymeleaf.ITemplateEngine slow = mock(org.thymeleaf.ITemplateEngine.class);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Thread.sleep(50);
+            RenderBudget.evaluating();
+            return null;
+        }).when(slow).process(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(java.io.Writer.class));
+
+        assertThatThrownBy(() -> RenderBudget.process(slow, "slow", new org.thymeleaf.context.Context(),
+                        java.io.Writer.nullWriter(), java.time.Duration.ofMillis(10)))
+                .hasMessageContaining("took longer");
+    }
+
+    /** What expressions produce is counted, written or not: text kept in th:with is never written. */
+    @Test
+    void whatExpressionsProduceIsCounted() {
+        org.thymeleaf.ITemplateEngine producing = mock(org.thymeleaf.ITemplateEngine.class);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            RenderBudget.produced(java.util.Collections.nCopies((int) RenderBudget.MAX_PRODUCED / 2, "x"));
+            RenderBudget.produced(java.util.Collections.nCopies((int) RenderBudget.MAX_PRODUCED / 2 + 1, "x"));
+            return null;
+        }).when(producing).process(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(java.io.Writer.class));
+
+        assertThatThrownBy(() -> RenderBudget.process(producing, "producing", new org.thymeleaf.context.Context()))
+                .hasMessageContaining("does too much");
+    }
+
+    @Test
+    void aJoinedListHasALimit() {
+        java.util.List<String> serials = java.util.Collections.nCopies(5_000, "x".repeat(300));
+
+        assertThatThrownBy(() -> SandboxStrings.INSTANCE.listJoin(serials, ", "))
+                .hasMessageContaining("joined list");
+        assertThat(SandboxStrings.INSTANCE.listJoin(java.util.List.of("01", "02"), ", ")).isEqualTo("01, 02");
+    }
+
+    private static String poc(String name) throws java.io.IOException {
+        try (var in = EmailSandboxTest.class.getResourceAsStream("/mailtemplate-poc/" + name)) {
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
     /** So is one that writes too much without evaluating anything. */
     @Test
     void soIsOneThatWritesTooMuch() {

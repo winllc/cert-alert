@@ -2788,7 +2788,14 @@ packaged — is rendered by an engine of its own**, not the one that renders the
   `email/fragments`, named outright, and `fragments` inserts from nothing, so no template
   inserts from itself and none can go round for ever; in HTML
   nothing may be written out unescaped (`th:utext`, `[(...)]`), so a name or subject from the
-  directory is always text; and each half is at most 65,536 characters, an expression 1,000.
+  directory is always text; and each half is at most 65,536 characters, an expression 1,000;
+  an inline list (`{1, 2, 3}`) is refused;
+- rendering one message is held to 2,000,000 expressions evaluated, 1,000 operations in any
+  one of them, 32 MB of text written and as much produced by its expressions (kept in a
+  `th:with` or not), a joined list of 1 MB, and a time limit: 60 seconds for a message being
+  sent, 5 seconds for a preview or the check before a save. A template past any of these is
+  refused with "does too much". Two previews or saves render at once on each replica; a third
+  is answered 429 and can be tried again a moment later.
 
 What the round-up's model holds is `${digest}`: `recipientName`, `headline`, `total`,
 `expired`, `expiring`, `certificateCount`, `ownerType` and `entries`, each entry with
