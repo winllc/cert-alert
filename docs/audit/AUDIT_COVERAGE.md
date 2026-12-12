@@ -18,8 +18,8 @@ or the build files was changed. The audit added only `docs/audit/`.
 | 8. Implementation | Not started | Waits on approval |
 | 9. Final verification | Not started | Method in TESTING_AND_BENCHMARK_PLAN.md §5 |
 
-Totals: 121 distinct findings (8 more merged into them by root cause): 1 Critical, 6 High, 33 Medium, 74 Low,
-7 Informational.
+Totals: 121 distinct findings (8 more merged into them by root cause): 1 Critical, 6 High, 33 Medium, 73 Low,
+8 Informational. One lead finding (GEN-6) was lowered to Informational after a runtime re-check refuted part of it.
 
 ## 2. Modules reviewed
 
@@ -92,7 +92,7 @@ regressions.
 | Throwaway PostgreSQL 16.15 (local, port-isolated) | Test suite, runtime harness, statement logging, EXPLAIN (ANALYZE, BUFFERS) at 201,268 synthetic rows, trigram index trial |
 | Runtime harness ([`tools/RuntimeHarnessTest.java.txt`](tools/RuntimeHarnessTest.java.txt)) | The app at the audited commit on fixed ports with a generated 4,007-entry directory (synthetic data only) |
 | Node `load2.js` | Closed-loop load at concurrency 1, 10 and 50 (27 runs, 0 errors) |
-| Playwright with Chromium (CDP metrics) | Page survey, transfer sizes, 40-draw redraws, up to 480 row toggles, navigation, debounce, FE-1 and FE-2 probes, duplicated-column amplification |
+| Playwright with Chromium (CDP metrics) | Page survey, transfer sizes, 40-draw redraws, up to 480 row toggles, navigation, debounce, FE-1 and FE-2 probes, duplicated-column amplification, GEN-6 re-check of API calls per page |
 | curl | Malformed-input probes (WEB-1, WEB-2, WEB-10), static-asset headers and gzip sizes, NOTIFY-1 end to end |
 | `javap` | Library behaviour without source: spring-data-jpa-datatables 8.0.0, Spring Security 7.1.1, Spring MVC 7.0.9, spring-ldap 4.1.1, ShedLock 7.10.1, H2, Flyway |
 | Small JDK programs (reviewers and lead, outside the repository) | DER parser overflow (OUT-1), CRL heap ratio (OUT-2), CRLF in CDP URIs, template sandbox memory (NOTIFY-1), UnboundID listener behaviour (PQX-1), LDAP composite-name parsing (SYNC-1), UDP payload limit (AUD-1) |
@@ -138,7 +138,7 @@ in `working/REGISTER.md`.
 | `REGISTER.md` | Lead's consolidated register: merges, GEN findings, severity and confidence changes, cross-cutting root causes |
 | `RUNTIME.md` | Lead's runtime notes: environment, page and asset measurements, lifecycle, load table, scaled EXPLAIN, amplification, end-to-end checks |
 | `SEC.md`, `WEB.md`, `SYNC.md`, `NOTIFY.md`, `OUT.md`, `AUD.md`, `DB.md`, `PQX.md`, `FE.md`, `OPS.md` | The ten reviewers' reports |
-| `load-results.txt`, `explain.txt`, `lifecycle.json`, `pages-pg.json`, `toggle.out`, `toggle-long.out`, `asset-headers.txt` | Raw measurement output |
+| `load-results.txt`, `explain.txt`, `lifecycle.json`, `pages-pg.json`, `toggle.out`, `toggle-long.out`, `stats-check.out`, `asset-headers.txt` | Raw measurement output |
 
 The reproduction scripts are in [`tools/`](tools/). Proof-of-concept inputs for the Critical and High denial-of-service
 findings (the crafted certificate generator and the template) are **not** committed. The reports describe them in

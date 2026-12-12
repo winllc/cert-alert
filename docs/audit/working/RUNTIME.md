@@ -28,7 +28,7 @@ ldap page-size 500 / batch-size 200, management port 18081.
 
 ## Pages (Playwright, signed in as demo.admin; PostgreSQL)
 path | TTFB ms | DCL ms | LCP ms | requests | JS heap KB | DOM nodes | listeners | API calls on load
-/users | 15 | 134 | 124 | 24 | 2560 | 2670 | 115 | stats/users x2, changelog, unread-count, projects, datatables/users
+/users | 15 | 134 | 124 | 24 | 2560 | 2670 | 115 | stats/users x2 (capture artifact, see "GEN-6 re-check"), changelog, unread-count, projects, datatables/users
 /servers | 25 | 165 | 124 | 24 | 2576 | 2541 | 115 | changelog, projects, unread-count, stats/servers, datatables/servers
 /certificates | 26 | 183 | 184 | 21 | 2237 | 2595 | 50 | unread-count, changelog, admin/reports, saved-views, certificates?page=0&size=50 (54 KB)
 /projects | 22 | 133 | 132 | 18 | 2152 | 747 | 34 | unread-count, projects
@@ -144,3 +144,11 @@ users_default 6 | users_search ('smi', 0 matches) 5 | users_deep_page 6 | server
 unread_count 4 | stats_users 3 | metrics_api 0 | page_users_html 4.
 Itemised users_default: BEGIN READ ONLY; select count(*) from directory_user; page select; filtered count; COMMIT (sixth line not itemised).
 The search draw omits the filtered count: Spring Data skips the count query when the first page is under-full.
+
+## GEN-6 re-check (lead, 2026-12-12 ~13:11 UTC, harness restarted on the same database)
+Tool: tools/stats-check.js. Sign in, wait for network idle plus 1.5 s, then load /users, /servers, /users, /projects, /users,
+recording /api/ requests per navigation. Raw output: stats-check.out.
+Result: every /users load issues GET /api/v1/stats/users exactly once (3 of 3 loads); /servers issues stats/servers once.
+The "stats/users x2" in the page survey above was a capture artifact: pages.js waits only for the `load` event after sign-in,
+so the landing /users page's still-pending stats response was recorded against the first surveyed page (also /users).
+GEN-6 duplicate claim refuted; the layout-wide unread-count and changelog calls remain (Informational).

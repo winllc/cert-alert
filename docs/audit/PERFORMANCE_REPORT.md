@@ -101,7 +101,7 @@ not measured and how to measure it.
 
 | path | TTFB ms | DCL ms | LCP ms | requests | JS heap KB | DOM nodes | listeners | API calls on load |
 |---|---|---|---|---|---|---|---|---|
-| /users | 15 | 134 | 124 | 24 | 2560 | 2670 | 115 | stats/users x2, changelog, unread-count, projects, datatables/users |
+| /users | 15 | 134 | 124 | 24 | 2560 | 2670 | 115 | stats/users x2 (second one a capture artifact; see GEN-6), changelog, unread-count, projects, datatables/users |
 | /servers | 25 | 165 | 124 | 24 | 2576 | 2541 | 115 | changelog, projects, unread-count, stats/servers, datatables/servers |
 | /certificates | 26 | 183 | 184 | 21 | 2237 | 2595 | 50 | unread-count, changelog, admin/reports, saved-views, certificates?page=0&size=50 (54 KB) |
 | /projects | 22 | 133 | 132 | 18 | 2152 | 747 | 34 | unread-count, projects |
@@ -121,7 +121,7 @@ What the table shows:
 - **DOMContentLoaded is 109-183 ms and LCP 116-196 ms**, apart from `/pqc` (DCL 424 ms, LCP 336 ms). These are
   unthrottled desktop figures on loopback. Throttled-device figures were not measured (section 2.8).
 - **Every page asks for the unread count.** The pages whose calls were itemised also ask for the changelog status,
-  apart from `/projects`, `/metrics`, `/notifications` and `/admin/license`. `/users` asks for its stats twice (GEN-6).
+  apart from `/projects`, `/metrics`, `/notifications` and `/admin/license`. The survey showed `/users` asking for its stats twice; the lead's re-check showed that was a capture artifact (GEN-6).
 - There were no console errors, page errors, failed requests or duplicate element ids on any page.
 
 Startup and sweep (harness log):
@@ -220,8 +220,8 @@ Further reading of the same table (no new measurements):
   rows the gap grows by orders of magnitude (section 2.5).
 - `page_users_html` does not scale past c=10 (341 rps at c=10, 329 rps at c=50). Every JSON scenario still gains
   throughput between c=10 and c=50. HTML rendering is the lowest ceiling measured (section 5).
-- `unread_count` and `stats_users` are the cheapest calls measured. GEN-6's redundant calls cost little per call; they
-  matter through their volume and round trips.
+- `unread_count` and `stats_users` are the cheapest calls measured. GEN-6's layout calls cost little per call; they
+  matter only through their volume and round trips.
 
 ### 2.4 Request amplification probe: duplicated DataTables columns (WEB-2)
 
@@ -359,7 +359,7 @@ register's rating is used.
 | SYNC-13 | `status <>` in the hourly refresh query re-scans all expired certificates | Low | Potential | 3.2 |
 | SYNC-11 | Case-insensitive DN fallback on ignored changelog changes (refuted on PostgreSQL) | Informational | Refuted on PostgreSQL; applies to H2 only | 3.2 |
 | SEC-2 | LDAP reads on the request thread inside a DB transaction; a directory brown-out can exhaust the pool (also reported as DB-4) | Medium | High confidence | 3.3 |
-| GEN-6 | `/users` loads its stats twice; every layout page calls unread-count and changelog | Low | Confirmed | 3.3 |
+| GEN-6 | Layout-wide unread-count and changelog calls (duplicate stats call refuted) | Informational | Confirmed | 3.3 |
 | NOTIFY-3 | Alert delivery holds the committed transaction's connection while each channel opens a second one | Medium | Potential | 3.4 |
 | OPS-3 | Default Helm memory limit selects SerialGC and leaves about 384 MiB outside the heap; no heap dump or JFR | Medium | Confirmed (GC and heap figures); Potential (OOMKill) | 3.4 |
 | PQX-5 | PQC entity listings load every server, person, project and organisation profile, unpaged | Medium | High confidence | 3.4 |
@@ -1164,39 +1164,30 @@ return held != null ? held.groups() : refresh.join();
 // SsoIdentityResolver: no @Transactional on resolve(); each repository call runs in its own short transaction.
 ```
 
-### GEN-6: /users loads /api/v1/stats/users twice per page load; every layout page also calls /api/v1/changelog and /api/v1/notifications/unread-count
+### GEN-6: Layout-wide API calls on every navigation (unread count; changelog status even when the connector is off). The reported duplicate stats call was a capture artifact
 
 | Field | Value |
 |---|---|
 | 1. ID | GEN-6 |
-| 2. Title | /users loads /api/v1/stats/users twice per page load; every layout page also calls /api/v1/changelog and /api/v1/notifications/unread-count |
+| 2. Title | Layout-wide API calls on every navigation: `unread-count` on every page, and `changelog` on header pages even when the changelog connector is not enabled. The duplicate `stats/users` call first reported here was a capture artifact and is withdrawn |
 | 3. Category | Performance (network / API call pattern) |
-| 4. Severity | Low |
-| 5. Confidence | Confirmed |
-| 6. Location (file:lines) | `src/main/resources/static/js/directory-table.js:369-376, 390-397, 659-663`; `src/main/resources/static/js/users-table.js:84-87`; `src/main/resources/static/js/sync.js:12-38, 40-41`; `src/main/resources/static/js/notifications.js:28-39, 385-386`; `src/main/resources/templates/fragments/layout.html:306-308, 348-357` |
-| 7. Class / method / plugin | `CertAlert.initTable` / `loadStats` / `refreshAll` (`directory-table.js`); `showChangelogStatus` (`sync.js`); `refreshCount` (`notifications.js`) |
-| 8. Description | The lead's Playwright request capture shows `/users` requesting `GET /api/v1/stats/users` twice on load. `/servers` uses the same shared table code but requested `stats/servers` once. Every page measured requests `GET /api/v1/notifications/unread-count` (`notifications.js:385-386`). Pages with the page header, where the `changelog-sync` feature is licensed, request `GET /api/v1/changelog` (`sync.js:41`) even when the connector is not enabled: the script only hides the badge after the response arrives. The demo harness has no changelog, yet the call was made on `/users`, `/servers`, `/certificates`, `/pqc` and `/admin`. |
-| 9. Root cause | Each page widget fetches its own data on DOMContentLoaded, with no shared bootstrap data and no de-duplication of identical in-flight requests. The changelog call is gated on the licence, not on whether the connector is enabled. The trigger of the second stats call on `/users` was not traced. Only two code paths request the stats URL: `initTable` (`directory-table.js:661-663`) and `refreshAll` (`:369-376`, called from `sync.js:61` after a manual sweep). Both pages share them, so the duplicate comes from wiring specific to `/users` and needs the browser's request initiator to pin down. |
-| 10. Conditions to reproduce | Sign in as any role and open `/users` with the browser's network panel (or a Playwright `page.on('request')` capture) recording. Count the requests to `/api/v1/stats/users`. |
-| 11. Affected execution path | `GET /users` → layout scripts → `notifications.js` `refreshCount` → `GET /api/v1/notifications/unread-count`; `sync.js` `showChangelogStatus` → `GET /api/v1/changelog`; `users-table.js` → `CertAlert.initTable` → `POST /api/v1/datatables/users` and `loadStats` → `GET /api/v1/stats/users` (twice in the capture); `project-filter.js` → `GET /api/v1/projects`. |
-| 12. User-facing / operational impact | Small per call: `stats_users` p50 2.7 ms and `unread_count` p50 1.6 ms at c=1 on the harness. But they add API and database round trips to every navigation. Together with the 18-20 asset revalidations (FE-10), a warm `/users` navigation is 24 requests. Each API call briefly takes a pooled connection. |
-| 13. Behaviour under increased load | Scales linearly with page views: a fixed two layout calls per page view, plus one redundant stats call per `/users` view. The stats aggregate counts the whole directory, so its cost also grows with table size. On the harness these endpoints sustained 1,982 rps (`stats_users`) and 3,674 rps (`unread_count`) at c=50, so they are not the first bottleneck. |
+| 4. Severity | Informational (lowered from Low after the lead's re-check refuted the duplicate call) |
+| 5. Confidence | Confirmed (call pattern); duplicate stats call refuted at runtime |
+| 6. Location (file:lines) | `src/main/resources/static/js/sync.js:12-38, 40-41`; `src/main/resources/static/js/notifications.js:28-39, 385-386`; `src/main/resources/templates/fragments/layout.html:306-308, 348-357`; for the refuted part, `src/main/resources/static/js/directory-table.js:369-376, 390-397, 659-663` |
+| 7. Class / method / plugin | `showChangelogStatus` (`sync.js`); `refreshCount` (`notifications.js`); `CertAlert.initTable` / `loadStats` (`directory-table.js`) |
+| 8. Description | Every page measured requests `GET /api/v1/notifications/unread-count` (`notifications.js:385-386`). Pages with the page header, where the `changelog-sync` feature is licensed, request `GET /api/v1/changelog` (`sync.js:41`) even when the connector is not enabled: the script only hides the badge after the response arrives. The demo harness has no changelog, yet the call was made on `/users`, `/servers`, `/certificates`, `/pqc` and `/admin`. **Withdrawn:** the first page survey showed `/users` requesting `GET /api/v1/stats/users` twice. The lead's re-check showed exactly one request in each of three `/users` loads. The survey script waited only for the `load` event after sign-in, so the landing `/users` page's pending stats response was recorded against the next navigation, which was `/users` again. The code has one stats request per table (`directory-table.js:661-663`); `refreshAll` adds one only after a manual sweep. |
+| 9. Root cause | Each layout widget fetches its own state on DOMContentLoaded. The changelog call is gated on the licence, not on whether the connector is enabled. |
+| 10. Conditions to reproduce | Sign in as any role, open `/users` or `/servers` with the network panel recording, and count the requests to `unread-count` and `changelog` with the changelog connector disabled. |
+| 11. Affected execution path | `GET <page>` → layout scripts → `notifications.js` `refreshCount` → `GET /api/v1/notifications/unread-count`; `sync.js` `showChangelogStatus` → `GET /api/v1/changelog`. |
+| 12. User-facing / operational impact | Small: `unread_count` p50 1.6 ms (4 logged statements) at c=1 on the harness; the changelog call is a configuration read. Two extra round trips per navigation, one of which is useless when the connector is off. |
+| 13. Behaviour under increased load | Linear in page views: two calls per page view. At c=50 the harness sustained 3,674 rps for `unread_count`, so these are not a bottleneck. |
 | 17. Estimated effort | S |
 | 18. Regression risk | Low |
-| 19. Validation / regression test | A Playwright request-capture test: `/users` issues exactly one `GET /api/v1/stats/users`. With the connector disabled, no page issues `GET /api/v1/changelog`. |
-| 20. Supporting evidence | Lead finding. **Lead verification:** Playwright request capture (section 2.1: "/users ... stats/users x2, changelog, unread-count, projects, datatables/users"; "/servers ... changelog, projects, unread-count, stats/servers, datatables/servers"). Load-test rows `stats_users` and `unread_count` (section 2.3). |
+| 19. Validation / regression test | Playwright request capture (as in `tools/stats-check.js`): with the connector disabled, no page issues `GET /api/v1/changelog`; `/users` keeps issuing exactly one `GET /api/v1/stats/users` (guards against a real duplicate appearing later). |
+| 20. Supporting evidence | Lead finding. Page survey (section 2.1) for the layout calls. **Lead re-check** (`tools/stats-check.js`, raw output `working/stats-check.out`): after a settled sign-in, `/users` → 1 `stats/users` request in each of 3 loads, `/servers` → 1 `stats/servers`; `changelog` and `unread-count` on `/users` and `/servers`, `unread-count` only on `/projects`. |
 
 **14. Existing code excerpt**
 ```javascript
-// src/main/resources/static/js/directory-table.js:659-663
-tables.push({table: table, endpoint: config.endpoint, statsUrl: config.statsUrl});
-
-if (config.statsUrl) {
-    loadStats(config.statsUrl);
-}
-// src/main/resources/static/js/directory-table.js:390-391
-function loadStats(url) {
-    $.getJSON(url).done(function (stats) {
 // src/main/resources/static/js/sync.js:17-20, 40-41
 $.getJSON('/api/v1/changelog').done(function (status) {
     if (!status.enabled) {
@@ -1210,30 +1201,12 @@ $(function () {
     refreshCount();
 ```
 
-**15. Recommended remediation** - Trace the initiator of the second stats request on `/users` and remove it. Until
-then, coalesce identical in-flight stats requests in `loadStats`. Render whether the changelog connector is enabled
-into the page (a data attribute on `#changelog-status`) and skip the request when it is not. Optionally render the
-initial unread count into the layout, or keep the call but make sure it stays as cheap as measured.
+**15. Recommended remediation** - Render whether the changelog connector is enabled into the page (a data attribute on
+`#changelog-status`) and skip the request when it is not. Optionally render the initial unread count into the layout.
+No change is needed for the stats cards.
 
 **16. Proposed code change**
 ```javascript
-// directory-table.js: one stats request per URL at a time.
-var statsInFlight = {};
-function loadStats(url) {
-    if (statsInFlight[url]) {
-        return statsInFlight[url];
-    }
-    statsInFlight[url] = $.getJSON(url).done(function (stats) {
-        $('[data-stat="total"]').text(stats.total);
-        Object.keys(stats.byStatus || {}).forEach(function (status) {
-            $('[data-stat="' + status + '"]').text(stats.byStatus[status]);
-        });
-    }).always(function () {
-        delete statsInFlight[url];
-    });
-    return statsInFlight[url];
-}
-
 // sync.js: ask only when the page says the connector is on (attribute rendered by the layout, sketch).
 var $badge = $('#changelog-status');
 if ($badge.length === 0 || $badge.data('enabled') !== true) {
@@ -1609,7 +1582,7 @@ section 6 follow the chain in the same order.
 |---|---|---|
 | HTML (Thymeleaf layout) | 1 | `/users` TTFB 15 ms (one user). Under load, `page_users_html` saturates at 341 rps (c=10) and 329 rps (c=50; p50 132.2 ms), the lowest ceiling measured. The cause was not profiled |
 | Layout API calls | `unread-count` on every page measured. `changelog` on pages with the page header where the feature is licensed, even with the connector disabled (GEN-6) | `unread_count` p50 1.6 ms (c=1), 3,674 rps (c=50) |
-| Page API calls on `/users` | `stats/users` **x2** (GEN-6), `projects`, `datatables/users` | `stats_users` p50 2.7 ms (c=1); `users_default` p50 5.8 ms (c=1) |
+| Page API calls on `/users` | `stats/users` (once; the survey's x2 was a capture artifact, GEN-6), `projects`, `datatables/users` | `stats_users` p50 2.7 ms (c=1); `users_default` p50 5.8 ms (c=1) |
 | Static assets | **18-20 conditional revalidations (304)** per warm navigation. No compression. The unminified `dataTables.js` (436,374 B) is loaded on every layout page (FE-10, [FRONTEND_PLUGIN_AUDIT.md](FRONTEND_PLUGIN_AUDIT.md)) | Warm `/servers`: 49 KB + 20 revalidations. Warm `/certificates`: 82 KB + 18. Cold login 692 KB. First page after login 765 KB |
 | Total, `/users` | **24 requests** | DCL 134 ms, LCP 124 ms (desktop, loopback, unthrottled) |
 
@@ -1714,7 +1687,7 @@ none were measured. Where a before/after measurement exists (the trigram experim
 |---|---|---|---|---|---|
 | 1 | **Bound DataTables requests.** Cap the column count (the client sends at most about 15 distinct columns), make duplicate columns unsearchable, validate the order index and direction, cap the search length and the start row, and clamp `expiringWithinDays`. Answer 400, not 500 | WEB-2 (High / Confirmed) | Measured: 20,000 duplicated columns → 26,861 ms for one request (about 1.3 ms per column at 3,004 rows); about 10 in parallel would occupy the pool (register estimate) | S | [SECURITY_REPORT.md](SECURITY_REPORT.md) |
 | 2 | **Stop counting the whole table on every draw.** Keep `recordsTotal` per table for about 60 s (covers every draw, including the default users and servers draws, which carry `hideExpired=true`). Where a draw has no search and no filter, take the total from the page instead (section 3.2, GEN-7) | GEN-7 | Measured: 1 of the 6 statements per default draw; 12.1 ms at 201,268 rows (index-only scan) | S | This report |
-| 3 | **Remove redundant page-load calls.** Find and remove the second `stats/users` request on `/users`. Skip `/api/v1/changelog` when the connector is not enabled | GEN-6 | Measured: `stats/users` x2 on `/users`; `changelog` called on 5 pages of a harness with no changelog | S | This report |
+| 3 | **Skip the changelog status call when the connector is off.** (The duplicate `stats/users` request first reported was a capture artifact; there is nothing to remove.) | GEN-6 | Measured: `changelog` called on 5 pages of a harness with no changelog | S | This report |
 
 ### P2. Make the remaining work cheaper
 

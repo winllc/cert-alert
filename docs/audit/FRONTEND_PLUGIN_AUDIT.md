@@ -206,7 +206,7 @@ Every layout page also runs the layout scripts, which call:
 
 | Path | TTFB ms | DCL ms | LCP ms | Requests | JS heap KB | DOM nodes | Listeners | API calls on load |
 |---|---|---|---|---|---|---|---|---|
-| /users | 15 | 134 | 124 | 24 | 2,560 | 2,670 | 115 | stats/users ×2, changelog, unread-count, projects, datatables/users |
+| /users | 15 | 134 | 124 | 24 | 2,560 | 2,670 | 115 | stats/users ×2 (second one a capture artifact; see 4.3), changelog, unread-count, projects, datatables/users |
 | /servers | 25 | 165 | 124 | 24 | 2,576 | 2,541 | 115 | changelog, projects, unread-count, stats/servers, datatables/servers |
 | /certificates | 26 | 183 | 184 | 21 | 2,237 | 2,595 | 50 | unread-count, changelog, admin/reports, saved-views, certificates?page=0&size=50 (54 KB) |
 | /projects | 22 | 133 | 132 | 18 | 2,152 | 747 | 34 | unread-count, projects |
@@ -224,13 +224,15 @@ Every layout page also runs the layout scripts, which call:
 - The three DataTables pages measured all settle at 115 listeners.
 - The server-detail, user-detail and project-detail pages were not in the runtime survey.
 
-### 4.3 GEN-6: duplicate and global calls
+### 4.3 GEN-6: layout-wide calls
 
-GEN-6 (Low, Confirmed) is written in full in PERFORMANCE_REPORT.md. The measured facts behind it:
-- **Duplicate call.** `/users` requests GET `/api/v1/stats/users` twice on every page load. No other measured page repeats a call.
-- **Unread count.** GET `/api/v1/notifications/unread-count` was seen on every page whose calls were itemised. It loads once per page; there is no interval polling.
+GEN-6 (Informational, Confirmed) is written in full in PERFORMANCE_REPORT.md. The measured facts behind it:
+- **No duplicate call.** The page survey showed `/users` requesting GET `/api/v1/stats/users` twice. The lead's
+  re-check (`tools/stats-check.js`, `working/stats-check.out`) found exactly one request in each of three `/users` loads. The
+  survey script waited only for the `load` event after sign-in, so the landing `/users` page's pending response was
+  recorded against the next navigation, which was `/users` again.
 - **Changelog.** GET `/api/v1/changelog` was seen on /users, /servers, /certificates, /pqc and /admin. It was not seen on /projects, /metrics, /notifications or /admin/license. This matches FE.md: the call is made only where `#changelog-status` renders. The register's GEN-6 title says "every layout page" calls the changelog. The itemised capture shows it only on the pages that render the status element.
-- **Cost per call.** In the lead's load test at concurrency 1, `stats_users` answered at p50 2.7 ms and `unread_count` at p50 1.6 ms (PERFORMANCE_REPORT.md). The duplicate is a wasted round trip and a wasted query, not a slow one.
+- **Cost per call.** In the lead's load test at concurrency 1, `stats_users` answered at p50 2.7 ms and `unread_count` at p50 1.6 ms (PERFORMANCE_REPORT.md). The layout calls are cheap; the only waste is the changelog call on installations where the connector is off.
 
 ---
 
@@ -500,7 +502,7 @@ Ordered by severity, then by ID. Only FE-10 is written in full in this document.
 | FE-8 | Copying a one-time secret ignores clipboard failure and always says "Copied" | Low | High confidence | BUG_REPORT.md |
 | FE-9 | Scripts ignore the context path (about 65 hard-coded root URLs, including both login redirects) | Low | High confidence | BUG_REPORT.md |
 | FE-11 | Audit log rows open the event detail only with a mouse | Low | High confidence | BUG_REPORT.md |
-| GEN-6 | `/users` loads `/api/v1/stats/users` twice per page load; layout-wide calls on every page | Low | Confirmed | PERFORMANCE_REPORT.md |
+| GEN-6 | Layout-wide unread-count and changelog calls on every navigation (the duplicate stats call was a capture artifact) | Informational | Confirmed | PERFORMANCE_REPORT.md |
 
 **Related findings on the DataTables request path** (register cross-layer root cause 6; written up elsewhere):
 - GEN-7: every users/servers/pqc draw also runs an unfiltered `count(*)` (Low, Confirmed). PERFORMANCE_REPORT.md.
@@ -520,7 +522,7 @@ Ordered by severity, then by ID. Only FE-10 is written in full in this document.
 - **Initialise once.** This already holds: one `initTable` call per table (static review), one instance per table page, and no growth across 40 draws (runtime).
   - Keep it that way.
   - Delete the dead `#audit-table` branch in `admin.js:60-145`, so each table has exactly one initialisation site (Informational, section 9).
-  - On `/users`, load the stat cards once per page instead of twice (GEN-6; full write-up in PERFORMANCE_REPORT.md).
+  - Skip the changelog status request when the connector is off (GEN-6; full write-up in PERFORMANCE_REPORT.md).
 - **Escape by default.** Give `initTable` (`directory-table.js:540-542`) a default display renderer for any column that has no `render`, and apply the same in `pqc.js` (FE-2). FE.md's proposal:
   ```js
   columns: config.columns.map(function (column) {

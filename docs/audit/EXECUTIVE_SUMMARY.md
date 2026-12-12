@@ -44,8 +44,8 @@ parameters) and in what happens to the JVM when an allocation is unbounded.
 | Critical | 1 | 1 |
 | High | 6 | 4 |
 | Medium | 33 | — |
-| Low | 74 | — |
-| Informational | 7 | — |
+| Low | 73 | — |
+| Informational | 8 | — |
 
 Findings rated Potential, and those confirmed only for their mechanism, are listed with what would settle them in AUDIT_COVERAGE.md §9.
 
