@@ -156,6 +156,20 @@ public class DirectoryPrincipalResolver {
     @Transactional(readOnly = true)
     public DirectoryPrincipal principalFor(
             DirectoryUser user, DirectoryPrincipal.AuthenticationMethod method, Collection<String> providerRoles) {
+        return principalFor(user, method, providerRoles, directoryGroupsOf(user.getDn()));
+    }
+
+    /**
+     * The same, with the entry's directory groups already read ({@link #directoryGroupsOf}):
+     * nothing here waits on the directory, so it can be built with no transaction open and
+     * no transaction held while the groups are read (SEC-2). Only the entry's own fields are
+     * read, so it may be one a transaction that has ended loaded.
+     */
+    public DirectoryPrincipal principalFor(
+            DirectoryUser user,
+            DirectoryPrincipal.AuthenticationMethod method,
+            Collection<String> providerRoles,
+            Set<String> directoryGroups) {
         String username = user.getEmail() != null ? user.getEmail() : user.getUid();
         return new DirectoryPrincipal(
                 username == null ? user.getDn() : username,
@@ -163,7 +177,7 @@ public class DirectoryPrincipalResolver {
                 user.getId(),
                 user.getDn(),
                 method,
-                authoritiesFor(roleIdentifiersOf(user), user.getDn(), providerRoles));
+                authoritiesFor(roleIdentifiersOf(user), directoryGroups, providerRoles));
     }
 
     /**
@@ -199,6 +213,17 @@ public class DirectoryPrincipalResolver {
             Collection<String> uids,
             DirectoryPrincipal.AuthenticationMethod method,
             Collection<String> providerRoles) {
+        return unknownPrincipal(username, dn, uids, method, providerRoles, directoryGroupsOf(dn));
+    }
+
+    /** The same, with the entry's directory groups already read ({@link #directoryGroupsOf}). */
+    public DirectoryPrincipal unknownPrincipal(
+            String username,
+            String dn,
+            Collection<String> uids,
+            DirectoryPrincipal.AuthenticationMethod method,
+            Collection<String> providerRoles,
+            Set<String> directoryGroups) {
         Set<String> candidates = new LinkedHashSet<>();
         if (dn != null) {
             candidates.add(normalise(dn));
@@ -206,7 +231,7 @@ public class DirectoryPrincipalResolver {
         uids.forEach(uid -> candidates.add(normalise(uid)));
         candidates.remove("");
         return new DirectoryPrincipal(
-                username, username, null, dn, method, authoritiesFor(candidates, dn, providerRoles));
+                username, username, null, dn, method, authoritiesFor(candidates, directoryGroups, providerRoles));
     }
 
     /**
@@ -301,18 +326,17 @@ public class DirectoryPrincipalResolver {
      * against the DN and uid only - or by a directory group {@code groups.admin} names, or by a
      * single sign-on provider's group that provider's own list names; an auditor likewise.
      *
-     * @param dn the entry they are, whose directory groups count where groups are mapped
+     * @param groups the directory groups of the entry they are, where groups are mapped
      * @param providerRoles the roles a provider's groups grant, worked out against that
      *     provider's own lists - never matched against the directory's
      */
     private Collection<GrantedAuthority> authoritiesFor(
-            Collection<String> identifiers, String dn, Collection<String> providerRoles) {
+            Collection<String> identifiers, Set<String> groups, Collection<String> providerRoles) {
         Set<GrantedAuthority> authorities = new LinkedHashSet<>();
         authorities.add(new SimpleGrantedAuthority(ROLE_USER));
         Set<String> normalised = new LinkedHashSet<>();
         identifiers.stream().map(DirectoryPrincipalResolver::normalise).forEach(normalised::add);
 
-        Set<String> groups = directoryGroupsOf(dn);
         RoleProperties mapping = properties.getGroups();
         boolean admin = intersects(normalised, roleIdentifiers(properties.getAdminIdentifiers()))
                 || intersects(groups, DirectoryGroups.normaliseAll(mapping.getAdmin()))
@@ -359,8 +383,11 @@ public class DirectoryPrincipalResolver {
         return roles;
     }
 
-    /** This entry's directory groups, where a directory group grants anything. */
-    private Set<String> directoryGroupsOf(String dn) {
+    /**
+     * This entry's directory groups, where a directory group grants anything. Read from the
+     * directory when not remembered, so asked with no transaction open (SEC-2).
+     */
+    public Set<String> directoryGroupsOf(String dn) {
         if (!properties.getGroups().anyMapped() || directoryGroups == null) {
             return Set.of();
         }

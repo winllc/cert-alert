@@ -287,6 +287,9 @@ public class AuthenticationAudit {
         if (e instanceof UsernameNotFoundException) {
             return "unknown user or certificate";
         }
+        if (e instanceof com.winllc.certalert.security.StandingRefusedException) {
+            return e.getMessage();
+        }
         if (e instanceof AccountStatusException) {
             return "account " + e.getClass().getSimpleName().replace("Exception", "").toLowerCase(Locale.ROOT);
         }

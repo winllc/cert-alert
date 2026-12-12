@@ -443,6 +443,22 @@ cert-alert:
     # servers are expected to keep their own contacts current.
     contact-editors: ADMIN
 
+    # What a sign-in asks the directory as it happens. A certificate or single sign-on is
+    # matched to the cached copy of the directory; check-standing also asks the directory
+    # whether that entry still exists and is not disabled or locked (nsAccountLock, Active
+    # Directory's ACCOUNTDISABLE and lockout, password-policy locks), so a person removed or
+    # disabled there is refused at their next request rather than at the next prune. A yes is
+    # remembered for standing-cache-for; a no is asked again every time. when-unreachable:
+    # refuse (a directory outage stops certificate and single sign-on sign-ins) or allow
+    # (they sign in from the cache, with a warning). directory-timeout bounds each answer a
+    # sign-in waits for - groups, standing, a single sign-on lookup, a password bind - where
+    # it is shorter than spring.ldap's read timeout, which is sized for a sweep's pages.
+    sign-in:
+      check-standing: ${CERT_ALERT_SIGN_IN_CHECK_STANDING:true}
+      standing-cache-for: ${CERT_ALERT_SIGN_IN_STANDING_CACHE_FOR:5m}
+      when-unreachable: ${CERT_ALERT_SIGN_IN_WHEN_UNREACHABLE:refuse}
+      directory-timeout: ${CERT_ALERT_SIGN_IN_DIRECTORY_TIMEOUT:10s}
+
     x509:
       enabled: true
       # Match the presented certificate against the ones the directory publishes, by

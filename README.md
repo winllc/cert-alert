@@ -1043,7 +1043,35 @@ matched — any authority in the truststore can issue a certificate to any name 
 certificate whose values name more than one person signs in nobody.
 
 A certificate is checked on every request it is presented with, not remembered by the
-session: removing it from the directory, or its authority revoking it, takes effect at once.
+session. Its authority revoking it takes effect at the next request the revocation check
+cannot answer from its cache (see `ENS_X509_REVOCATION_CACHE` below). The person it belongs
+to is checked in the directory itself as well (below): deleting their entry, or disabling or
+locking their account, takes effect at their next request - within
+`standing-cache-for` if they were seen in good standing just before. Removing only the
+certificate from an entry that stays takes effect once the cache learns of it: at the next
+[changelog](#following-the-changelog) poll where the connector is on, otherwise at the next sweep.
+
+#### Standing in the directory
+
+The cache keeps an entry the directory has deleted until a [prune](#the-scheduled-jobs) removes it, and
+knows nothing of a disabled or locked account. So before a certificate or a
+[single sign-on](#single-sign-on) is accepted, the entry it was matched to is read from the
+directory itself, as an [API token's creator](#api-tokens) is: an entry that is gone, or
+disabled or locked (`nsAccountLock: true`, AD ACCOUNTDISABLE, or one of the lockouts listed
+there), is refused, and the refusal is recorded as a failed `auth.login` saying which
+(`directory entry gone`, `account disabled or locked in the directory`). A password sign-in
+needs no such check: the directory refuses the bind.
+
+| Setting | Default | |
+|---|---|---|
+| `CERT_ALERT_SIGN_IN_CHECK_STANDING` | `true` | `false` trusts the cached entry, as releases before this one did |
+| `CERT_ALERT_SIGN_IN_STANDING_CACHE_FOR` | `5m` | How long an answer that somebody stands is reused. A refusal is never reused: they are asked about again at their next attempt |
+| `CERT_ALERT_SIGN_IN_WHEN_UNREACHABLE` | `refuse` | When the directory cannot be read: `refuse` the sign-in (recorded as `directory unreachable`), or `allow` it from the cached entry and log a warning |
+| `CERT_ALERT_SIGN_IN_DIRECTORY_TIMEOUT` | `10s` | The longest a sign-in waits for the directory, for this read and for the groups that give roles. It caps `CERT_ALERT_LDAP_READ_TIMEOUT_MS` and `CERT_ALERT_LDAP_CONNECT_TIMEOUT_MS` for sign-in only; the sweeps keep theirs. A sign-in that has to wait opens no database transaction while it does |
+
+A single sign-on is checked when it is made; the session it starts then lasts as any other
+does ([session controls](#session-controls)). A certificate is presented, and so checked, on
+every request.
 
 #### CAC/PIV: revocation at sign-in, issuers, and mapping (ENS baseline)
 

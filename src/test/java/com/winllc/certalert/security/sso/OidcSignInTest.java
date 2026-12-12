@@ -87,12 +87,18 @@ class OidcSignInTest {
     @Autowired
     private SsoProperties ssoProperties;
 
+    @Autowired
+    private com.winllc.certalert.security.SecurityProperties security;
+
     private MockMvc mockMvc;
 
     @BeforeAll
     static void start() {
         directory = new EmbeddedDirectory();
         directory.addUser("olivia", "Olivia Oidc", "olivia@example.gov");
+        // Swept, then deleted or locked in the directory (SEC-1).
+        directory.addUser("dora", "Dora Departed", "dora@example.gov");
+        directory.addUser("lena", "Lena Locked", "lena@example.gov");
         // Never swept: found in the directory itself when the provider names her.
         directory.addOrganizationalUnit("elsewhere");
         directory.addUserUnder("ou=elsewhere," + EmbeddedDirectory.BASE_DN, "nina", "Nina Newcomer", "nina@example.gov");
@@ -245,6 +251,36 @@ class OidcSignInTest {
                 .andReturn()
                 .getRequest()
                 .getSession(false);
+    }
+
+    /**
+     * SEC-1: the cache keeps an entry the directory has deleted until a prune, and knows
+     * nothing of a locked account. Signing in asks the directory itself.
+     */
+    @Test
+    void somebodyDeletedOrLockedInTheDirectoryIsRefused() throws Exception {
+        security.getSignIn().setCheckStanding(true);
+        try {
+            directory.delete("uid=dora," + EmbeddedDirectory.PEOPLE_DN);
+            directory.modify("uid=lena," + EmbeddedDirectory.PEOPLE_DN, "nsAccountLock", "true");
+            long head = auditStore.headSeq();
+
+            MockHttpSession dora = new MockHttpSession();
+            assertRefused(signIn(dora, Map.of("preferred_username", "dora")), dora);
+            MockHttpSession lena = new MockHttpSession();
+            assertRefused(signIn(lena, Map.of("preferred_username", "lena")), lena);
+
+            assertThat(logins(head)).hasSize(2);
+            assertThat(logins(head).getFirst()).contains("\"outcome\":\"failure\"", "\"method\":\"oidc\"",
+                    "directory entry gone");
+            assertThat(logins(head).getLast()).contains("\"outcome\":\"failure\"", "disabled or locked");
+            // And somebody who still stands signs in as before.
+            MockHttpSession olivia = new MockHttpSession();
+            assertThat(signIn(olivia, Map.of("preferred_username", "olivia")).getResponse().getRedirectedUrl())
+                    .isEqualTo("/");
+        } finally {
+            security.getSignIn().setCheckStanding(false);
+        }
     }
 
     @Test

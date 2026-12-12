@@ -48,7 +48,21 @@ public class DirectoryGroups {
 
     private record Remembered(Set<String> groups, Instant until) {}
 
-    private final Map<String, Remembered> remembered = new ConcurrentHashMap<>();
+    /**
+     * Least recently used forgotten first. Emptying the whole map once it was full made every
+     * signed-in person miss at the same moment, and read the directory all at once (SEC-2).
+     */
+    private final com.winllc.certalert.RecentlySeen<String, Remembered> remembered =
+            new com.winllc.certalert.RecentlySeen<>(MAX_REMEMBERED);
+
+    /** The reads under way, one per entry. */
+    private final Map<String, java.util.concurrent.CompletableFuture<Set<String>>> reading =
+            new ConcurrentHashMap<>();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DirectoryGroups(SignInDirectory directory, SecurityProperties properties, Clock clock) {
+        this(directory.contextSource(), properties, clock);
+    }
 
     public DirectoryGroups(BaseLdapPathContextSource contextSource, SecurityProperties properties, Clock clock) {
         this.contextSource = contextSource;
@@ -68,17 +82,30 @@ public class DirectoryGroups {
         if (held != null && now.isBefore(held.until())) {
             return held.groups();
         }
-        Set<String> read = read(dn, groups.getMemberOfAttribute());
-        if (remembered.size() > MAX_REMEMBERED) {
-            remembered.clear();
+        // One read of an entry at a time. Everybody else asking meanwhile gets what was last
+        // read, where there is something, or waits for this read where there is not - rather
+        // than each request after the groups lapse reading them again (SEC-2).
+        java.util.concurrent.CompletableFuture<Set<String>> mine = new java.util.concurrent.CompletableFuture<>();
+        java.util.concurrent.CompletableFuture<Set<String>> theirs = reading.putIfAbsent(key, mine);
+        if (theirs != null) {
+            return held != null ? held.groups() : theirs.join();
         }
-        // Unknown, not none: kept only long enough that an outage is not a read per request.
-        java.time.Duration keep = read == null && groups.getCacheFor().compareTo(UNREADABLE_REMEMBERED) > 0
-                ? UNREADABLE_REMEMBERED
-                : groups.getCacheFor();
-        Set<String> known = read == null ? Set.of() : read;
-        remembered.put(key, new Remembered(known, now.plus(keep)));
-        return known;
+        try {
+            Set<String> read = read(dn, groups.getMemberOfAttribute());
+            // Unknown, not none: kept only long enough that an outage is not a read per request.
+            java.time.Duration keep = read == null && groups.getCacheFor().compareTo(UNREADABLE_REMEMBERED) > 0
+                    ? UNREADABLE_REMEMBERED
+                    : groups.getCacheFor();
+            Set<String> known = read == null ? Set.of() : read;
+            remembered.compute(key, (ignored, previous) -> new Remembered(known, now.plus(keep)));
+            mine.complete(known);
+            return known;
+        } catch (RuntimeException | Error e) {
+            mine.completeExceptionally(e);
+            throw e;
+        } finally {
+            reading.remove(key, mine);
+        }
     }
 
     /** Forgets what was read, so the next sign-in reads again. */

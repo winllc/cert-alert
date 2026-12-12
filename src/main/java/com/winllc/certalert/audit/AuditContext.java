@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -27,7 +28,49 @@ public final class AuditContext {
 
     private static final int MAX_USER_AGENT = 512;
 
+    /** Where work handed to another thread came from; see {@link #carry()}. */
+    private static final ThreadLocal<Carried> CARRIED = new ThreadLocal<>();
+
     private AuditContext() {}
+
+    /**
+     * The request and signed-in user of the thread that handed some work on, so that what the
+     * work records on another thread says who asked for it and from where, as it would have
+     * on the first one. The request itself is not kept: it is recycled once it has been
+     * answered.
+     */
+    public record Carried(Authentication authentication, AuditRecord.Source source, String requestId, String session) {}
+
+    /** This thread's request and signed-in user, to hand on with work for another thread. */
+    public static Carried carry() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        HttpServletRequest request = request();
+        if (request == null) {
+            Carried outer = CARRIED.get();
+            return outer != null ? outer : new Carried(authentication, null, null, null);
+        }
+        return new Carried(authentication, sourceOf(request), requestId(request), sessionOf(request));
+    }
+
+    /** Runs work as though on the thread {@code carried} was taken from, then forgets it. */
+    public static void runCarried(Carried carried, Runnable work) {
+        Carried previous = CARRIED.get();
+        SecurityContext previousContext = SecurityContextHolder.getContext();
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(carried.authentication());
+        CARRIED.set(carried);
+        SecurityContextHolder.setContext(context);
+        try {
+            work.run();
+        } finally {
+            SecurityContextHolder.setContext(previousContext);
+            if (previous == null) {
+                CARRIED.remove();
+            } else {
+                CARRIED.set(previous);
+            }
+        }
+    }
 
     /** The current request, if this thread is serving one. */
     public static HttpServletRequest request() {
@@ -51,6 +94,15 @@ public final class AuditContext {
             }
             record.requestId(requestId(request));
             record.session(sessionOf(request));
+            return;
+        }
+        Carried carried = CARRIED.get();
+        if (carried != null && carried.requestId() != null) {
+            if (record.source() == null) {
+                record.source(carried.source());
+            }
+            record.requestId(carried.requestId());
+            record.session(carried.session());
         }
     }
 
@@ -71,6 +123,7 @@ public final class AuditContext {
             // was mixed with the jobs and missed by a filter on anonymous actors (AUD-12).
             return authentication instanceof AnonymousAuthenticationToken
                             || RequestContextHolder.getRequestAttributes() != null
+                            || (CARRIED.get() != null && CARRIED.get().requestId() != null)
                     ? AuditRecord.Actor.anonymous(null)
                     : AuditRecord.Actor.system(null);
         }

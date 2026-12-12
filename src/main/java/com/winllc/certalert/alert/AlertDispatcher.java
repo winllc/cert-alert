@@ -1,11 +1,16 @@
 package com.winllc.certalert.alert;
 
+import com.winllc.certalert.audit.AuditContext;
 import com.winllc.certalert.domain.AuditAction;
 import com.winllc.certalert.domain.AuditEvent;
 import com.winllc.certalert.service.AuditActors;
 import com.winllc.certalert.service.AuditService;
+import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -33,15 +38,33 @@ import org.springframework.transaction.support.TransactionTemplate;
  * that its channels' queries no longer flush, or lock against, the page's pending changes.
  * The cost is a short window, between the commit and the delivery, in which a process that
  * dies loses alerts it had already marked as sent.
+ *
+ * <p>The delivery itself runs on a thread of its own (NOTIFY-3). The commit callback still
+ * runs while the committed transaction holds its database connection, and each channel - and
+ * the audit write - opened a second one there, for every alert the page raised: a few job
+ * threads delivering a burst of alerts at once could hold half the pool while waiting for the
+ * rest, and a channel that timed out waiting was recorded as failed and never retried. Handed
+ * on, the committing thread releases its connection at once and delivery needs one at a
+ * time. The queue is bounded; when it is full the committing thread delivers the alerts
+ * itself, as it used to, rather than dropping them. Whoever raised the alert, and the request
+ * it came from, go with it, so the audit trail reads as before. Alerts still queued when the
+ * application stops are delivered before it does, for up to {@link #SHUTDOWN_WAIT}.
  */
 @Component
 public class AlertDispatcher {
 
     private static final Logger log = LoggerFactory.getLogger(AlertDispatcher.class);
 
+    /** How many committed transactions' alerts may wait for delivery before commits deliver their own. */
+    static final int QUEUE_CAPACITY = 10_000;
+
+    /** How long a stopping application waits for queued alerts to be delivered. */
+    static final java.time.Duration SHUTDOWN_WAIT = java.time.Duration.ofSeconds(30);
+
     private final List<AlertNotifier> notifiers;
     private final AuditService auditService;
     private final TransactionTemplate independent;
+    private final ThreadPoolExecutor delivery;
 
     public AlertDispatcher(
             List<AlertNotifier> notifiers, AuditService auditService, PlatformTransactionManager transactions) {
@@ -49,6 +72,39 @@ public class AlertDispatcher {
         this.auditService = auditService;
         this.independent = new TransactionTemplate(transactions);
         this.independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        // One thread keeps alerts in the order their transactions committed; a second starts
+        // only once the queue is full, and past that the committing thread delivers.
+        this.delivery = new ThreadPoolExecutor(1, 2, 60, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(QUEUE_CAPACITY),
+                Thread.ofPlatform().name("alert-delivery-", 0).daemon(true).factory(),
+                // Caller runs, also once shut down: the JDK's own policy drops the task then.
+                (task, executor) -> task.run());
+    }
+
+    /**
+     * Waits until every alert handed on so far has been delivered, or the time is up.
+     *
+     * @return whether nothing is left to deliver
+     */
+    public boolean awaitDelivered(java.time.Duration within) throws InterruptedException {
+        long deadline = System.nanoTime() + within.toNanos();
+        while (delivery.getActiveCount() > 0 || !delivery.getQueue().isEmpty()
+                || delivery.getCompletedTaskCount() < delivery.getTaskCount()) {
+            if (System.nanoTime() >= deadline) {
+                return false;
+            }
+            Thread.sleep(5);
+        }
+        return true;
+    }
+
+    @PreDestroy
+    void stopDelivery() throws InterruptedException {
+        delivery.shutdown();
+        if (!delivery.awaitTermination(SHUTDOWN_WAIT.toSeconds(), TimeUnit.SECONDS)) {
+            log.warn("Stopped with {} alert batch(es) not yet delivered", delivery.getQueue().size());
+            delivery.shutdownNow();
+        }
     }
 
     public void dispatch(CertificateAlert alert) {
@@ -84,9 +140,15 @@ public class AlertDispatcher {
 
         @Override
         public void afterCommit() {
-            for (int i = 0; i < alerts.size(); i++) {
-                deliver(alerts.get(i), actors.get(i));
-            }
+            List<CertificateAlert> raised = List.copyOf(alerts);
+            List<String> by = List.copyOf(actors);
+            AuditContext.Carried origin = AuditContext.carry();
+            Runnable work = () -> AuditContext.runCarried(origin, () -> {
+                for (int i = 0; i < raised.size(); i++) {
+                    deliver(raised.get(i), by.get(i));
+                }
+            });
+            delivery.execute(work);
         }
 
         @Override

@@ -23,6 +23,10 @@ cert-alert:
     ldap:
       user-search-base: ou=people
       user-search-filter: "(uid={0})"
+    # Most tests sign in with certificates whose people they saved to the database directly,
+    # with no directory holding them. The tests of the standing check turn it on.
+    sign-in:
+      check-standing: false
 
   # Tests drive scheduled jobs one after another, against one shared database; the minimum
   # hold that keeps a late replica from repeating a firing would make the second wait.

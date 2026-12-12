@@ -8,8 +8,11 @@ import com.winllc.certalert.domain.CertificateStatus;
 import com.winllc.certalert.domain.OwnerType;
 import com.winllc.certalert.domain.Severity;
 import com.winllc.certalert.service.AuditService;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
@@ -66,7 +69,7 @@ class AlertDispatcherTest {
     }
 
     @Test
-    void aChannelThatFailsInTheTransactionDoesNotRollTheCallerBack() {
+    void aChannelThatFailsInTheTransactionDoesNotRollTheCallerBack() throws InterruptedException {
         Recording recording = new Recording();
         AlertDispatcher dispatcher = new AlertDispatcher(List.of(new Broken(), recording), audit, transactions);
         CertificateAlert alert = alert();
@@ -75,13 +78,14 @@ class AlertDispatcherTest {
         // commit threw UnexpectedRollbackException - taking the "delivery failed" record
         // with it.
         new TransactionTemplate(transactions).executeWithoutResult(status -> dispatcher.dispatch(alert));
+        assertThat(dispatcher.awaitDelivered(Duration.ofSeconds(10))).isTrue();
 
         assertThat(recording.sent).containsExactly(alert);
         assertThat(actions(alert)).containsExactlyInAnyOrder(AuditAction.ALERT_FAILED, AuditAction.ALERT_SENT);
     }
 
     @Test
-    void anAlertFromAPageThatRollsBackIsNotSent() {
+    void anAlertFromAPageThatRollsBackIsNotSent() throws InterruptedException {
         Recording recording = new Recording();
         AlertDispatcher dispatcher = new AlertDispatcher(List.of(recording), audit, transactions);
         CertificateAlert alert = alert();
@@ -90,6 +94,7 @@ class AlertDispatcherTest {
             dispatcher.dispatch(alert);
             status.setRollbackOnly();
         });
+        assertThat(dispatcher.awaitDelivered(Duration.ofSeconds(10))).isTrue();
 
         assertThat(recording.sent).isEmpty();
         assertThat(actions(alert)).isEmpty();
@@ -105,6 +110,63 @@ class AlertDispatcherTest {
 
         assertThat(recording.sent).containsExactly(alert);
         assertThat(actions(alert)).containsExactly(AuditAction.ALERT_SENT);
+    }
+
+    /**
+     * NOTIFY-3: the committing thread hands its alerts on rather than delivering them in the
+     * commit callback, where its transaction still holds a connection - so the commit is over
+     * before any channel runs.
+     */
+    @Test
+    void theCommitDoesNotWaitForDelivery() throws InterruptedException {
+        CountDownLatch committed = new CountDownLatch(1);
+        List<Boolean> afterTheCommit = new CopyOnWriteArrayList<>();
+        AlertNotifier waiting = new AlertNotifier() {
+            @Override
+            public void send(CertificateAlert alert) {
+                try {
+                    afterTheCommit.add(committed.await(3, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
+            @Override
+            public String channelName() {
+                return "waiting";
+            }
+        };
+        AlertDispatcher dispatcher = new AlertDispatcher(List.of(waiting), audit, transactions);
+        CertificateAlert alert = alert();
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> dispatcher.dispatch(alert));
+        committed.countDown();
+        assertThat(dispatcher.awaitDelivered(Duration.ofSeconds(10))).isTrue();
+
+        assertThat(afterTheCommit).containsExactly(true);
+        assertThat(actions(alert)).containsExactly(AuditAction.ALERT_SENT);
+    }
+
+    /** Whoever raised the alert is named on its delivery, as when it was delivered on their own thread. */
+    @Test
+    void theDeliveryIsRecordedAsTheirsWhoRaisedIt() throws InterruptedException {
+        Recording recording = new Recording();
+        AlertDispatcher dispatcher = new AlertDispatcher(List.of(recording), audit, transactions);
+        CertificateAlert alert = alert();
+
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.TestingAuthenticationToken("alice", null, "ROLE_ADMIN"));
+        try {
+            new TransactionTemplate(transactions).executeWithoutResult(status -> dispatcher.dispatch(alert));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+        assertThat(dispatcher.awaitDelivered(Duration.ofSeconds(10))).isTrue();
+
+        assertThat(audit.history(OwnerType.SERVER, alert.ownerId(), PageRequest.of(0, 10)).stream()
+                        .map(AuditEvent::getActor)
+                        .toList())
+                .containsExactly("alice");
     }
 
     private List<AuditAction> actions(CertificateAlert alert) {

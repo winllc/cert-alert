@@ -298,6 +298,8 @@ public class SecurityConfig {
         DefaultAuthenticationEventPublisher events = new DefaultAuthenticationEventPublisher(publisher);
         events.setAdditionalExceptionMappings(Map.of(
                 RefusedCertificateException.class, AuthenticationFailureBadCredentialsEvent.class,
+                StandingRefusedException.class,
+                org.springframework.security.authentication.event.AuthenticationFailureDisabledEvent.class,
                 InternalAuthenticationServiceException.class, AuthenticationFailureServiceExceptionEvent.class,
                 // A single sign-on refused: a token or response that did not check out, or
                 // a person the directory does not hold.

@@ -25,7 +25,6 @@ import org.springframework.ldap.support.LdapEncoder;
 import org.springframework.ldap.support.LdapUtils;
 import org.springframework.security.ldap.search.FilterBasedLdapUserSearch;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Who an identity provider has signed in, as a person in the directory.
@@ -52,18 +51,21 @@ public class SsoIdentityResolver {
     private final BaseLdapPathContextSource contextSource;
     private final SecurityProperties security;
     private final LdapProperties ldap;
+    private final com.winllc.certalert.security.SignInStanding standing;
 
     public SsoIdentityResolver(
             DirectoryPrincipalResolver resolver,
             DirectoryUserRepository users,
-            BaseLdapPathContextSource contextSource,
+            com.winllc.certalert.security.SignInDirectory directory,
             SecurityProperties security,
-            LdapProperties ldap) {
+            LdapProperties ldap,
+            com.winllc.certalert.security.SignInStanding standing) {
         this.resolver = resolver;
         this.users = users;
-        this.contextSource = contextSource;
+        this.contextSource = directory.contextSource();
         this.security = security;
         this.ldap = ldap;
+        this.standing = standing;
     }
 
     /**
@@ -72,8 +74,13 @@ public class SsoIdentityResolver {
      *     provider's own {@code admin-groups} or {@code auditor-groups} names them
      * @param provider the provider that signed them in, whose lists those are
      * @return the person, with their roles; empty where the directory does not hold them
+     * @throws com.winllc.certalert.security.StandingRefusedException where the directory holds
+     *     them but their entry is gone, disabled or locked (SEC-1)
+     *
+     * <p>No transaction is held across this: each read of the cache is a transaction of its
+     * own, and the directory is asked with none open, so a directory slow to answer does not
+     * hold a pooled database connection for each person signing in (SEC-2, DB-4).
      */
-    @Transactional(readOnly = true)
     public Optional<DirectoryPrincipal> resolve(
             String name,
             SsoProperties.Match match,
@@ -87,7 +94,7 @@ public class SsoIdentityResolver {
         String value = name.trim();
         Optional<DirectoryUser> cached = match == SsoProperties.Match.DN ? resolver.findByDn(value) : cachedByUid(value);
         if (cached.isPresent()) {
-            return Optional.of(resolver.principalFor(cached.get(), method, roles));
+            return Optional.of(principal(cached.get(), method, roles));
         }
         Optional<DirContextOperations> entry;
         try {
@@ -102,10 +109,18 @@ public class SsoIdentityResolver {
             // Swept since it was searched for, or reached by a DN spelled differently.
             Optional<DirectoryUser> byDn = resolver.findByDn(dn);
             if (byDn.isPresent()) {
-                return resolver.principalFor(byDn.get(), method, roles);
+                return principal(byDn.get(), method, roles);
             }
-            return resolver.unknownPrincipal(value, dn, uidsOf(found), method, roles);
+            standing.check(dn);
+            return resolver.unknownPrincipal(value, dn, uidsOf(found), method, roles, resolver.directoryGroupsOf(dn));
         });
+    }
+
+    /** A cached person, once the directory says they still stand in it. */
+    private DirectoryPrincipal principal(
+            DirectoryUser user, DirectoryPrincipal.AuthenticationMethod method, Set<String> roles) {
+        standing.check(user.getDn());
+        return resolver.principalFor(user, method, roles, resolver.directoryGroupsOf(user.getDn()));
     }
 
     /**

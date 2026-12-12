@@ -1,5 +1,6 @@
 package com.winllc.certalert.security;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -53,6 +54,7 @@ public class SecurityProperties {
 
     private final X509 x509 = new X509();
     private final Ldap ldap = new Ldap();
+    private final SignIn signIn = new SignIn();
 
     /** Who the write side of the contact endpoints is open to. */
     public enum ContactEditors {
@@ -104,6 +106,76 @@ public class SecurityProperties {
 
     public Ldap getLdap() {
         return ldap;
+    }
+
+    public SignIn getSignIn() {
+        return signIn;
+    }
+
+    /**
+     * What a sign-in asks of the directory itself, as it happens: whether the person still
+     * stands in it, and how long it may take to say.
+     */
+    public static class SignIn {
+
+        /** What a certificate or single sign-on does when the directory cannot say. */
+        public enum WhenUnreachable {
+            /** Refused, as for an entry that is gone: an outage locks people out. */
+            REFUSE,
+            /** Signed in from the cached entry, with a warning: an outage lets a removed person in. */
+            ALLOW
+        }
+
+        /**
+         * Whether a certificate or single sign-on sign-in checks that the person's entry still
+         * exists and is neither disabled nor locked (see {@code DirectoryStanding}). Without
+         * it a person removed from the directory signs in from the cached copy until a prune.
+         */
+        private boolean checkStanding = true;
+
+        /** How long an answer that they stand is reused; a refusal is asked again every time. */
+        private Duration standingCacheFor = Duration.ofMinutes(5);
+
+        private WhenUnreachable whenUnreachable = WhenUnreachable.REFUSE;
+
+        /**
+         * The longest a sign-in waits for each answer from the directory. The sweep's minute
+         * (spring.ldap.base-environment) is for pages of a search, and a request waiting that
+         * long holds a thread for each person signing in; this is used where it is shorter.
+         */
+        private Duration directoryTimeout = Duration.ofSeconds(10);
+
+        public boolean isCheckStanding() {
+            return checkStanding;
+        }
+
+        public void setCheckStanding(boolean checkStanding) {
+            this.checkStanding = checkStanding;
+        }
+
+        public Duration getStandingCacheFor() {
+            return standingCacheFor;
+        }
+
+        public void setStandingCacheFor(Duration standingCacheFor) {
+            this.standingCacheFor = standingCacheFor;
+        }
+
+        public WhenUnreachable getWhenUnreachable() {
+            return whenUnreachable;
+        }
+
+        public void setWhenUnreachable(WhenUnreachable whenUnreachable) {
+            this.whenUnreachable = whenUnreachable;
+        }
+
+        public Duration getDirectoryTimeout() {
+            return directoryTimeout;
+        }
+
+        public void setDirectoryTimeout(Duration directoryTimeout) {
+            this.directoryTimeout = directoryTimeout;
+        }
     }
 
     /** Client certificate authentication. */
