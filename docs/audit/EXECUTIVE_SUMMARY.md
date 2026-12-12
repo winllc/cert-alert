@@ -11,8 +11,8 @@ possible, in an isolated runtime harness using synthetic data.
 
 **Remediation status.** The plan was approved and has been implemented on branch `claude/wonderful-euler-10my1m`:
 every work item, each change with a regression check. Two things were not done: the license library's code fix
-(W3.5; it is maintained in another repository) and Gradle dependency verification (part of W4.6, which needs a
-decision). [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status) lists each item's commits and how each change
+(W3.5; it is maintained in another repository) and Gradle dependency verification (part of W4.6, which the
+maintainers declined). [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status) lists each item's commits and how each change
 differs from what was proposed. [TESTING_AND_BENCHMARK_PLAN.md §7](TESTING_AND_BENCHMARK_PLAN.md#7-after-remediation)
 gives the final test runs and the before-and-after measurements. The findings below describe the audited commit.
 

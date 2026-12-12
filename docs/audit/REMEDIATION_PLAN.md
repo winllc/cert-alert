@@ -3,7 +3,7 @@
 Status: **approved and implemented** on branch `claude/wonderful-euler-10my1m`, from the audited commit `6c83737`.
 Every work item was implemented as its own small batch of commits, each checked against something that showed the
 problem before it and not after. Two parts were not done: W3.5's code fix (the license library is maintained in
-another repository) and, in W4.6, Gradle dependency verification, which needs a decision. See
+another repository) and, in W4.6, Gradle dependency verification, which the maintainers declined. See
 [Implementation status](#implementation-status) at the end. The plan below is kept as approved, so the status table
 can be read against it.
 
@@ -175,5 +175,5 @@ proposed; the reason is given with it. Final verification is in
 | Trivy scan of the bundled PostgreSQL image (OPS-10) | Done (b0a2e7e) | A CI step scans the pinned image. OS packages gate the build; library findings (26, all in the image's `gosu` binary, built with an older Go and fixable only upstream) are written to the step summary without failing it. |
 | Demo compose `busybox` by digest (OPS-10) | Done (b0a2e7e) | |
 | kubeconform CRD catalog at a commit (OPS-10) | Done (ffbb35c) | The ServiceMonitor schema is read at `CRDS_CATALOG_COMMIT` (`d2e317b`, the catalog's main on 2026-12-12) instead of the branch. Checked with kubeconform v0.6.7 over every chart CI values file: all valid. |
-| Gradle dependency verification (OPS-10) | Not done; needs a decision | `./gradlew --write-verification-metadata sha256` works, but Dependabot does not update `gradle/verification-metadata.xml`, so every weekly Gradle update pull request would fail CI until somebody regenerated the file by hand. Whether that cost is worth it is the maintainers' choice. The Shibboleth repository is now limited to the OpenSAML groups (`exclusiveContent`), so it can no longer serve any other dependency. |
+| Gradle dependency verification (OPS-10) | Not done: declined by the maintainers | `./gradlew --write-verification-metadata sha256` works, but Dependabot does not update `gradle/verification-metadata.xml`, so every weekly Gradle update pull request would fail CI until somebody regenerated the file by hand. The maintainers chose not to take that cost on, so downloaded dependencies are not checked against committed checksums, and a transitive version range (the `popperjs__core` webjar's) still resolves at build time. The Shibboleth repository is now limited to the OpenSAML groups (`exclusiveContent`), so it can no longer serve any other dependency. |
 | Jackson 2 (GEN-2) | Tracked | Still needed at runtime by OpenSAML (`opensaml-core-impl`, `metrics-json`) and `spring-data-jpa-datatables`. `build.gradle.kts` says so next to the `jackson-2-bom` pin and gives the `dependencyInsight` command that will show when it can go. |

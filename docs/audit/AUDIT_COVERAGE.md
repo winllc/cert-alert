@@ -15,7 +15,7 @@ or the build files was changed. The audit added only `docs/audit/`.
 | 5. Cross-layer analysis | Done | 8 shared root causes; the P6 table-draw path traced and measured end to end |
 | 6. Reporting | Done | 9 documents in this folder |
 | 7. Remediation approval | Done | Approved as a whole ("Apply all recommended fixes") |
-| 8. Implementation | Done, with two exceptions | Every work item in small batches with regression checks; not done: W3.5's code fix and W4.6's Gradle dependency verification ([REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status)) |
+| 8. Implementation | Done, with two exceptions | Every work item in small batches with regression checks; not done: W3.5's code fix and W4.6's Gradle dependency verification, declined by the maintainers ([REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status)) |
 | 9. Final verification | Done, with limits (§10) | Suites, scans, CI and the before-and-after load comparison: [TESTING_AND_BENCHMARK_PLAN.md §7](TESTING_AND_BENCHMARK_PLAN.md#7-after-remediation) |
 
 Totals: 121 distinct findings (8 more merged into them by root cause): 1 Critical, 6 High, 33 Medium, 73 Low,
