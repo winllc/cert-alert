@@ -473,6 +473,29 @@ class AuthenticationTest {
         mockMvc.perform(formLogin().user("nobody").password("password")).andExpect(unauthenticated());
     }
 
+    /**
+     * Five failures in a row for one name are an alert. They are counted under the name typed -
+     * the uid - and a person signs in as their address; signing in still starts the count
+     * again, so one typo afterwards is not the fifth.
+     */
+    @Test
+    void signingInStartsTheCountOfFailedPasswordsAgain() throws Exception {
+        long head = auditStore.headSeq();
+        for (int i = 0; i < 4; i++) {
+            mockMvc.perform(formLogin().user("boss").password("not-the-password")).andExpect(unauthenticated());
+        }
+        mockMvc.perform(formLogin().user("boss").password("password"))
+                .andExpect(authenticated().withUsername("boss@example.gov"));
+        mockMvc.perform(formLogin().user("boss").password("not-the-password")).andExpect(unauthenticated());
+
+        List<StoredEvent> failures = auditStore.after(head, 1000).stream()
+                .filter(event -> "auth.login".equals(event.action()))
+                .filter(event -> event.line().contains("\"outcome\":\"failure\"") && event.line().contains("\"boss\""))
+                .toList();
+        assertThat(failures).hasSize(5);
+        assertThat(failures.getLast().severity()).isNotEqualTo("alert");
+    }
+
     @Test
     void someoneWhoSignsInWithAPasswordGetsTheSameIdentityAsWithACertificate() throws Exception {
         // Spring Security also records the factor used, so this checks the role is granted
