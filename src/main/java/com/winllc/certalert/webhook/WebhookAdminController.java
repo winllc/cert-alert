@@ -49,13 +49,17 @@ public class WebhookAdminController {
             String secretPrefix,
             String createdBy,
             Instant createdAt,
-            Instant updatedAt) {
+            Instant updatedAt,
+            boolean urlReadable) {
 
-        /** @param url the whole URL for an administrator; its scheme and host only for anybody else */
+        /**
+         * @param url the whole URL for an administrator; its scheme and host only for anybody
+         *     else; null where the key in use cannot decrypt it
+         */
         static EndpointRow of(WebhookEndpoint endpoint, String url) {
             return new EndpointRow(endpoint.getId(), endpoint.getName(), url, endpoint.getFormat().name(),
                     endpoint.eventIds(), endpoint.isEnabled(), endpoint.getSecretPrefix(), endpoint.getCreatedBy(),
-                    endpoint.getCreatedAt(), endpoint.getUpdatedAt());
+                    endpoint.getCreatedAt(), endpoint.getUpdatedAt(), url != null);
         }
     }
 
@@ -90,7 +94,9 @@ public class WebhookAdminController {
         requireReader(authentication);
         boolean admin = SignedInDirectoryUser.isAdmin(authentication);
         return webhooks.list().stream()
-                .map(endpoint -> EndpointRow.of(endpoint, admin ? webhooks.url(endpoint) : WebhookSecrets.redact(webhooks.url(endpoint))))
+                .map(endpoint -> EndpointRow.of(endpoint, webhooks.tryUrl(endpoint)
+                        .map(url -> admin ? url : WebhookSecrets.redact(url))
+                        .orElse(null)))
                 .toList();
     }
 
@@ -117,7 +123,7 @@ public class WebhookAdminController {
         requireAdministrator(authentication);
         WebhookEndpoint updated = webhooks.update(id, request.name(), request.url(), format(request.format()),
                 events(request.events()), request.enabled() == null || request.enabled());
-        return EndpointRow.of(updated, webhooks.url(updated));
+        return EndpointRow.of(updated, webhooks.tryUrl(updated).orElse(null));
     }
 
     @PostMapping(PATH + "/{id}/secret")
@@ -126,7 +132,8 @@ public class WebhookAdminController {
         Webhooks.WithSecret rotated = webhooks.rotateSecret(id);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(new WithSecret(EndpointRow.of(rotated.endpoint(), webhooks.url(rotated.endpoint())), rotated.secret()));
+                .body(new WithSecret(EndpointRow.of(rotated.endpoint(), webhooks.tryUrl(rotated.endpoint()).orElse(null)),
+                        rotated.secret()));
     }
 
     @PostMapping(PATH + "/{id}/test")

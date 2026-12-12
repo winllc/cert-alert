@@ -106,12 +106,17 @@
                     actions += ' <button type="button" class="btn btn-sm webhook-test" data-id="' + esc(endpoint.id) + '">Send a test</button>'
                         + ' <button type="button" class="btn btn-sm webhook-toggle" data-id="' + esc(endpoint.id) + '">'
                         + (endpoint.enabled ? 'Disable' : 'Enable') + '</button>'
+                        + (endpoint.urlReadable ? '' : ' <button type="button" class="btn btn-sm webhook-reenter" data-id="'
+                            + esc(endpoint.id) + '">Enter the URL again</button>')
                         + ' <button type="button" class="btn btn-sm webhook-rotate" data-id="' + esc(endpoint.id) + '">New secret</button>'
                         + ' <button type="button" class="btn btn-sm btn-outline-danger webhook-delete" data-id="' + esc(endpoint.id)
                         + '" aria-label="Delete webhook ' + esc(endpoint.name) + '">Delete</button>';
                 }
                 return '<tr data-endpoint="' + esc(JSON.stringify(endpoint)) + '"><td>' + esc(endpoint.name) + '</td>'
-                    + '<td class="mono small text-break">' + esc(endpoint.url) + '</td>'
+                    + (endpoint.urlReadable
+                        ? '<td class="mono small text-break">' + esc(endpoint.url) + '</td>'
+                        // Encrypted with a key that has since been changed or taken away.
+                        : '<td class="small text-danger">Cannot be decrypted with the current key: enter the URL again</td>')
                     + '<td>' + esc(endpoint.format) + '</td>'
                     + '<td>' + endpoint.events.map(function (e) {
                         return '<span class="badge bg-blue-lt me-1 mono">' + esc(e) + '</span>';
@@ -238,6 +243,23 @@
                 data: JSON.stringify({
                     name: endpoint.name, url: endpoint.url, format: endpoint.format,
                     events: endpoint.events, enabled: !endpoint.enabled
+                })
+            }).done(loadWebhooks).fail(function (xhr) {
+                say('#webhook-message', xhr);
+            });
+        }).on('click', '.webhook-reenter', function () {
+            var endpoint = JSON.parse($(this).closest('tr').attr('data-endpoint'));
+            var url = window.prompt('The URL for ' + endpoint.name + ', as the receiver gave it:');
+            if (!url) {
+                return;
+            }
+            $.ajax({
+                url: WEBHOOKS + '/' + encodeURIComponent(endpoint.id),
+                method: 'PUT',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    name: endpoint.name, url: url, format: endpoint.format,
+                    events: endpoint.events, enabled: endpoint.enabled
                 })
             }).done(loadWebhooks).fail(function (xhr) {
                 say('#webhook-message', xhr);

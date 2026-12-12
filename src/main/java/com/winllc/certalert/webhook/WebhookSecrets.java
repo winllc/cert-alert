@@ -5,6 +5,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Optional;
 import java.util.HexFormat;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
@@ -124,6 +125,19 @@ public class WebhookSecrets {
     /** The endpoint's URL as it was given. */
     String revealUrl(WebhookEndpoint endpoint) {
         return open(endpoint.getStoredUrl(), endpoint.isUrlEncrypted(), "URL", endpoint.getId());
+    }
+
+    /**
+     * The URL, or empty where it is encrypted with a key this replica does not have: the key
+     * was changed or removed. Administration goes on regardless - listing, renaming, disabling,
+     * a new secret, deleting, and entering the URL again, which is how it is put right.
+     */
+    Optional<String> tryRevealUrl(WebhookEndpoint endpoint) {
+        try {
+            return Optional.of(revealUrl(endpoint));
+        } catch (IllegalStateException e) {
+            return Optional.empty();
+        }
     }
 
     private String open(String stored, boolean encrypted, String what, Long id) {

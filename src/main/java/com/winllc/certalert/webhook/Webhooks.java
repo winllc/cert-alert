@@ -76,23 +76,31 @@ public class Webhooks {
             Long id, String name, String url, WebhookEndpoint.Format format, Collection<WebhookEvent> events, boolean enabled) {
         WebhookEndpoint endpoint = find(id);
         String label = checkName(name);
-        String before = secrets.revealUrl(endpoint);
+        // Unreadable where the key it was encrypted with has been changed or taken away.
+        String before = secrets.tryRevealUrl(endpoint).orElse(null);
+        // With no URL given for one that cannot be read, it is left as it is - still unreadable
+        // - and the rest of the change made: the webhook can be renamed or disabled meanwhile.
+        boolean keepUnreadable = before == null && (url == null || url.isBlank());
         // The same URL keeps what it was allowed when saved; a new one is held to today's rules.
         // It is not resolved again here: a host that has since gone, or a tightened allowlist,
         // must not stop an administrator disabling or renaming the webhook, and every send
         // checks the address anyway.
-        boolean sameUrl = url != null && url.trim().equals(before);
-        URI checked = sameUrl ? savedUrl(before) : checkUrl(url);
+        boolean sameUrl = before != null && url != null && url.trim().equals(before);
+        URI checked = keepUnreadable ? null : sameUrl ? savedUrl(before) : checkUrl(url);
         Set<WebhookEvent> subscribed = checkEvents(events);
         AuditRecord record = AuditRecord.of(AuditRecord.Category.CONFIGURATION, "webhook.changed")
                 .severity(AuditRecord.Severity.NOTICE)
                 .target("webhook", String.valueOf(id), label)
-                .change("url", WebhookSecrets.redact(before), WebhookSecrets.redact(checked.toString()))
+                .change("url", redactedOrUnreadable(before),
+                        checked == null ? UNREADABLE : WebhookSecrets.redact(checked.toString()))
                 .change("events", WebhookEvent.format(endpoint.getEvents()), WebhookEvent.format(subscribed))
                 .change("enabled", endpoint.isEnabled(), enabled);
-        endpoint.update(label, secrets.storeUrl(checked.toString()), format == null ? endpoint.getFormat() : format, subscribed, enabled,
+        WebhookSecrets.Stored stored = checked == null
+                ? new WebhookSecrets.Stored(endpoint.getStoredUrl(), endpoint.isUrlEncrypted())
+                : secrets.storeUrl(checked.toString());
+        endpoint.update(label, stored, format == null ? endpoint.getFormat() : format, subscribed, enabled,
                 Instant.now(clock));
-        if (!sameUrl) {
+        if (!sameUrl && !keepUnreadable) {
             endpoint.urlChanged();
         }
         audit.record(record);
@@ -115,12 +123,22 @@ public class Webhooks {
     @Transactional
     public void delete(Long id) {
         WebhookEndpoint endpoint = find(id);
+        // Read before it goes, and whether or not it can be: a webhook whose URL the key no
+        // longer opens is one an administrator may well want rid of.
+        String url = redactedOrUnreadable(secrets.tryRevealUrl(endpoint).orElse(null));
         endpoints.delete(endpoint);
         audit.record(AuditRecord.of(AuditRecord.Category.CONFIGURATION, "webhook.deleted")
                 .severity(AuditRecord.Severity.NOTICE)
                 .target("webhook", String.valueOf(id), endpoint.getName())
-                .detail("url", WebhookSecrets.redact(secrets.revealUrl(endpoint))));
+                .detail("url", url));
         notifications.endpointsChanged();
+    }
+
+    /** What the audit trail records for a URL that cannot be decrypted with the key in use. */
+    static final String UNREADABLE = "(cannot be decrypted with the current key)";
+
+    private static String redactedOrUnreadable(String url) {
+        return url == null ? UNREADABLE : WebhookSecrets.redact(url);
     }
 
     @Transactional(readOnly = true)
@@ -131,6 +149,11 @@ public class Webhooks {
     /** The endpoint's URL as it was given: for an administrator, and for sending. */
     public String url(WebhookEndpoint endpoint) {
         return secrets.revealUrl(endpoint);
+    }
+
+    /** The URL, or empty where the key in use cannot decrypt it. */
+    public java.util.Optional<String> tryUrl(WebhookEndpoint endpoint) {
+        return secrets.tryRevealUrl(endpoint);
     }
 
     @Transactional(readOnly = true)

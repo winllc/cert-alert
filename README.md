@@ -3587,7 +3587,9 @@ kept across upgrades by `lookup`; not under Argo CD or `helm template`, which ca
 give the key yourself there). An upgraded installation without a key keeps storing them
 unencrypted, with the warning, until one is set. URLs and secrets saved before the key was set are encrypted at the next start (once, under the
 job lock, safe with several replicas). Changing the key makes the stored secrets unreadable:
-press "New secret" and save the URL again on each webhook afterwards. **Give every replica the
+the Webhooks list then says so on each webhook it affects, which can still be renamed,
+disabled or deleted; press "Enter the URL again" and "New secret" on each (or `PUT` it with its
+`url`, and `POST .../secret`). **Give every replica the
 same key.** A replica started without one leaves deliveries to encrypted webhooks for a replica
 that has it (not claimed, no attempt counted) and logs a warning each pass naming those webhooks.
 
