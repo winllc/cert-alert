@@ -124,6 +124,22 @@ public interface PqcReportRepository extends DataTablesRepository<CachedCertific
             """)
     List<Profile> projectMemberProfiles();
 
+    /** One project's servers' certificates: {@link #projectServerProfiles()} for that project alone. */
+    @Query("select p.id as id, p.name as name, " + PROFILE + """
+            from Project p join p.servers s join s.certificates c
+            where p.id = :projectId
+            group by p.id, p.name
+            """)
+    List<Profile> projectServerProfile(@Param("projectId") Long projectId);
+
+    /** One project's members' certificates. */
+    @Query("select p.id as id, p.name as name, " + PROFILE + """
+            from Project p join p.members u join u.certificates c
+            where p.id = :projectId
+            group by p.id, p.name
+            """)
+    List<Profile> projectMemberProfile(@Param("projectId") Long projectId);
+
     @Query("select 0L as id, s.dutyOrganization as name, " + PROFILE + """
             from CachedCertificate c join c.server s
             group by s.dutyOrganization

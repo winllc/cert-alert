@@ -154,18 +154,39 @@ public class AuditController {
                 AuditEventRow::from));
     }
 
-    /** How much trail there is, and how much of it is recent. Administrators only. */
+    /** The summary last worked out, and when (System.nanoTime). */
+    private record KeptSummary(AuditSummary summary, long at) {}
+
+    private volatile KeptSummary keptSummary;
+
+    /**
+     * How much trail there is, and how much of it is recent. Administrators only. Worked out at
+     * most once per {@code cert-alert.api.table-total-kept-for} (a minute) for everybody - six
+     * aggregates, two of them over the whole trail, asked by every load of the administration
+     * page (AUD-6) - so its figures can trail the newest events by that long.
+     */
     @GetMapping("/audit/summary")
     public AuditSummary summary(Authentication authentication) {
         requireAdministrator(authentication);
+        Duration keptFor = apiProperties.getTableTotalKeptFor();
+        boolean keeping = keptFor != null && keptFor.isPositive();
+        long nanos = System.nanoTime();
+        KeptSummary kept = keptSummary;
+        if (keeping && kept != null && nanos - kept.at() < keptFor.toNanos()) {
+            return kept.summary();
+        }
         Instant now = Instant.now(clock);
-        return new AuditSummary(
+        AuditSummary fresh = new AuditSummary(
                 auditRepository.count(),
                 auditRepository.countByOccurredAtAfter(now.minus(Duration.ofDays(1))),
                 auditRepository.countByOccurredAtAfter(now.minus(Duration.ofDays(7))),
                 auditRepository.countDistinctActors(),
                 auditRepository.earliest(),
                 auditRepository.latest());
+        if (keeping) {
+            keptSummary = new KeptSummary(fresh, nanos);
+        }
+        return fresh;
     }
 
     private void requireAdministrator(Authentication authentication) {

@@ -40,7 +40,8 @@
                             <label class="visually-hidden" for="f-q">Search the events</label>
                             <input type="search" id="f-q" name="q" form="audit-filters" data-chip="false"
                                    class="form-control form-control-sm filter-search"
-                                   placeholder="Anything in the event's JSON">
+                                   placeholder="Anything in the event's JSON, from the From date"
+                                   aria-describedby="f-q-help">
                             <button type="button" class="btn btn-sm" id="filters-toggle" data-bs-toggle="collapse"
                                     data-bs-target="#filter-panel" aria-expanded="false" aria-controls="filter-panel">
                                 <svg class="icon me-1" aria-hidden="true"><use href="#icon-filter"></use></svg>Filters
@@ -48,6 +49,8 @@
                             </button>
                             <div id="applied-filters" class="filter-chips" role="group" aria-label="Filters applied"></div>
                         </div>
+                        <div class="form-hint" id="f-q-help" th:text="|A search reads every event from the From date (a month back unless you set one), for at most ${textWindowDays} days.|">
+                            A search reads every event from the From date, for at most 92 days.</div>
                         <div class="collapse" id="filter-panel">
                         <form id="audit-filters" class="row g-2 align-items-end filter-panel" autocomplete="off">
                             <div class="col-6 col-md-2">

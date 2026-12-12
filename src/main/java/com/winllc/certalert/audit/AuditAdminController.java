@@ -101,10 +101,14 @@ public class AuditAdminController {
         model.addAttribute("severities", Arrays.stream(AuditRecord.Severity.values()).map(AuditRecord.Severity::id).toList());
         model.addAttribute("retention", retention.describe());
         model.addAttribute("maxExport", MAX_EXPORT);
+        model.addAttribute("textWindowDays", TEXT_SEARCH_WINDOW_DAYS);
         return "audit";
     }
 
     // --- the log -----------------------------------------------------------------------
+
+    /** The longest window a text search may read, in days: the longest quarter. */
+    public static final int TEXT_SEARCH_WINDOW_DAYS = 92;
 
     /** One row of the log. */
     public record Row(
@@ -122,15 +126,30 @@ public class AuditAdminController {
             String targetName,
             String sourceIp) {}
 
+    /**
+     * A page of the log, newest first. {@code before}, the seq the previous page ended on, reads
+     * the next page by seq's index instead of skipping every row ahead of it; {@code page} then
+     * only numbers it. The total is counted once a minute per filter rather than with every page
+     * (AUD-6): it can trail the events appended since by that long, and is never less than the
+     * rows shown so far. {@code last} says whether there is anything after this page.
+     */
     @GetMapping("/api/v1/admin/audit/events")
     @ResponseBody
     public PageResponse<Row> events(
             Filter filter,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "25") int size,
+            @RequestParam(required = false) Long before,
             Authentication authentication) {
         requireAuditReader(authentication);
-        return PageResponse.of(store.search(filter.toQuery(), page, size), this::row);
+        AuditQuery query = filter.toQuery(clock);
+        org.springframework.data.domain.Slice<AuditEvent> slice = store.search(query, page, size, before);
+        long shown = (long) Math.max(page, 0) * slice.getSize() + slice.getNumberOfElements();
+        long total = Math.max(store.count(query), slice.hasNext() ? shown + 1 : shown);
+        int totalPages = (int) Math.min(Integer.MAX_VALUE, (total + slice.getSize() - 1) / slice.getSize());
+        return new PageResponse<>(
+                slice.getContent().stream().map(this::row).toList(),
+                Math.max(page, 0), slice.getSize(), total, totalPages, page <= 0, !slice.hasNext());
     }
 
     /** One event in full: every field, the formatted JSON, seq and hash. */
@@ -169,7 +188,7 @@ public class AuditAdminController {
             HttpServletResponse response) throws IOException {
         requireAuditReader(authentication);
         boolean csv = !"ndjson".equalsIgnoreCase(format);
-        AuditQuery query = filter.toQuery();
+        AuditQuery query = filter.toQuery(clock);
         // What is there now: the export's own record, and whatever is appended while it streams, is not in it.
         long upTo = store.headSeq();
         long matching = repository.count(query.toSpecification()
@@ -409,7 +428,25 @@ public class AuditAdminController {
             String sourceIp,
             String q) {
 
-        AuditQuery toQuery() {
+        /**
+         * The filter as a query. A text search reads every event in its window, so it needs a
+         * window of at most {@link AuditAdminController#TEXT_SEARCH_WINDOW_DAYS} days: a from
+         * date, and a to date (or today) no further on than that (AUD-6).
+         *
+         * @throws IllegalArgumentException for a text search without such a window (a 400)
+         */
+        AuditQuery toQuery(Clock clock) {
+            if (q != null && !q.isBlank()) {
+                if (from == null) {
+                    throw new IllegalArgumentException("A text search needs a From date: it reads every event from then on,"
+                            + " for at most " + TEXT_SEARCH_WINDOW_DAYS + " days");
+                }
+                LocalDate until = to == null ? LocalDate.now(clock.withZone(ZoneOffset.UTC)) : to;
+                if (from.plusDays(TEXT_SEARCH_WINDOW_DAYS).isBefore(until)) {
+                    throw new IllegalArgumentException("A text search reads every event in its window, so it covers at most "
+                            + TEXT_SEARCH_WINDOW_DAYS + " days: move From or To closer together");
+                }
+            }
             return new AuditQuery(
                     from == null ? null : from.atStartOfDay(ZoneOffset.UTC).toInstant(),
                     to == null ? null : to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant(),

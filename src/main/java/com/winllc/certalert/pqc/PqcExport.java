@@ -169,13 +169,18 @@ public class PqcExport {
         return written;
     }
 
-    /** Writes the entity-level summary, and says how many rows. */
-    public long writeEntities(CertificateExport.Format format, String by, OutputStream out) throws IOException {
+    /**
+     * Writes the entity-level summary, at most {@code limit} rows (the export cap), and says how
+     * many. The rows come from {@link #entitiesFor(int)}, read before the response starts so
+     * whether any were left out can go in its headers.
+     */
+    public long writeEntities(CertificateExport.Format format, String by, List<PqcReportService.EntityRow> rows,
+            OutputStream out) throws IOException {
         Map<String, String> about = about(by, policies.current());
         TableWriter writer = writer(format, out, about);
         writer.header(ENTITY_COLUMNS);
         long written = 0;
-        for (PqcReportService.EntityRow row : reports.allEntities()) {
+        for (PqcReportService.EntityRow row : rows) {
             writer.row(Arrays.asList(
                     TableWriter.text(row.type()),
                     TableWriter.text(row.name()),
@@ -297,13 +302,29 @@ public class PqcExport {
         }
     }
 
-    /** Every entity of every kind, worst first within each, as the entity export has them. */
+    /**
+     * The entities the entity export lists, every kind, worst first within each, at most
+     * {@code limit} in all (PQX-5: never every server and person at once, unbounded).
+     */
+    public PqcReportService.Listed entitiesFor(int limit) {
+        return reports.entitiesUpTo(limit, limit);
+    }
+
+    /** How many of each kind of entity the PDF report lists; the entity export has the rest. */
+    public static final int REPORT_ENTITIES_PER_KIND = 50;
+
+    /** The worst of each kind of entity, as the entity export has them, at most {@value #REPORT_ENTITIES_PER_KIND} a kind. */
     private void entities(PdfReportWriter pdf) throws IOException {
         pdf.heading("Entities, worst first");
-        List<PqcReportService.EntityRow> rows = reports.allEntities();
+        PqcReportService.Listed listed = reports.entitiesUpTo(
+                REPORT_ENTITIES_PER_KIND * PqcReportService.KINDS.size(), REPORT_ENTITIES_PER_KIND);
+        List<PqcReportService.EntityRow> rows = listed.rows();
         if (rows.isEmpty()) {
             pdf.paragraph("No server, person, project or organisation holds a certificate.");
             return;
+        }
+        if (listed.truncated()) {
+            pdf.note("The worst " + REPORT_ENTITIES_PER_KIND + " of each kind. The entity export lists every one.");
         }
         pdf.startTable(REPORT_ENTITY_LAYOUT);
         for (PqcReportService.EntityRow row : rows) {

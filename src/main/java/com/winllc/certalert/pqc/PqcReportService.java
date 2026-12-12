@@ -459,49 +459,75 @@ certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationPr
         return entities;
     }
 
-    /** Every entity of every kind, worst first within each kind, for the entity-level export. */
+    /** The kinds of entity, in the order the listings and exports give them. */
+    public static final List<String> KINDS = List.of("server", "person", "project", "organization", "sub-organization");
+
+    /**
+     * One page of one kind of entity, worst first: the {@code page}th {@code size} of them (PQX-5).
+     * Servers and people are paged by the database; projects and organisations - each the sum
+     * of a server profile and a people profile, and far fewer - are added up and then paged.
+     * Projects answer nothing where projects are not licensed.
+     *
+     * @param kind one of {@link #KINDS}
+     * @throws IllegalArgumentException for any other kind
+     */
     @Transactional(readOnly = true)
-    public List<EntityRow> allEntities() {
-        return allEntities(null);
+    public List<EntityRow> entities(String kind, int page, int size) {
+        int bounded = Math.max(1, size);
+        PageRequest request = PageRequest.of(com.winllc.certalert.web.PageLimits.readable(page, bounded), bounded);
+        return switch (kind) {
+            case "server" -> certificates.serverProfiles(request).stream()
+                    .map(p -> row("server", p, "/servers/" + p.getId(), "serverId=" + p.getId())).toList();
+            case "person" -> certificates.userProfiles(request).stream()
+                    .map(p -> row("person", p, "/users/" + p.getId(), "userId=" + p.getId())).toList();
+            case "project" -> !licensing.shows("projects") ? List.of() : pageOf(combine(
+                    certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
+                    p -> String.valueOf(p.getId()), p -> row("project", p, "/projects/" + p.getId(), "projectId=" + p.getId())),
+                    request);
+            case "organization" -> pageOf(combine(
+                    certificates.serverOrganizationProfiles(), certificates.userOrganizationProfiles(),
+                    p -> p.getName() == null ? "" : p.getName(), p -> row("organization", p, null, null)), request);
+            case "sub-organization" -> pageOf(combine(
+                    certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationProfiles(),
+                    p -> p.getName() == null ? "" : p.getName(), p -> row("sub-organization", p, null, null)), request);
+            default -> throw new IllegalArgumentException(
+                    "No such kind of entity: " + kind + "; one of " + String.join(", ", KINDS));
+        };
     }
 
     /**
-     * Every entity of one kind, worst first; every kind where {@code type} is null. Only the
-     * queries for the kind asked for are run - every server or every person with certificates
-     * is a large answer to work out only to throw away.
-     *
-     * @param type server, person, project, organization or sub-organization
+     * Every kind's entities, worst first within each kind, in {@link #KINDS} order, at most
+     * {@code limit} in all; {@code truncated} where there were more. What the entity export and
+     * the PDF report list, read no further than they will write.
      */
     @Transactional(readOnly = true)
-    public List<EntityRow> allEntities(String type) {
+    public Listed entitiesUpTo(int limit, int perKind) {
         List<EntityRow> rows = new ArrayList<>();
-        PageRequest all = PageRequest.of(0, Integer.MAX_VALUE);
-        if (wanted(type, "server")) {
-            certificates.serverProfiles(all).forEach(p -> rows.add(row("server", p, "/servers/" + p.getId(), "serverId=" + p.getId())));
+        boolean truncated = false;
+        for (String kind : KINDS) {
+            int room = Math.min(perKind, limit - rows.size());
+            if (room <= 0) {
+                truncated = truncated || !entities(kind, 0, 1).isEmpty();
+                continue;
+            }
+            // One more than there is room for, to know whether anything was left out.
+            List<EntityRow> some = entities(kind, 0, room + 1);
+            truncated = truncated || some.size() > room;
+            rows.addAll(some.size() > room ? some.subList(0, room) : some);
         }
-        if (wanted(type, "person")) {
-            certificates.userProfiles(all).forEach(p -> rows.add(row("person", p, "/users/" + p.getId(), "userId=" + p.getId())));
-        }
-        if (wanted(type, "project") && licensing.shows("projects")) {
-            rows.addAll(combine(certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
-                    p -> String.valueOf(p.getId()), p -> row("project", p, "/projects/" + p.getId(), "projectId=" + p.getId()))
-                    .stream().sorted(WORST_FIRST).toList());
-        }
-        if (wanted(type, "organization")) {
-            rows.addAll(combine(certificates.serverOrganizationProfiles(), certificates.userOrganizationProfiles(),
-                    p -> p.getName() == null ? "" : p.getName(), p -> row("organization", p, null, null))
-                    .stream().sorted(WORST_FIRST).toList());
-        }
-        if (wanted(type, "sub-organization")) {
-            rows.addAll(combine(certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationProfiles(),
-                    p -> p.getName() == null ? "" : p.getName(), p -> row("sub-organization", p, null, null))
-                    .stream().sorted(WORST_FIRST).toList());
-        }
-        return rows;
+        return new Listed(List.copyOf(rows), truncated);
     }
 
-    private static boolean wanted(String type, String kind) {
-        return type == null || type.equals(kind);
+    /** Entities as listed, and whether any were left out. */
+    public record Listed(List<EntityRow> rows, boolean truncated) {}
+
+    private static List<EntityRow> pageOf(List<EntityRow> rows, PageRequest request) {
+        List<EntityRow> sorted = rows.stream().sorted(WORST_FIRST).toList();
+        long from = request.getOffset();
+        if (from >= sorted.size()) {
+            return List.of();
+        }
+        return sorted.subList((int) from, (int) Math.min(sorted.size(), from + request.getPageSize()));
     }
 
     private static final Comparator<EntityRow> WORST_FIRST = Comparator
@@ -589,10 +615,11 @@ certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationPr
     /** A project: its servers' certificates and its members', and its servers' latest endpoint tests. */
     @Transactional(readOnly = true)
     public Section project(Long projectId) {
+        // This project's profiles only, grouped in the database (PQX-8): not every project's,
+        // added up and then all but one thrown away.
         List<EntityRow> profile = combine(
-certificates.projectServerProfiles(), certificates.projectMemberProfiles(),
-                p -> String.valueOf(p.getId()), p -> row("project", p, null, null))
-                .stream().filter(row -> projectId.equals(row.id())).toList();
+                certificates.projectServerProfile(projectId), certificates.projectMemberProfile(projectId),
+                p -> String.valueOf(p.getId()), p -> row("project", p, null, null));
         Map<String, Long> byReadiness = emptyReadinessMap();
         long total = 0;
         if (!profile.isEmpty()) {

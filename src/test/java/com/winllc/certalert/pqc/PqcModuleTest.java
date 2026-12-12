@@ -265,6 +265,42 @@ class PqcModuleTest {
                 .andExpect(jsonPath("$[?(@.type == 'organization')]").isNotEmpty());
     }
 
+    /**
+     * PQX-5: the entities come a page at a time, and a full page names the next in a Link header;
+     * the entity export stops at the export cap and says so.
+     */
+    @Test
+    void theEntitiesComeAPageAtATime(@Autowired com.winllc.certalert.export.ExportProperties exports) throws Exception {
+        mockMvc.perform(get("/api/v1/pqc/entities").param("type", "server").param("size", "2")
+                        .with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].name").value("weak01"))
+                .andExpect(header().string("Link", org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("page=1"), org.hamcrest.Matchers.containsString("size=2"),
+                        org.hamcrest.Matchers.endsWith("; rel=\"next\""))));
+        mockMvc.perform(get("/api/v1/pqc/entities").param("type", "server").param("size", "2").param("page", "1")
+                        .with(user("reader").roles("USER")))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(header().doesNotExist("Link"));
+        mockMvc.perform(get("/api/v1/pqc/entities").param("type", "planet").with(user("reader").roles("USER")))
+                .andExpect(status().isBadRequest());
+
+        int before = exports.getMaxRows();
+        exports.setMaxRows(2);
+        try {
+            String csv = mockMvc.perform(post("/api/v1/pqc/export/entities").param("format", "csv")
+                            .with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("X-CertAlert-Truncated", "true"))
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(csv.lines().filter(line -> line.startsWith("server,"))).hasSize(2);
+            assertThat(csv.lines().filter(line -> line.startsWith("person,") || line.startsWith("organization,"))).isEmpty();
+        } finally {
+            exports.setMaxRows(before);
+        }
+    }
+
     @Test
     void theInventoryFiltersByClassAndDueDate() throws Exception {
         mockMvc.perform(get("/api/v1/certificates").param("pqc", "QUANTUM_SAFE").with(user("reader").roles("USER")))

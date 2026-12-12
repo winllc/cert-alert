@@ -75,11 +75,20 @@ public class PqcExportController {
             Authentication authentication,
             HttpServletResponse response) throws IOException {
         CertificateExport.Format chosen = CertificateExport.Format.of(format);
+        // Capped as the inventory export is (PQX-5), and read before the response starts so a
+        // cut can be said in its headers.
+        com.winllc.certalert.pqc.PqcReportService.Listed listed =
+                export.entitiesFor((int) Math.min(Integer.MAX_VALUE, Math.max(properties.getMaxRows(), 0)));
         audit.record(AuditRecord.of(AuditRecord.Category.DATA, "inventory.exported")
                 .detail("report", "post-quantum entity summary")
-                .detail("format", chosen.extension()));
+                .detail("format", chosen.extension())
+                .detail("count", listed.rows().size())
+                .detail("truncated", listed.truncated()));
         start(response, chosen, export.fileName("entities", chosen));
-        export.writeEntities(chosen, AuditContext.actorOf(authentication).id(), response.getOutputStream());
+        if (listed.truncated()) {
+            response.setHeader("X-CertAlert-Truncated", "true");
+        }
+        export.writeEntities(chosen, AuditContext.actorOf(authentication).id(), listed.rows(), response.getOutputStream());
         response.flushBuffer();
     }
 

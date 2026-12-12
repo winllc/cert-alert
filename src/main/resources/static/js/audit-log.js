@@ -13,7 +13,18 @@
     var API = '/api/v1/admin/audit';
     var PAGE_SIZE = 25;
     var page = 0;
-    var totalPages = 0;
+    var lastPage = true;
+    // The seq each page starts below, so the next page is read by seq's index rather than by
+    // skipping every event ahead of it (AUD-6). pageStarts[0] is the newest end: nothing.
+    var pageStarts = [null];
+    // A text search reads every event in its window, so the server wants one (a From date, at
+    // most 92 days before To): a From date this many days back is filled in when there is none.
+    var TEXT_DEFAULT_DAYS = 30;
+
+    function firstPage() {
+        page = 0;
+        pageStarts = [null];
+    }
 
     var SEVERITY_BADGE = {
         info: 'bg-secondary-lt',
@@ -72,9 +83,15 @@
         var params = filterQuery();
         params.set('page', page);
         params.set('size', PAGE_SIZE);
+        if (pageStarts[page] != null) {
+            params.set('before', pageStarts[page]);
+        }
         $.getJSON(API + '/events?' + params.toString())
             .done(function (result) {
-                totalPages = result.totalPages;
+                lastPage = result.last;
+                if (!result.last && result.content.length) {
+                    pageStarts[page + 1] = result.content[result.content.length - 1].seq;
+                }
                 var rows = result.content.map(function (row) {
                     return '<tr class="audit-row" data-seq="' + esc(row.seq) + '" style="cursor:pointer">'
                         + '<td class="mono audit-when">' + when(row.time) + '</td>'
@@ -96,10 +113,17 @@
                     + result.totalElements.toLocaleString());
                 // Said to assistive technology as well as shown: a grey link is still a link.
                 $('#audit-prev').attr('aria-disabled', String(page === 0)).parent().toggleClass('disabled', page === 0);
-                $('#audit-next').attr('aria-disabled', String(page + 1 >= totalPages))
-                    .parent().toggleClass('disabled', page + 1 >= totalPages);
+                $('#audit-next').attr('aria-disabled', String(lastPage))
+                    .parent().toggleClass('disabled', lastPage);
             })
             .fail(function (xhr) {
+                if (xhr.status === 400) {
+                    var problem = xhr.responseJSON || {};
+                    $('#audit-log tbody').html('<tr><td colspan="7" class="text-danger">'
+                        + esc(problem.detail || problem.message || 'The filter could not be used') + '</td></tr>');
+                    $('#audit-page-info').text('');
+                    return;
+                }
                 CertAlert.handleUnauthorized(xhr);
             });
     }
@@ -257,12 +281,12 @@
         });
         $('#audit-filters').on('submit', function (event) {
             event.preventDefault();
-            page = 0;
+            firstPage();
             chips.render();
             load();
         }).on('reset', function () {
             window.setTimeout(function () {
-                page = 0;
+                firstPage();
                 chips.render();
                 load();
             }, 0);
@@ -271,7 +295,13 @@
         $('#f-q').on('input', function () {
             window.clearTimeout(searchTimer);
             searchTimer = window.setTimeout(function () {
-                page = 0;
+                var from = document.getElementById('f-from');
+                if (document.getElementById('f-q').value.trim() !== '' && from && !from.value) {
+                    var since = new Date(Date.now() - TEXT_DEFAULT_DAYS * 86400000);
+                    from.value = since.toISOString().slice(0, 10);
+                    chips.render();
+                }
+                firstPage();
                 load();
             }, 400);
         });
@@ -284,7 +314,7 @@
         });
         $('#audit-next').on('click', function (event) {
             event.preventDefault();
-            if (page + 1 < totalPages) {
+            if (!lastPage) {
                 page++;
                 load();
             }

@@ -575,7 +575,11 @@ paths:
     get:
       tags: [Post-quantum]
       operationId: pqcEntities
-      summary: Every entity's certificates by post-quantum class, worst first
+      summary: Entities' certificates by post-quantum class, worst first, a page at a time
+      description: |
+        A JSON array: the `page`th `size` of the kind named by `type`, worst first, or that page
+        of each kind where `type` is absent. `size` is at most `cert-alert.api.max-page-size`.
+        Where a kind may have more, a `Link` header names the next page (`rel="next"`).
       x-required-scope: certificates:read
       security:
         - apiToken: [certificates:read]
@@ -583,6 +587,8 @@ paths:
         - name: type
           in: query
           schema: { type: string, enum: [server, person, project, organization, sub-organization] }
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
       responses:
         "200": { $ref: "#/components/responses/Json" }
 
@@ -1295,9 +1301,22 @@ paths:
       tags: [Administration]
       operationId: listAuditEvents
       summary: Audit events, filtered and paged
+      description: |
+        Newest first. `before` (the `seq` the previous page ended on) reads the next page by
+        `seq` rather than by skipping the rows ahead of it. `totalElements` is counted at most
+        once a minute per filter (`cert-alert.api.table-total-kept-for`); `last` says whether
+        anything follows. A text search (`q`) needs `from`, at most 92 days before `to` (or
+        today), and is otherwise answered 400.
       x-required-scope: admin
       security:
         - apiToken: [admin]
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - { name: before, in: query, schema: { type: integer, format: int64 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
       responses:
         "200": { $ref: "#/components/responses/Json" }
   /api/v1/admin/audit/events/{seq}:

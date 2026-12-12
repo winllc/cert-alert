@@ -188,6 +188,38 @@ class AllowedBaseDnServiceTest {
         assertThat(service.outside()).isEqualTo(new AllowedBaseDnService.Outside(2, 1));
     }
 
+    /**
+     * NOTIFY-11: the counts read every cached entry, and anybody opening the notifications page
+     * asks for them, so they are kept for a minute - but against the list they were counted for:
+     * a change to the list counts again at once.
+     */
+    @Test
+    void theCountsAreKeptAgainstTheListTheyWereCountedFor(
+            @Autowired com.winllc.certalert.audit.AuditLog auditLog,
+            @Autowired jakarta.persistence.EntityManager entityManager) {
+        notifications.deleteAll();
+        projects.deleteAll();
+        servers.deleteAll();
+        users.deleteAll();
+        server("cn=web01,ou=servers,dc=example,dc=com");
+        server("cn=x,ou=OtherServers,dc=example,dc=com");
+        person("uid=a,ou=people,dc=example,dc=com");
+        com.winllc.certalert.api.ApiProperties api = new com.winllc.certalert.api.ApiProperties();
+        api.setTableTotalKeptFor(java.time.Duration.ofMinutes(1));
+        AllowedBaseDnService keeping = new AllowedBaseDnService(repository, auditLog, java.time.Clock.systemUTC(), api);
+        org.springframework.test.util.ReflectionTestUtils.setField(keeping, "entityManager", entityManager);
+
+        assertThat(keeping.outside()).isEqualTo(new AllowedBaseDnService.Outside(2, 1));
+        server("cn=z,ou=elsewhere,dc=example,dc=com");
+        assertThat(keeping.outside()).as("kept for the minute").isEqualTo(new AllowedBaseDnService.Outside(2, 1));
+
+        // Only people now: every server is outside, z among them, and nobody is.
+        service.add("ou=people,dc=example,dc=com", "alice");
+        assertThat(keeping.outside()).as("the list changed, so counted again")
+                .isEqualTo(new AllowedBaseDnService.Outside(3, 0));
+        assertThat(service.outside()).as("not kept where the setting is zero").isEqualTo(keeping.outside());
+    }
+
     private StoredEvent only(String action) {
         List<StoredEvent> matching = audit.after(head, 100).stream().filter(e -> action.equals(e.action())).toList();
         assertThat(matching).hasSize(1);

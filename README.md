@@ -3296,7 +3296,7 @@ endpoint probe has no schedule, so neither does this.
 |---|---|---|---|
 | `GET` | `/api/v1/pqc/summary` | `certificates:read` | The whole report: counts by class, by key, by signature, milestones, trend, worst entities, endpoint tests, the policy |
 | `GET` | `/api/v1/pqc/policy` | `certificates:read` | The policy in force, every value with its source, checked date and status |
-| `GET` | `/api/v1/pqc/entities?type=server\|person\|project\|organization\|sub-organization` | `certificates:read` | Every entity's counts by class |
+| `GET` | `/api/v1/pqc/entities?type=server\|person\|project\|organization\|sub-organization&page=0&size=100` | `certificates:read` | Entities' counts by class, worst first, a page of each kind at a time; a `Link: <...>; rel="next"` header names the next page while there is one |
 | `GET` | `/api/v1/pqc/servers/{id}` | `certificates:read` | One server's certificates and tests |
 | `GET` | `/api/v1/pqc/people/{id}` | `people:read` | One person's certificates |
 | `GET` | `/api/v1/pqc/endpoint-tests`, `/api/v1/servers/{id}/pqc-tests` | `certificates:read` | TLS test results |
@@ -4057,7 +4057,11 @@ read-only included, since the audit trail is not a licensed feature:
 
 - the log, newest first and paged on the server, filtered by time, category, action,
   outcome, severity, actor, target, source IP and free text over the JSON; a row opens the
-  event in full, with its formatted JSON, seq and hash;
+  event in full, with its formatted JSON, seq and hash. The free text reads every event in its
+  window, so it needs a From date and covers at most 92 days (typing in it fills From with 30
+  days ago); Next reads below the last seq shown rather than counting past the pages before, and
+  the total and the header figures are worked out at most once a minute
+  (`cert-alert.api.table-total-kept-for`);
 - **Export** of the current filter (up to 100,000 events) as CSV or NDJSON, itself recorded
   as `audit.exported`;
 - **Verify integrity**, which recomputes the chain and reports intact, broken at seq N, or the
@@ -4290,6 +4294,22 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### The audit log's text search has a window; post-quantum entities come a page at a time
+
+- **The audit log's free-text search needs a From date and covers at most 92 days**, on the
+  page, the events API and the export alike; a search without one, or over a longer window, is
+  answered 400 with the reason. The page fills From with 30 days ago as you type. Searching every
+  event's JSON for all time read the whole log on each keystroke.
+- **The audit log's Next page reads below the last seq shown** (`before=<seq>` on
+  `/api/v1/admin/audit/events`), and its total, like the page's header figures, is worked out
+  at most once a minute (`cert-alert.api.table-total-kept-for`, as for the other tables).
+  "Actors" now counts distinct actor ids; events from before actor ids were recorded have none.
+- **`/api/v1/pqc/entities` returns a page of each kind**, 100 by default (`page`, `size` up to
+  `cert-alert.api.max-page-size`), still as one array, with a `Link: <...>; rel="next"` header
+  while any kind has more. A client that read every entity in one call follows the `Link`
+  header. The entity export stops at `cert-alert.export.max-rows`, saying so in
+  `X-CertAlert-Truncated`, and the PDF report lists the worst 50 of each kind.
 
 ### Scripts and stylesheets are kept by address and sent gzipped
 
