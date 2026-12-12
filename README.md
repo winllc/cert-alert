@@ -4140,7 +4140,10 @@ startup, oldest first, keeping their times, with `details.migrated=true`. Each e
 written in the transaction that caused it, so a change and its record commit together; if
 the record cannot be written, a security change fails rather than happening unaudited.
 Writers are serialised by a row lock on the single `audit_chain_head` row, taken just before
-commit, which holds across instances sharing one database. Nothing in the application
+commit, after the transaction's own changes are written, which holds across instances sharing
+one database. A writer that has waited ten seconds for it gives up, and its transaction fails,
+rather than waiting on behind whatever holds it (on H2, the database's own `LOCK_TIMEOUT`, two
+seconds by default, applies instead). Nothing in the application
 updates or deletes an event except retention pruning.
 
 ### The audit log page

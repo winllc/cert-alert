@@ -11,12 +11,14 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import java.net.InetAddress;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,13 +39,14 @@ import org.springframework.transaction.support.TransactionTemplate;
  * transaction it gets one of its own. The events are held until the transaction is about to
  * commit and written then, in one go.
  *
- * <p><b>Serialised by a row lock.</b> At that moment the writer locks the single
- * {@code audit_chain_head} row ({@code SELECT ... FOR UPDATE}), numbers its events from the
- * head's seq, chains each to the previous hash, inserts them and moves the head - and the
- * commit releases the lock. Holding it only from just before the commit keeps it short,
- * whatever the transaction did first; and because it is a database lock, two instances
- * sharing one database cannot interleave either. Seq is therefore gapless and in commit
- * order, and the chain never forks.
+ * <p><b>Serialised by a row lock.</b> At that moment the writer flushes the transaction's own
+ * changes, then locks the single {@code audit_chain_head} row ({@code SELECT ... FOR UPDATE}),
+ * numbers its events from the head's seq, chains each to the previous hash, inserts them and
+ * moves the head - and the commit releases the lock. Holding it only from just before the
+ * commit keeps it short, whatever the transaction did first; and because it is a database
+ * lock, two instances sharing one database cannot interleave either. Seq is therefore gapless
+ * and in commit order, and the chain never forks. A writer waits for the lock for at most
+ * {@link #HEAD_LOCK_TIMEOUT}, and then fails.
  *
  * <p><b>Failure.</b> {@link #record} is for security actions - a sign-in, a role, settings, the
  * license: if the event cannot be written the transaction fails and the action with it, so
@@ -62,6 +65,15 @@ public class AuditLog {
 
     private static final int MIGRATION_CHUNK = 500;
 
+    /**
+     * How long a writer waits for the chain-head lock. Each holder has it for the moment it
+     * takes to append, so a wait this long means something is wrong, and an audited action
+     * fails with the reason rather than hanging, its connection with it.
+     */
+    static final Duration HEAD_LOCK_TIMEOUT = Duration.ofSeconds(10);
+
+    private static final String LOCK_TIMEOUT_HINT = "jakarta.persistence.lock.timeout";
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -76,6 +88,7 @@ public class AuditLog {
 
     private volatile AuditFormat.Origin origin;
     private volatile boolean historyChained;
+    private volatile Duration headLockTimeout = HEAD_LOCK_TIMEOUT;
 
     public AuditLog(
             PlatformTransactionManager transactions,
@@ -222,11 +235,12 @@ public class AuditLog {
 
     /** Appends under the chain-head lock. Runs just before the transaction commits. */
     private Written write(List<AuditRecord> events, boolean forceHistory) {
-        AuditChainHead head = entityManager.find(AuditChainHead.class, AuditChainHead.ID);
-        if (head == null) {
-            throw new IllegalStateException("The audit chain head row is missing");
-        }
-        entityManager.refresh(head, LockModeType.PESSIMISTIC_WRITE);
+        // The transaction's own changes go to the database first, taking their row locks before
+        // the head's, as every transaction then does. Flushed after the head was locked, a change
+        // to a row another transaction had already flushed waited for that transaction while
+        // holding the head, which that one in turn waited for as it committed: a deadlock (AUD-9).
+        entityManager.flush();
+        AuditChainHead head = lockHead();
 
         List<String> lines = new ArrayList<>();
         boolean chainedHistory = false;
@@ -242,6 +256,29 @@ public class AuditLog {
         }
         entityManager.flush();
         return new Written(lines, head.getLastSeq(), chainedHistory, events);
+    }
+
+    /**
+     * The chain head, locked for the rest of the transaction and read afresh. A writer waits at
+     * most {@link #HEAD_LOCK_TIMEOUT} for it and then fails, as the database reports, rather than
+     * waiting for ever behind a transaction that holds it. On PostgreSQL, whose lock waits have
+     * no limit by default, Hibernate turns the hint into {@code set local lock_timeout} around
+     * the lock statement. On H2 it ignores the hint; there the session's own
+     * {@code LOCK_TIMEOUT} (two seconds unless the URL sets another) already bounds every wait.
+     */
+    private AuditChainHead lockHead() {
+        AuditChainHead head = entityManager.find(AuditChainHead.class, AuditChainHead.ID);
+        if (head == null) {
+            throw new IllegalStateException("The audit chain head row is missing");
+        }
+        entityManager.refresh(head, LockModeType.PESSIMISTIC_WRITE,
+                Map.of(LOCK_TIMEOUT_HINT, headLockTimeout.toMillis()));
+        return head;
+    }
+
+    /** How long a writer waits for the chain head: a test's. */
+    void headLockTimeout(Duration timeout) {
+        this.headLockTimeout = timeout;
     }
 
     private String append(AuditChainHead head, AuditRecord event, AuditEvent row, AuditFormat.Origin from) {
