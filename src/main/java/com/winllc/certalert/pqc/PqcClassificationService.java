@@ -1,5 +1,6 @@
 package com.winllc.certalert.pqc;
 
+import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.PqcReadiness;
 import java.time.Clock;
@@ -94,6 +95,13 @@ public class PqcClassificationService {
     /**
      * Classifies everything whose classification was made under another policy than today's,
      * a page per transaction, then records today's counts for the trend.
+     *
+     * <p>The policy is read again before every page. An administrator who changes it while a
+     * walk runs has their own walk refused - this one holds the lock - so this one takes the
+     * change up, from the start, since every row it has stamped so far carries the old key.
+     *
+     * @throws JobLocks.LockLostException where the walk's lock was lost: another replica may
+     *     be walking now, and two walks would stamp the same rows
      */
     public Run reclassifyStale() {
         PqcPolicy policy = policies.current();
@@ -104,9 +112,27 @@ public class PqcClassificationService {
         long cursor = 0;
         int size = Math.max(1, properties.getPageSize());
         while (true) {
+            JobLocks.ensureHeld();
+            PqcPolicy now = policies.current();
+            LocalDate day = policies.today();
+            String nowKey = now.key(day);
+            if (!nowKey.equals(key)) {
+                log.info("The post-quantum policy changed to {} during the classification under {}; starting again under it",
+                        nowKey, key);
+                policy = now;
+                today = day;
+                key = nowKey;
+                cursor = 0;
+            }
             PqcClassificationPages.Page page = pages.classifyPage(policy, today, key, cursor, size, Instant.now(clock));
             if (page.examined() == 0) {
-                break;
+                // Done, unless the policy was changed on another replica and is still read
+                // here as it was (it is kept for a minute): that replica's walk was refused too.
+                policies.forget();
+                if (policies.current().key(policies.today()).equals(key)) {
+                    break;
+                }
+                continue;
             }
             examined += page.examined();
             changed += page.changed();
