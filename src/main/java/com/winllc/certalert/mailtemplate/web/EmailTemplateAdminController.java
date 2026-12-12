@@ -48,8 +48,13 @@ public class EmailTemplateAdminController {
         this.templates = templates;
     }
 
-    /** @param note why, for the history; optional */
-    public record SaveRequest(String html, String text, String note) {}
+    /**
+     * @param note why, for the history; optional
+     * @param baseVersion the template's {@code latestVersion} when it was loaded into the
+     *     editor (0 for none): where another version has been saved since, nothing is saved and
+     *     the answer is 409. Optional; left out, nothing is checked.
+     */
+    public record SaveRequest(String html, String text, String note, Integer baseVersion) {}
 
     public record TestSent(String to) {}
 
@@ -69,7 +74,8 @@ public class EmailTemplateAdminController {
         if (request == null || request.html() == null) {
             throw new IllegalArgumentException("Send the template's html, and its text where it has a plain-text half");
         }
-        return templates.save(template(id), request.html(), request.text(), request.note(), nameOf(authentication));
+        return templates.save(template(id), request.html(), request.text(), request.note(), nameOf(authentication),
+                request.baseVersion());
     }
 
     /** Back to the template directory's, or the packaged one. */
@@ -113,6 +119,13 @@ public class EmailTemplateAdminController {
         return new TestSent(templates.sendTest(template(id),
                 request == null ? new PreviewRequest(null, null, null, null, null) : request,
                 directoryUserId, nameOf(authentication)));
+    }
+
+    @ExceptionHandler(EmailTemplateService.StaleVersionException.class)
+    public ResponseEntity<ProblemDetail> stale(EmailTemplateService.StaleVersionException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+        problem.setTitle("Saved since you loaded it");
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
     }
 
     @ExceptionHandler(TemplateRejectedException.class)

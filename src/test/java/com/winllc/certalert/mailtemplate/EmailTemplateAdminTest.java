@@ -1,6 +1,9 @@
 package com.winllc.certalert.mailtemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
@@ -77,6 +80,13 @@ class EmailTemplateAdminTest {
 
     @Autowired
     private ObjectMapper json;
+
+    @Autowired
+    private EmailTemplateService templates;
+
+    /** Real, except in the case that needs an audit write that fails. */
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    private com.winllc.certalert.audit.AuditLog auditLog;
 
     private MockMvc mockMvc;
     private DirectoryUser olive;
@@ -353,6 +363,60 @@ class EmailTemplateAdminTest {
         // In the Administration menu, for both.
         mockMvc.perform(get("/admin").with(AUDITOR))
                 .andExpect(content().string(containsString("href=\"/admin/email-templates\"")));
+    }
+
+    /**
+     * Two replicas: another saved an edit, and this one's snapshot of the templates is from
+     * before it. Before, the editor here showed the new version number over the old text,
+     * and saving from it quietly put the old text back.
+     */
+    @Test
+    void anEditSavedElsewhereIsShownAndASaveFromBeforeItIsRefused() throws Exception {
+        String html = sources.packaged(EmailTemplate.EXPIRING_USER, Part.HTML);
+        // Written as the other replica would, without this one's snapshot hearing of it.
+        versions.save(new EmailTemplateVersion(EmailTemplate.EXPIRING_USER, 1, EmailTemplateVersion.Action.EDITED,
+                null, ownText("from the other replica"), null, null, "bea", Instant.now()));
+
+        mockMvc.perform(get(USER_TEMPLATE).with(ADMIN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.text.content").value(containsString("from the other replica")))
+                .andExpect(jsonPath("$.latestVersion").value(1));
+
+        // An editor opened before that edit, saving over it.
+        Map<String, Object> stale = new HashMap<>();
+        stale.put("html", html);
+        stale.put("text", ownText("from an editor opened earlier"));
+        stale.put("baseVersion", 0);
+        mockMvc.perform(put(USER_TEMPLATE).with(ADMIN).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(stale)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("Version 1 was saved after version 0")));
+        assertThat(versions.findByTemplateOrderByVersionDesc("expiring-user")).hasSize(1);
+
+        // Made against what it now says, it is saved.
+        stale.put("baseVersion", 1);
+        mockMvc.perform(put(USER_TEMPLATE).with(ADMIN).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(stale)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.latestVersion").value(2));
+    }
+
+    /** A change that cannot be audited is not made: the version and its record are one transaction. */
+    @Test
+    void anEditThatCannotBeAuditedIsNotSaved() {
+        doThrow(new IllegalStateException("the audit trail could not be written"))
+                .when(auditLog)
+                .record(argThat(event -> event != null && "email-template.changed".equals(event.action())));
+
+        assertThatThrownBy(() -> templates.save(EmailTemplate.EXPIRING_USER,
+                        sources.packaged(EmailTemplate.EXPIRING_USER, Part.HTML), ownText("unaudited"), null, "ada"))
+                .hasMessageContaining("audit trail");
+
+        assertThat(versions.findByTemplateOrderByVersionDesc("expiring-user")).isEmpty();
+        assertThat(sources.current(EmailTemplate.EXPIRING_USER, Part.TEXT).content()).doesNotContain("unaudited");
     }
 
     @Test

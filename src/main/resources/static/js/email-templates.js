@@ -161,6 +161,9 @@
     function save() {
         var body = draft();
         body.note = $('#template-note').val();
+        // Refused, with 409, where another version has been saved since this was loaded:
+        // through another replica, or by someone else.
+        body.baseVersion = current.latestVersion;
         say('Checking and saving…');
         send('PUT', API + '/' + encodeURIComponent(current.id), body).done(function (template) {
             showProblems([]);

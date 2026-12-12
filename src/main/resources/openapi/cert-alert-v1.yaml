@@ -844,8 +844,10 @@ paths:
         preprocessing, no `#{...}` or `@{...}`, fragments from `email/fragments` only, nothing
         unescaped in HTML, 65,536 characters a half at most), and a render against every
         sample round-up. A draft that fails either is refused with `400` and every reason in
-        `problems`. `text` may be left out to keep the plain-text half as it is. Audited as
-        `email-template.changed`.
+        `problems`. `text` may be left out to keep the plain-text half as it is. With
+        `baseVersion`, the template's `latestVersion` when the text was loaded, a save made
+        after another version was saved is refused with `409` and nothing is written. Audited as
+        `email-template.changed`, in the same transaction as the version.
       x-required-scope: admin
       security:
         - apiToken: [admin]
@@ -860,6 +862,10 @@ paths:
                 html: { type: string, maxLength: 65536 }
                 text: { type: string, maxLength: 65536 }
                 note: { type: string, maxLength: 500, description: Why, for the history. }
+                baseVersion:
+                  type: integer
+                  minimum: 0
+                  description: The template's `latestVersion` when this text was loaded (0 for none). Optional.
       responses:
         "200":
           description: The template as it now stands
@@ -868,6 +874,11 @@ paths:
               schema: { $ref: "#/components/schemas/EmailTemplate" }
         "400": { $ref: "#/components/responses/TemplateRefused" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Another version was saved after `baseVersion`; nothing was saved
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
     delete:
       tags: [Administration]
       operationId: resetEmailTemplate
@@ -1678,6 +1689,9 @@ components:
         updatedBy: { type: [string, "null"] }
         updatedAt: { type: [string, "null"], format: date-time }
         subject: { type: [string, "null"], description: How a message's subject is made. It is not a template. }
+        latestVersion:
+          type: integer
+          description: The newest version of any kind, edit, revert or reset; 0 for none. Send it back as a save's `baseVersion`.
     EmailTemplateVersion:
       type: object
       properties:

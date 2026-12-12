@@ -238,6 +238,10 @@ public class EmailRenderer {
             if (named == null) {
                 return null;
             }
+            // The generation before the text, not after: an edit landing between the two then
+            // costs one needless reload, where the other way round it cached the old text under
+            // the new generation, to be served until the next edit.
+            long loaded = generation == null ? 0 : generation.getAsLong();
             String text = content.apply(named);
             if (text == null) {
                 return null;
@@ -249,7 +253,7 @@ public class EmailRenderer {
             }
             ICacheEntryValidity validity = generation == null
                     ? NonCacheableCacheEntryValidity.INSTANCE
-                    : new Generation(generation, generation.getAsLong());
+                    : new Generation(generation, loaded);
             return new TemplateResolution(
                     new Source(template, text),
                     true,
