@@ -19,6 +19,11 @@ import org.flywaydb.core.api.migration.Context;
  *       away. This index holds only the certificates that are not expired, in id order, so
  *       the walk never reads an expired one. Partial, so PostgreSQL only: H2 cannot build a
  *       partial index, and its tables are small.
+ *   <li>{@code idx_cached_certificate_not_after_id}: an export or scheduled report reads the
+ *       inventory in chunks of 500 in its default order, expiry then id, each chunk following on
+ *       from the last row of the one before (DB-7). On (not_after, id), each chunk is one range
+ *       of the index read in order and stopped at 500 rows, rather than a scan of everything
+ *       after the last row, sorted, 400 times over for a 200,000-row export. Built on H2 too.
  * </ul>
  *
  * <p>Built {@code CONCURRENTLY} outside a transaction for the reason V42 gives: a plain build
@@ -33,6 +38,7 @@ public class V49__Index_certificate_walks extends BaseJavaMigration {
 
     private static final Index[] INDEXES = {
         new Index("idx_cached_certificate_open_id", "id", "status <> 'EXPIRED'", false),
+        new Index("idx_cached_certificate_not_after_id", "not_after, id", null, true),
     };
 
     @Override

@@ -4,12 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.winllc.certalert.domain.CertificateStatus;
+import com.winllc.certalert.inventory.CertificateFilter;
+import com.winllc.certalert.inventory.CertificateInventory;
 import com.winllc.certalert.support.RecordedStatements;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -38,9 +43,13 @@ class CertificateWalkPlansTest {
 
     private static final long BASE_ID = 900_000_000L;
     private static final int EXPIRED = 200_000;
+    private static final int CHUNK = 500;
 
     @Autowired
     private CertificateRefreshPageProcessor refreshPages;
+
+    @Autowired
+    private CertificateInventory inventory;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -83,11 +92,55 @@ class CertificateWalkPlansTest {
         long afterId = BASE_ID + 120_000;
         String sql = refreshSql(horizon, afterId);
 
+        Map<String, String> values = Map.of("status", "'EXPIRED'", "not_after", "'" + horizon + "'",
+                "id", String.valueOf(afterId));
         for (String mode : new String[] {"force_custom_plan", "force_generic_plan"}) {
-            String plan = plan(sql, mode, "'" + horizon + "'", String.valueOf(afterId), "500");
+            String plan = plan(sql, mode, values);
             assertThat(plan).as(mode + "\n" + plan)
                     .contains("idx_cached_certificate_open_id")
                     .doesNotContain("cached_certificate_pkey");
+        }
+    }
+
+    /**
+     * DB-7: a chunk deep into an export in the default order, expiry then id, is one range of
+     * the (not_after, id) index read in order and stopped at the chunk's size - not every row
+     * after the last one, read and sorted for each chunk.
+     */
+    @Test
+    void onPostgresAnExportChunkReadsOneRangeOfTheExpiryIndex() {
+        assumeTrue(postgres(), "PostgreSQL plans; the suite is on H2");
+        seed(Instant.now());
+        RecordedStatements.clear();
+        long written = inventory.forEach(CertificateFilter.NONE, CertificateInventory.sort(null),
+                3L * CHUNK, row -> {});
+        assertThat(written).isEqualTo(3L * CHUNK);
+        String sql = RecordedStatements.preparedSince().stream()
+                .filter(statement -> statement.contains("from cached_certificate") && statement.contains("order by"))
+                .reduce((first, second) -> second)
+                .orElseThrow();
+
+        // Where chunk 300 of a 200,000-row export would start.
+        Map<String, Object> last = jdbc.queryForMap("select not_after, id from cached_certificate "
+                + "order by not_after asc nulls last, id asc nulls last offset 150000 limit 1");
+        Map<String, String> values = Map.of("not_after", "'" + ((Timestamp) last.get("not_after")).toInstant() + "'",
+                "id", String.valueOf(last.get("id")));
+        for (String mode : new String[] {"force_custom_plan", "force_generic_plan"}) {
+            String plan = plan(sql, mode, values);
+            // On (not_after, id) in order; or on (not_after) in order, the ties then put in id
+            // order by an incremental sort - either way a range read from the last row and
+            // stopped about a chunk later.
+            assertThat(plan).as(mode + "\n" + plan)
+                    .containsPattern("Index Scan using idx_cached_certificate_not_after(_id)? on cached_certificate")
+                    .containsPattern("Index Cond: \\(+not_after >=")
+                    .doesNotContainPattern("(?m)^\\s*(->\\s+)?Sort \\(")
+                    .doesNotContain("Seq Scan on cached_certificate")
+                    .doesNotContain("Bitmap");
+            Matcher scan = Pattern.compile("Index Scan using idx_cached_certificate_not_after\\S* on cached_certificate "
+                    + "\\S+ \\(actual [^)]*rows=(\\d+)").matcher(plan);
+            assertThat(scan.find()).as(plan).isTrue();
+            assertThat(Long.parseLong(scan.group(1))).as(mode + "\n" + plan).isLessThan(2L * CHUNK);
+            assertThat(removedByFilter(plan)).as(mode + "\n" + plan).isLessThan(CHUNK);
         }
     }
 
@@ -131,11 +184,20 @@ class CertificateWalkPlansTest {
     }
 
     /**
-     * The plan PostgreSQL makes for the statement, and what running it with these values did:
-     * planned for the values ({@code force_custom_plan}) or once for any ({@code
-     * force_generic_plan}).
+     * The plan PostgreSQL makes for the statement, and what running it did: planned for the
+     * values ({@code force_custom_plan}) or once for any ({@code force_generic_plan}). Each
+     * placeholder takes the value given for the column it is compared with; the row limit, the
+     * chunk's size.
      */
-    private String plan(String sql, String mode, String... values) {
+    private String plan(String sql, String mode, Map<String, String> byColumn) {
+        List<String> values = new ArrayList<>();
+        Matcher placeholder = PLACEHOLDER.matcher(sql);
+        while (placeholder.find()) {
+            String column = placeholder.group(1);
+            String value = column == null ? String.valueOf(CHUNK) : byColumn.get(column);
+            assertThat(value).as("a value for " + column + " in " + sql).isNotNull();
+            values.add(value);
+        }
         // One connection for the session's PREPARE, the setting and the EXPLAIN.
         return new TransactionTemplate(transactions).execute(status -> {
             jdbc.execute("SET LOCAL plan_cache_mode = " + mode);
@@ -147,6 +209,19 @@ class CertificateWalkPlansTest {
                 jdbc.execute("DEALLOCATE walk");
             }
         });
+    }
+
+    /** A placeholder and the column it is compared with, or none for the row limit. */
+    private static final Pattern PLACEHOLDER = Pattern.compile("(?:\\.(\\w+)\\s*(?:<>|<=|>=|=|<|>)\\s*|first\\s+)\\?");
+
+    /** The rows every node of the plan read and threw away. */
+    private static long removedByFilter(String plan) {
+        Matcher removed = Pattern.compile("Rows Removed by Filter: (\\d+)").matcher(plan);
+        long total = 0;
+        while (removed.find()) {
+            total += Long.parseLong(removed.group(1));
+        }
+        return total;
     }
 
     /** JDBC's placeholders as PostgreSQL's numbered ones. */
