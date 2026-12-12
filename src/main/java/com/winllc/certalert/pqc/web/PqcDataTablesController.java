@@ -41,8 +41,14 @@ public class PqcDataTablesController {
     private final PqcReportRepository certificates;
     private final CertificateInventory inventory;
     private final ApiProperties apiProperties;
+    private final com.winllc.certalert.web.DataTablesDraws draws;
 
-    public PqcDataTablesController(PqcReportRepository certificates, CertificateInventory inventory, ApiProperties apiProperties) {
+    public PqcDataTablesController(
+            PqcReportRepository certificates,
+            CertificateInventory inventory,
+            ApiProperties apiProperties,
+            com.winllc.certalert.web.DataTablesDraws draws) {
+        this.draws = draws;
         this.certificates = certificates;
         this.inventory = inventory;
         this.apiProperties = apiProperties;
@@ -96,9 +102,11 @@ public class PqcDataTablesController {
     }
 
     @PostMapping("/api/v1/datatables/pqc/certificates")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, timeoutString = "${cert-alert.api.table-query-timeout-seconds:30}")
     public DataTablesOutput<Row> certificates(@Valid @RequestBody DataTablesInput input, CertificateFilter filter) {
         com.winllc.certalert.web.DataTablesRequests.bounded(input, apiProperties.getMaxPageSize(), COLUMNS);
-        return com.winllc.certalert.web.DataTablesRequests.checked(
-                certificates.findAll(input, inventory.specificationFor(filter), null, Row::of));
+        return draws.draw("pqc-certificates", certificates, certificates::count, input,
+                inventory.specificationFor(filter), Row::of);
     }
 }

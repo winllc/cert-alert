@@ -233,6 +233,26 @@ class ServerAttributeApiTest {
                         .value(org.hamcrest.Matchers.containsString("at least one value")));
     }
 
+    /**
+     * WEB-5: a managed attribute is a replace of every value the entry holds, so one naming
+     * userCertificate, saved empty, deleted a server's certificates with the certificate
+     * cleanup switched off. Attributes holding certificates, contacts, identity or access
+     * control cannot be managed, however they are spelled.
+     */
+    @Test
+    void attributesThatHoldCertificatesIdentityOrAccessCannotBeManaged() throws Exception {
+        for (String reserved : List.of("userCertificate", "USERCERTIFICATE", "objectClass", "aci", "member",
+                "serverPOC", "uid", "userPassword", "nsAccountLock")) {
+            mockMvc.perform(post(ADMIN)
+                            .with(admin())
+                            .with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"ldapAttribute\":\"" + reserved + "\",\"type\":\"TEXT\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("cannot be managed")));
+        }
+    }
+
     /** Taking it off the list stops it being offered; the directory keeps what it holds. */
     @Test
     void takingAnAttributeOffTheListLeavesTheDirectoryAlone() throws Exception {
@@ -264,6 +284,29 @@ class ServerAttributeApiTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Editable directory attributes")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"attribute-form\"")));
+    }
+
+    /** WEB-8: input the columns cannot hold is refused as a 400 saying why, not a 500. */
+    @Test
+    void aDefinitionTheColumnsCannotHoldIsRefused() throws Exception {
+        String longName = "n".repeat(121);
+        String longDescription = "d".repeat(501);
+        String longOption = "o".repeat(201);
+        for (String body : List.of(
+                "{\"ldapAttribute\":\"ATOStatus\",\"multiValued\":true}",
+                "{\"ldapAttribute\":\"ATOStatus\",\"multiValued\":false}",
+                "{\"ldapAttribute\":\"ATOStatus\",\"type\":\"TEXT\",\"name\":\"" + longName + "\"}",
+                "{\"ldapAttribute\":\"ATOStatus\",\"type\":\"TEXT\",\"description\":\"" + longDescription + "\"}",
+                "{\"ldapAttribute\":\"ATOStatus\",\"type\":\"CHOICE\",\"options\":[\"" + longOption + "\"]}")) {
+            mockMvc.perform(post(ADMIN).with(admin()).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        define("ATOStatus", "ATO status", "TEXT", false, "null");
+        Long id = definitions.findByLdapAttributeIgnoreCase("ATOStatus").orElseThrow().getId();
+        mockMvc.perform(put(ADMIN + "/" + id).with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"ldapAttribute\":\"ATOStatus\"}"))
+                .andExpect(status().isBadRequest());
     }
 
     /**

@@ -1,6 +1,8 @@
 package com.winllc.certalert.audit;
 
+import com.winllc.certalert.domain.DirectoryUser;
 import com.winllc.certalert.observability.EnsMetrics;
+import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.security.DirectoryPrincipal;
 import com.winllc.certalert.security.RefusedCertificateException;
 import com.winllc.certalert.security.SessionPolicy;
@@ -19,6 +21,7 @@ import org.springframework.security.authentication.event.LogoutSuccessEvent;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.authentication.preauth.PreAuthenticatedAuthenticationToken;
 import org.springframework.stereotype.Component;
 
@@ -51,16 +54,22 @@ public class AuthenticationAudit {
     private final AuditLog audit;
     private final java.time.Clock clock;
     private final FailureCollapser certificateFailures;
+    private final AccessDenials denials;
     private final org.springframework.beans.factory.ObjectProvider<EnsMetrics> metrics;
+    private final DirectoryUserRepository directoryUsers;
 
     public AuthenticationAudit(
             AuditLog audit,
             java.time.Clock clock,
-            org.springframework.beans.factory.ObjectProvider<EnsMetrics> metrics) {
+            AccessDenials denials,
+            org.springframework.beans.factory.ObjectProvider<EnsMetrics> metrics,
+            DirectoryUserRepository directoryUsers) {
         this.audit = audit;
         this.clock = clock;
         this.certificateFailures = new FailureCollapser(audit, clock);
+        this.denials = denials;
         this.metrics = metrics;
+        this.directoryUsers = directoryUsers;
     }
 
     private void count(String method, boolean succeeded) {
@@ -73,8 +82,9 @@ public class AuthenticationAudit {
     @EventListener
     public void succeeded(AuthenticationSuccessEvent event) {
         Authentication authentication = event.getAuthentication();
-        if (authentication != null && authentication.getName() != null) {
-            failures.remove(authentication.getName().toLowerCase(Locale.ROOT));
+        if (authentication != null) {
+            forgetFailures(authentication.getName());
+            forgetFailures(typedUsername(authentication));
         }
         if (alreadySignedIn(authentication)) {
             return;
@@ -100,6 +110,9 @@ public class AuthenticationAudit {
         } catch (RuntimeException e) {
             throw new InternalAuthenticationServiceException("The sign-in could not be audited", e);
         }
+        // Here, once a sign-in, rather than on every request a certificate comes with: it reads
+        // the cached directory entry.
+        forgetFailures(uidOf(authentication));
         if (certificateFrom != null) {
             certificateSignIns.compute(certificateFrom, (key, held) -> java.time.Instant.now(clock));
         }
@@ -170,7 +183,10 @@ public class AuthenticationAudit {
             // one name are the nearest thing it sees, and are raised as an alert.
             record.severity(AuditRecord.Severity.ALERT).detail("recentFailures", recent);
         }
-        audit.recordQuietly(record);
+        // Collapsed per name, address and reason: a password guessed in a loop was one write
+        // through the audit chain's lock per guess (AUD-5). The first, and the first alert, are
+        // still written at once.
+        denials.signInFailed(record);
     }
 
     /** Failures in a row this name may have before they are an alert. */
@@ -188,6 +204,48 @@ public class AuthenticationAudit {
      */
     private final com.winllc.certalert.RecentlySeen<String, java.util.Deque<java.time.Instant>> failures =
             new com.winllc.certalert.RecentlySeen<>(NAMES_KEPT);
+
+    /**
+     * Failures are counted under the name as it was typed, but a person signs in as the address
+     * the directory has for them where there is one. So a sign-in clears every name they could
+     * have typed - the principal's, the one typed into the form, and their uid - or a run of
+     * failures under their uid carries on past it, and the next typo is a false alert.
+     */
+    private void forgetFailures(String name) {
+        if (name != null && !name.isBlank()) {
+            failures.remove(name.toLowerCase(Locale.ROOT));
+        }
+    }
+
+    /**
+     * What was typed into the sign-in form, for a password sign-in: the name its failures were
+     * counted under (trimmed, as the form's filter trims it). Only for the password that has
+     * just been accepted for it.
+     */
+    private static String typedUsername(Authentication authentication) {
+        if (!(authentication instanceof UsernamePasswordAuthenticationToken)) {
+            return null;
+        }
+        HttpServletRequest request = AuditContext.request();
+        String typed = request == null
+                ? null
+                : request.getParameter(UsernamePasswordAuthenticationFilter.SPRING_SECURITY_FORM_USERNAME_KEY);
+        return typed == null ? null : typed.trim();
+    }
+
+    /** The uid of the cached directory entry that signed in, if it has one. */
+    private String uidOf(Authentication authentication) {
+        if (!(authentication.getPrincipal() instanceof DirectoryPrincipal principal)
+                || principal.getDirectoryUserId() == null) {
+            return null;
+        }
+        try {
+            return directoryUsers.findById(principal.getDirectoryUserId()).map(DirectoryUser::getUid).orElse(null);
+        } catch (RuntimeException e) {
+            // A sign-in is not refused for this: at worst a later failure is counted with earlier ones.
+            return null;
+        }
+    }
 
     private int recentFailures(String name) {
         // A single sign-on refused before anybody was named attempts no name; those are not
@@ -281,6 +339,9 @@ public class AuthenticationAudit {
         if (e instanceof UsernameNotFoundException) {
             return "unknown user or certificate";
         }
+        if (e instanceof com.winllc.certalert.security.StandingRefusedException) {
+            return e.getMessage();
+        }
         if (e instanceof AccountStatusException) {
             return "account " + e.getClass().getSimpleName().replace("Exception", "").toLowerCase(Locale.ROOT);
         }
@@ -304,6 +365,10 @@ public class AuthenticationAudit {
             record.time(now);
             String k = key + "|" + record.reason();
             synchronized (open) {
+                if (open.size() >= AccessDenials.MAX_ANONYMOUS_WINDOWS && !open.containsKey(k)) {
+                    // Bounded like the other anonymous windows: past the cap, one per reason.
+                    k = "*|" + record.reason();
+                }
                 Object[] pending = open.get(k);
                 if (pending != null) {
                     pending[1] = ((Integer) pending[1]) + 1;

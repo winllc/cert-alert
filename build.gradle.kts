@@ -17,11 +17,16 @@ java {
 repositories {
     mavenCentral()
     // OpenSAML 5, which Spring Security's SAML 2.0 service provider is built on, is published
-    // by the Shibboleth project to its own repository and not to Maven Central. Limited to
-    // those groups, so nothing else can ever be resolved from it.
-    maven {
-        url = uri("https://build.shibboleth.net/maven/releases/")
-        content {
+    // by the Shibboleth project to its own repository and not to Maven Central. Exclusive both
+    // ways: nothing else is ever resolved from it, and these groups are never resolved from
+    // anywhere else - a look-alike published to Maven Central under them is not picked up.
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = uri("https://build.shibboleth.net/maven/releases/")
+            }
+        }
+        filter {
             includeGroup("org.opensaml")
             includeGroup("net.shibboleth")
             includeGroup("net.shibboleth.utilities")
@@ -36,6 +41,11 @@ repositories {
 extra["tomcat.version"] = "11.0.27"
 extra["jackson-bom.version"] = "3.1.7"
 extra["jackson-2-bom.version"] = "2.21.8"
+// Two Jackson lines (GEN-2). Spring Boot 4 and this application use Jackson 3 (tools.jackson);
+// Jackson 2 (com.fasterxml.jackson) is on the runtime classpath only for OpenSAML
+// (opensaml-core-impl, and the metrics-json it brings) and spring-data-jpa-datatables. Drop the
+// jackson-2-bom line once both are on Jackson 3, when this finds nothing:
+//   ./gradlew dependencyInsight --configuration runtimeClasspath --dependency com.fasterxml.jackson.core:jackson-databind
 
 // Guava, which OpenSAML (SAML sign-in) brings in at 33.0.0-jre: CVE-2026-102554, fixed in
 // 33.7.2. Spring Boot does not manage Guava, so it is managed here; drop once OpenSAML
@@ -91,8 +101,16 @@ dependencies {
     implementation("net.javacrumbs.shedlock:shedlock-spring:7.10.1")
     implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:7.10.1")
 
-    // Maps DataTables' paging/ordering/search request straight onto a JPA query.
-    implementation("com.github.darrachequesne:spring-data-jpa-datatables:8.0.0")
+    // Maps DataTables' paging/ordering/search request straight onto a JPA query. Without
+    // QueryDSL's annotation processor and its JPA module: the library declares them for its
+    // optional QueryDSL repositories, which nothing here uses, and the processor brought
+    // QueryDSL's code generator and a Java compiler (ecj) into the runtime (GEN-1). Its
+    // search code does use querydsl-core's types, so that stays.
+    implementation("com.github.darrachequesne:spring-data-jpa-datatables:8.0.0") {
+        exclude(group = "com.querydsl", module = "querydsl-apt")
+        exclude(group = "com.querydsl", module = "querydsl-jpa")
+    }
+    runtimeOnly("com.querydsl:querydsl-core:5.1.0")
 
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
@@ -101,7 +119,8 @@ dependencies {
 
     // Front-end assets ship in the jar rather than loading from a CDN: this runs against
     // directories on networks that have no route to one.
-    runtimeOnly("org.webjars:webjars-locator-lite")
+    // On the compile classpath so StaticAssetHandlers can ask which version of a library the jar holds.
+    implementation("org.webjars:webjars-locator-lite")
     runtimeOnly("org.webjars:jquery:4.0.0")
     runtimeOnly("org.webjars:datatables:3.0.4")
     // Tabler (MIT) is the admin template the UI is built on; it bundles the Bootstrap 5
@@ -121,8 +140,6 @@ dependencies {
     // Spring Boot 4 ships test slices as separate modules; this one provides @WebMvcTest.
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.security:spring-security-test")
-    // Test-only: mints certificates with exact expiry offsets for the sync tests.
-    testImplementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
     // Test-only: parses the post-quantum PDF report and extracts its text, to prove the
     // hand-written writer's output is a well-formed PDF. Nothing of it ships.
     testImplementation("org.apache.pdfbox:pdfbox:3.0.8")
@@ -133,6 +150,13 @@ dependencies {
 // license's maintenance is measured against (see LicensingConfiguration).
 springBoot {
     buildInfo()
+}
+
+// The dev profile and its sample directory (in which every account has one well-known
+// password) are for bootRun and the tests, which read the resources where they are built;
+// the jars leave them out, so SPRING_PROFILES_ACTIVE=dev does nothing in a release (OPS-9).
+tasks.withType<Jar>().configureEach {
+    exclude("**/application-dev.yml", "**/dev-directory.ldif")
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -162,7 +186,7 @@ tasks.withType<Test>().configureEach {
 // The accessibility gate (AccessibilityScanTest): the pages scanned with axe-core in Chromium,
 // failing on serious or critical WCAG 2.1 A/AA violations. Needs `npm ci --prefix a11y` and a
 // Chromium for Playwright first; CI's a11y job does both. Reports in build/reports/a11y.
-val a11yTest by tasks.registering(Test::class) {
+val a11yTest = tasks.register<Test>("a11yTest") {
     description = "Scans every page with axe-core in Chromium"
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs
@@ -174,7 +198,7 @@ val a11yTest by tasks.registering(Test::class) {
 // How long the expiry round-up takes over a large estate, and how many queries it asks
 // (DigestBenchmarkTest). Not part of `check`. Results in build/benchmark/digest.txt;
 // -Pprofile adds a flight recording, build/benchmark/digest.jfr.
-val benchmark by tasks.registering(Test::class) {
+val benchmark = tasks.register<Test>("benchmark") {
     description = "Times the expiry round-up over a large estate"
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs

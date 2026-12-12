@@ -30,6 +30,13 @@ public class RecordedStatements implements StatementInspector {
         }
     }
 
+    /** What has been prepared since the last {@link #clear()}, as prepared: to run it again. */
+    public static List<String> preparedSince() {
+        synchronized (statements) {
+            return List.copyOf(statements);
+        }
+    }
+
     /** What has been prepared since the last {@link #clear()}, lower-cased. */
     public static List<String> since() {
         synchronized (statements) {

@@ -9,7 +9,6 @@ import javax.naming.directory.SearchControls;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ldap.core.ContextMapper;
-import org.springframework.ldap.core.ContextSource;
 import org.springframework.ldap.core.DirContextAdapter;
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.stereotype.Component;
@@ -40,11 +39,12 @@ public class CertificateMapping {
             EnsX509Properties settings,
             SecurityProperties security,
             DirectoryPrincipalResolver resolver,
-            ContextSource contextSource) {
+            SignInDirectory directory) {
         this.settings = settings;
         this.security = security;
         this.resolver = resolver;
-        this.ldap = new LdapTemplate(contextSource);
+        // A search on every certificate request: the sign-in connection, with its shorter wait (SEC-2).
+        this.ldap = new LdapTemplate(directory.contextSource());
         // A second match is the answer "more than one", not an error.
         this.ldap.setIgnoreSizeLimitExceededException(true);
     }
@@ -71,7 +71,9 @@ public class CertificateMapping {
         controls.setTimeLimit(10_000);
         controls.setReturningAttributes(new String[0]);
         ContextMapper<String> nameOf = context -> ((DirContextAdapter) context).getNameInNamespace();
-        List<String> found = ldap.search(security.getLdap().getUserSearchBase(), filter.get(), controls, nameOf);
+        List<String> found = ldap.search(
+                org.springframework.ldap.support.LdapUtils.newLdapName(security.getLdap().getUserSearchBase()),
+                filter.get(), controls, nameOf);
         if (found.size() != 1) {
             log.warn("Not mapping client certificate '{}': {} found {} directory entries, not one",
                     subject, LogSafe.oneLine(filter.get()), found.size());

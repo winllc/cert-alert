@@ -260,6 +260,9 @@ public final class PqcStandards {
         this.eddsaStrength = eddsaStrength;
     }
 
+    /** The longest a framework's id may be (pqc_policy_setting.framework, VARCHAR(64), and others). */
+    static final int MAX_FRAMEWORK_ID = 64;
+
     /** The bundled file, read once, for naming an algorithm a provider only knew by its OID. */
     private static final class Bundled {
         static final PqcStandards INSTANCE = bundled();
@@ -405,7 +408,7 @@ public final class PqcStandards {
                 optionalText(tls, "note"));
 
         return new Framework(
-                text(entry, "id"),
+                frameworkId(entry),
                 text(entry, "name"),
                 text(entry, "description"),
                 known(sources, text(entry, "source")),
@@ -545,6 +548,21 @@ public final class PqcStandards {
             throw new IllegalArgumentException("'" + key + "' is missing from " + entry);
         }
         return value.toString().trim();
+    }
+
+    /**
+     * A framework's id: kept in columns of {@value #MAX_FRAMEWORK_ID} characters, and the start
+     * of the policy key every certificate is stamped with, which is cut to fit its own column
+     * on the way in and compared whole. An id that would not fit failed every write naming it,
+     * and had every walk classify every certificate again; refused here, at start-up, instead.
+     */
+    private static String frameworkId(Map<String, Object> entry) {
+        String id = text(entry, "id");
+        if (id.length() > MAX_FRAMEWORK_ID || !id.matches("[a-z0-9.-]+")) {
+            throw new IllegalArgumentException("The framework id '%s' is not one: up to %d characters, of a-z, 0-9, '.' and '-'"
+                    .formatted(id, MAX_FRAMEWORK_ID));
+        }
+        return id;
     }
 
     private static String optionalText(Map<String, Object> entry, String key) {

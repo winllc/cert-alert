@@ -15,11 +15,11 @@ import org.springframework.core.serializer.support.SerializingConverter;
  * <p>Written with Java serialization, as Spring Session does. Read back through an allow-list
  * ({@link #ALLOWED}): only the types this application actually keeps in a session - strings,
  * numbers, times and collections, Spring Security's authentication, CSRF, saved-request and
- * OAuth2/SAML types, Spring MVC's flash map, and this application's own principals - and
- * nothing else. A stored value naming any other class (a deserialization gadget such as
- * {@code java.util.PriorityQueue}, anything in {@code java.rmi}, {@code java.net.URL}) is
- * refused, and the attribute reads as absent rather than failing the request: a forged or
- * stale attribute costs the session that value, never the server.
+ * OAuth2/SAML types, Spring MVC's flash map and the list it is held in, and this application's
+ * own principals - and nothing else. A stored value naming any other class (a deserialization
+ * gadget such as {@code java.util.PriorityQueue}, anything in {@code java.rmi},
+ * {@code java.net.URL}) is refused, and the attribute reads as absent rather than failing the
+ * request: a forged or stale attribute costs the session that value, never the server.
  */
 public final class SessionAttributeSerialization {
 
@@ -52,6 +52,10 @@ public final class SessionAttributeSerialization {
             "java.math.BigDecimal",
             "java.time.*",
             "java.util.*",
+            // The list Spring MVC's SessionFlashMapManager keeps flash maps in. "java.util.*"
+            // covers only the java.util package itself, not java.util.concurrent, and without
+            // this every flash message is lost on the redirect under the JDBC session store.
+            "java.util.concurrent.CopyOnWriteArrayList",
             "java.security.cert.Certificate$CertificateRep",
             "javax.security.auth.x500.X500Principal",
             "org.springframework.security.**",

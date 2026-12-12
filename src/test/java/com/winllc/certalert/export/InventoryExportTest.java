@@ -79,6 +79,9 @@ class InventoryExportTest {
     private ExportProperties properties;
 
     @Autowired
+    private ExportSlots slots;
+
+    @Autowired
     private AuditStore audit;
 
     @Autowired
@@ -255,6 +258,46 @@ class InventoryExportTest {
         assertThat(csv.lines()).hasSize(2);
     }
 
+    /**
+     * Only so many exports are written at once. One more is refused straight away with 429
+     * and when to ask again - not counted, not audited, no file - and once a slot is free the
+     * same request goes through.
+     */
+    @Test
+    void anExportPastTheConcurrentLimitIsToldToComeBackLater() throws Exception {
+        long head = audit.headSeq();
+        whileEverySlotIsTaken(properties.getMaxConcurrent(), () ->
+                mockMvc.perform(post("/api/v1/certificates/export").param("format", "csv").with(reader("r")).with(csrf()))
+                        .andExpect(status().isTooManyRequests())
+                        .andExpect(header().string("Retry-After", String.valueOf(ExportSlots.RETRY_AFTER_SECONDS)))
+                        .andExpect(header().doesNotExist("Content-Disposition"))
+                        .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("try again"))));
+        assertThat(audit.after(head, 100)).noneMatch(event -> event.action().equals("inventory.exported"));
+
+        mockMvc.perform(post("/api/v1/certificates/export").param("format", "csv").with(reader("r")).with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    /** Takes every export slot, one at a time on this thread, then does what it was given. */
+    private void whileEverySlotIsTaken(int left, MockMvcAction then) throws Exception {
+        if (left == 0) {
+            then.run();
+            return;
+        }
+        slots.write(() -> {
+            try {
+                whileEverySlotIsTaken(left - 1, then);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface MockMvcAction {
+        void run() throws Exception;
+    }
+
     @Test
     void savedViewsAreEachPersonsOwn() throws Exception {
         String saved = mockMvc.perform(post("/api/v1/saved-views").with(reader("alice")).with(csrf())
@@ -292,6 +335,25 @@ class InventoryExportTest {
         mockMvc.perform(delete("/api/v1/saved-views/" + id).with(reader("alice")).with(csrf())).andExpect(status().isNoContent());
     }
 
+    /**
+     * PQX-11: a view keeps its filter as it was read - without the '?' a query string may start
+     * with - so a filter short enough to be read is short enough to be kept. It was kept with
+     * the '?', and one character too long for its column failed as a 500.
+     */
+    @Test
+    void aSavedViewKeepsItsFilterWithoutTheQuestionMark() throws Exception {
+        String longest = "q=" + "a".repeat(com.winllc.certalert.inventory.CertificateFilters.MAX_LENGTH - 2);
+        mockMvc.perform(post("/api/v1/saved-views").with(reader("carol")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"page\":\"certificates\",\"name\":\"Longest\",\"query\":\"?" + longest + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.query").value(longest));
+        mockMvc.perform(post("/api/v1/saved-views").with(reader("carol")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"page\":\"certificates\",\"name\":\"Longer\",\"query\":\"?" + longest + "a\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
     @Test
     void oneContactIsAddedToManyServersWhereThePersonMayManageThem() throws Exception {
         mockMvc.perform(post("/api/v1/servers/contacts/bulk").with(admin()).with(csrf())
@@ -311,6 +373,16 @@ class InventoryExportTest {
                         .content("{\"serverIds\":[" + weakServer + "],\"email\":\"me@example.gov\"}"))
                 .andExpect(jsonPath("$.added").value(0))
                 .andExpect(jsonPath("$.refused[0]").value(weakServer));
+    }
+
+    @Test
+    void aBulkAddForSomebodyWhoIsNotThereIsOneNotFound() throws Exception {
+        // WEB-9: it used to come back as every server not found, as though they were missing.
+        mockMvc.perform(post("/api/v1/servers/contacts/bulk").with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"serverIds\":[" + weakServer + "," + strongServer + "],\"userId\":999999}"))
+                .andExpect(status().isNotFound());
+        assertThat(contacts.count()).isZero();
     }
 
     @Test

@@ -1,0 +1,40 @@
+{
+ "/users": [
+  [
+   "/api/v1/changelog",
+   "/api/v1/notifications/unread-count",
+   "/api/v1/projects",
+   "/api/v1/datatables/users?hideExpired=true",
+   "/api/v1/stats/users"
+  ],
+  [
+   "/api/v1/changelog",
+   "/api/v1/notifications/unread-count",
+   "/api/v1/projects",
+   "/api/v1/datatables/users?hideExpired=true",
+   "/api/v1/stats/users"
+  ],
+  [
+   "/api/v1/changelog",
+   "/api/v1/notifications/unread-count",
+   "/api/v1/projects",
+   "/api/v1/datatables/users?hideExpired=true",
+   "/api/v1/stats/users"
+  ]
+ ],
+ "/servers": [
+  [
+   "/api/v1/changelog",
+   "/api/v1/notifications/unread-count",
+   "/api/v1/projects",
+   "/api/v1/datatables/servers?hideExpired=true",
+   "/api/v1/stats/servers"
+  ]
+ ],
+ "/projects": [
+  [
+   "/api/v1/notifications/unread-count",
+   "/api/v1/projects"
+  ]
+ ]
+}

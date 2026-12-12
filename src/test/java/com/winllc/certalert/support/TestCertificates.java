@@ -140,6 +140,92 @@ public final class TestCertificates {
     }
 
     /**
+     * A certificate good for these DNS names and these addresses, the addresses as iPAddress
+     * names: what an endpoint reached by its address serves.
+     */
+    public static byte[] withAddresses(String commonName, java.util.List<String> dnsNames, String... addresses) {
+        try {
+            Instant now = Instant.now();
+            X500Name name = new X500Name("CN=" + commonName);
+            JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+                    name,
+                    BigInteger.valueOf(SERIAL.getAndIncrement()),
+                    Date.from(now.minus(Duration.ofDays(1))),
+                    Date.from(now.plus(Duration.ofDays(365))),
+                    name,
+                    KEY_PAIR.getPublic());
+            java.util.List<GeneralName> names = new java.util.ArrayList<>();
+            dnsNames.forEach(dns -> names.add(new GeneralName(GeneralName.dNSName, dns)));
+            for (String address : addresses) {
+                names.add(new GeneralName(GeneralName.iPAddress, address));
+            }
+            builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(names.toArray(GeneralName[]::new)));
+            ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA")
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .build(KEY_PAIR.getPrivate());
+            return builder.build(signer).getEncoded();
+        } catch (OperatorCreationException | IOException e) {
+            throw new IllegalStateException("Could not build test certificate", e);
+        }
+    }
+
+    /**
+     * A self-signed certificate valid for a year whose subject is this DN, in X.500 string
+     * form, however long it is.
+     */
+    public static byte[] withSubject(String subjectDn) {
+        try {
+            Instant now = Instant.now();
+            X500Name name = new X500Name(subjectDn);
+            JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+                    name,
+                    BigInteger.valueOf(SERIAL.getAndIncrement()),
+                    Date.from(now.minus(Duration.ofDays(1))),
+                    Date.from(now.plus(Duration.ofDays(365))),
+                    name,
+                    KEY_PAIR.getPublic());
+            ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA")
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .build(KEY_PAIR.getPrivate());
+            return new JcaX509CertificateConverter()
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .getCertificate(builder.build(signer))
+                    .getEncoded();
+        } catch (OperatorCreationException | java.security.cert.CertificateException e) {
+            throw new IllegalStateException("Could not build test certificate", e);
+        }
+    }
+
+    /**
+     * A self-signed certificate carrying one non-critical extension whose value is exactly
+     * these bytes, well-formed or not. The JDK keeps an extension it cannot parse as raw
+     * bytes, which is how a crafted value reaches the application's own parsers.
+     */
+    public static byte[] withRawExtension(String commonName, String oid, byte[] extensionValue) {
+        try {
+            Instant now = Instant.now();
+            X500Name name = new X500Name("CN=" + commonName);
+            JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+                    name,
+                    BigInteger.valueOf(SERIAL.getAndIncrement()),
+                    Date.from(now.minus(Duration.ofDays(1))),
+                    Date.from(now.plus(Duration.ofDays(365))),
+                    name,
+                    KEY_PAIR.getPublic());
+            builder.addExtension(new Extension(
+                    new org.bouncycastle.asn1.ASN1ObjectIdentifier(oid),
+                    false,
+                    new org.bouncycastle.asn1.DEROctetString(extensionValue)));
+            ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA")
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .build(KEY_PAIR.getPrivate());
+            return builder.build(signer).getEncoded();
+        } catch (OperatorCreationException | IOException e) {
+            throw new IllegalStateException("Could not build test certificate", e);
+        }
+    }
+
+    /**
      * The key behind every certificate minted here, so a test can serve one over TLS as
      * well as publish it. One key for all of them is deliberate - key generation is the
      * slow part - and means any certificate from this class can be served by any server.

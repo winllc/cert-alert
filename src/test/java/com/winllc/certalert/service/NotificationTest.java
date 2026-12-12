@@ -35,6 +35,9 @@ import org.springframework.test.context.DynamicPropertySource;
 @ActiveProfiles("test")
 class NotificationTest {
 
+    @Autowired
+    private com.winllc.certalert.alert.AlertDispatcher alertDispatcher;
+
     private static EmbeddedDirectory directory;
 
     @Autowired
@@ -101,9 +104,11 @@ class NotificationTest {
         String dn = directory.addUser("owner", "Own Er", "own.er@example.gov",
                 TestCertificates.expiringIn("owner", Duration.ofSeconds(2)));
         syncService.syncUsers();
+        delivered();
         Thread.sleep(Duration.ofSeconds(3).toMillis());
 
         syncService.syncUsers();
+        delivered();
 
         Long userId = userRepository.findByDn(dn).orElseThrow().getId();
         List<Notification> mine = notificationService
@@ -131,7 +136,9 @@ class NotificationTest {
                 new String[] {"published@example.gov"},
                 TestCertificates.expiringIn("watched.example.gov", Duration.ofSeconds(2)));
         syncService.syncUsers();
+        delivered();
         syncService.syncServers();
+        delivered();
 
         Long serverId = serverRepository.findByDn(serverDn).orElseThrow().getId();
         Long addedId = userRepository.findByDn(addedDn).orElseThrow().getId();
@@ -139,6 +146,7 @@ class NotificationTest {
 
         Thread.sleep(Duration.ofSeconds(3).toMillis());
         syncService.syncServers();
+        delivered();
 
         Long publishedId = userRepository.findByDn(publishedDn).orElseThrow().getId();
         assertThat(notificationService.unreadCount(publishedId)).as("named by the directory").isEqualTo(1);
@@ -156,7 +164,9 @@ class NotificationTest {
                 new String[] {"platform@example.gov"},
                 TestCertificates.expiringIn("listed.example.gov", Duration.ofSeconds(2)));
         syncService.syncUsers();
+        delivered();
         syncService.syncServers();
+        delivered();
 
         Long firstId = userRepository.findByDn(firstDn).orElseThrow().getId();
         Long secondId = userRepository.findByDn(secondDn).orElseThrow().getId();
@@ -165,6 +175,7 @@ class NotificationTest {
 
         Thread.sleep(Duration.ofSeconds(3).toMillis());
         syncService.syncServers();
+        delivered();
 
         assertThat(notificationService.unreadCount(firstId)).isEqualTo(1);
         assertThat(notificationService.unreadCount(secondId)).isEqualTo(1);
@@ -179,12 +190,15 @@ class NotificationTest {
         String dn = directory.addUser("repeating", "Rep Eating", "rep@example.gov",
                 TestCertificates.expiringIn("repeating", Duration.ofSeconds(2)));
         syncService.syncUsers();
+        delivered();
         Thread.sleep(Duration.ofSeconds(3).toMillis());
 
         syncService.syncUsers();
+        delivered();
         long afterFirst = notifications.count();
         // A second sweep re-evaluates the same certificate in the same state.
         syncService.syncUsers();
+        delivered();
 
         assertThat(afterFirst).isEqualTo(1);
         assertThat(notifications.count()).isEqualTo(afterFirst);
@@ -262,7 +276,9 @@ class NotificationTest {
                 new String[] {"someone.else@example.gov"},
                 TestCertificates.expiringIn("project-server.example.gov", Duration.ofSeconds(2)));
         syncService.syncUsers();
+        delivered();
         syncService.syncServers();
+        delivered();
 
         Long runnerId = userRepository.findByDn(runnerDn).orElseThrow().getId();
         Long serverId = serverRepository.findByDn(serverDn).orElseThrow().getId();
@@ -272,6 +288,7 @@ class NotificationTest {
 
         Thread.sleep(Duration.ofSeconds(3).toMillis());
         syncService.syncServers();
+        delivered();
 
         assertThat(notificationService.unreadCount(runnerId)).isEqualTo(1);
     }
@@ -415,5 +432,15 @@ class NotificationTest {
         assertThat(notificationService.forRecipient(userId, PageRequest.of(0, 10)).getContent())
                 .as("nothing of theirs is expiring any more")
                 .isEmpty();
+    }
+
+    /** Alerts are delivered on a thread of their own once the sweep's page commits (NOTIFY-3). */
+    private void delivered() {
+        try {
+            assertThat(alertDispatcher.awaitDelivered(java.time.Duration.ofSeconds(30))).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 }

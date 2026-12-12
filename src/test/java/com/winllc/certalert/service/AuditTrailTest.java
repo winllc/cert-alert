@@ -34,6 +34,9 @@ import org.springframework.test.context.DynamicPropertySource;
 @ActiveProfiles("test")
 class AuditTrailTest {
 
+    @Autowired
+    private com.winllc.certalert.alert.AlertDispatcher alertDispatcher;
+
     private static EmbeddedDirectory directory;
 
     @Autowired
@@ -158,9 +161,11 @@ class AuditTrailTest {
         String dn = directory.addUser("expiring", "Ex Piring", "ex@example.gov",
                 TestCertificates.expiringIn("expiring", Duration.ofSeconds(2)));
         syncService.syncUsers();
+        delivered();
         Thread.sleep(Duration.ofSeconds(3).toMillis());
 
         syncService.syncUsers();
+        delivered();
 
         List<AuditEvent> history = historyOf(OwnerType.USER, userIdOf(dn));
         assertThat(history).extracting(AuditEvent::getAction)
@@ -251,5 +256,15 @@ class AuditTrailTest {
 
     private Long userIdOf(String dn) {
         return userRepository.findByDn(dn).map(DirectoryUser::getId).orElseThrow();
+    }
+
+    /** Alerts are delivered on a thread of their own once the sweep's page commits (NOTIFY-3). */
+    private void delivered() {
+        try {
+            assertThat(alertDispatcher.awaitDelivered(java.time.Duration.ofSeconds(30))).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 }

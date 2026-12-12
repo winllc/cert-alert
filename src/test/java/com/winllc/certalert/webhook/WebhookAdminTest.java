@@ -36,6 +36,9 @@ class WebhookAdminTest {
     @Autowired
     private AuditStore audit;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -103,6 +106,63 @@ class WebhookAdminTest {
                 .andExpect(jsonPath("$[0].eventType").value("webhook.test"));
         mockMvc.perform(delete(WebhookAdminController.PATH + "/" + id).with(admin()).with(csrf()))
                 .andExpect(status().isNoContent());
+    }
+
+    /**
+     * The key the URL was encrypted with has been changed or taken away. Before, one such
+     * webhook made the list fail for everyone, and none of the remedies - a new secret, the
+     * URL saved again, deleting it - could be done.
+     */
+    @Test
+    void aWebhookWhoseUrlTheKeyCannotOpenCanStillBeManaged() throws Exception {
+        long head = audit.headSeq();
+        String created = mockMvc.perform(post(WebhookAdminController.PATH).with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body("https://93.184.216.34/rekeyed")))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String id = created.replaceAll(".*\"endpoint\":\\{\"id\":(\\d+).*", "$1");
+        unreadable(id);
+
+        assertThat(mockMvc.perform(get(WebhookAdminController.PATH).with(admin()))
+                        .andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString())
+                .contains("\"urlReadable\":false")
+                .doesNotContain("/rekeyed");
+        mockMvc.perform(get(WebhookAdminController.PATH).with(auditor())).andExpect(status().isOk());
+
+        // Disabled without its URL, which stays as it is.
+        mockMvc.perform(put(WebhookAdminController.PATH + "/" + id).with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"ops\",\"events\":[\"job.failed\"],\"enabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.urlReadable").value(false));
+        mockMvc.perform(post(WebhookAdminController.PATH + "/" + id + "/secret").with(admin()).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.secret").exists());
+        // Entered again, it is readable again.
+        mockMvc.perform(put(WebhookAdminController.PATH + "/" + id).with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"ops\",\"url\":\"https://93.184.216.34/rekeyed\",\"events\":[\"job.failed\"],"
+                                + "\"enabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.urlReadable").value(true))
+                .andExpect(jsonPath("$.url").value("https://93.184.216.34/rekeyed"));
+
+        unreadable(id);
+        mockMvc.perform(delete(WebhookAdminController.PATH + "/" + id).with(admin()).with(csrf()))
+                .andExpect(status().isNoContent());
+        assertThat(audit.after(head, 100)).filteredOn(event -> event.action().equals("webhook.deleted"))
+                .extracting(StoredEvent::line)
+                .anyMatch(line -> line.contains("cannot be decrypted with the current key"));
+    }
+
+    /** As it reads to a replica whose key is not the one it was encrypted with. */
+    private void unreadable(String id) {
+        byte[] noise = new byte[48];
+        new java.security.SecureRandom().nextBytes(noise);
+        jdbc.update("UPDATE webhook_endpoint SET url = ?, url_encrypted = TRUE WHERE id = ?",
+                "v1:" + java.util.Base64.getEncoder().encodeToString(noise), Long.valueOf(id));
     }
 
     @Test

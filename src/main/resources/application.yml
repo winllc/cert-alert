@@ -7,9 +7,11 @@ spring:
     timeout-per-shutdown-phase: 30s
 
   # Default datasource is an embedded H2 file database so the app runs with no setup.
-  # Point these at PostgreSQL (see application-postgres.yml) for anything real.
+  # Point these at PostgreSQL (see application-postgres.yml) for anything real. Without
+  # AUTO_SERVER: it opened an H2 TCP listener on every interface so a second process could
+  # share the file, and nothing does (OPS-6).
   datasource:
-    url: jdbc:h2:file:./data/cert-alert;DB_CLOSE_DELAY=-1;AUTO_SERVER=TRUE
+    url: jdbc:h2:file:./data/cert-alert;DB_CLOSE_DELAY=-1
     username: sa
     password: ""
     driver-class-name: org.h2.Driver
@@ -61,13 +63,20 @@ spring:
   jackson:
     default-property-inclusion: non_null
 
-  # What the pages are made of: kept by the browser, which asks whether each has changed
-  # and is answered 304 by its content's ETag until a release changes it. Not by modification
-  # time, which is the same for every file of every release in a reproducibly built jar.
-  # Served on a filter chain of their own that never reads the session (StaticAssetsConfig).
-  # The pages themselves are never cached.
+  # What the pages are made of. Scripts, stylesheets and libraries are linked at addresses
+  # that name their content (/js/app-<md5>.js, /webjars/jquery/4.0.0/...), which the browser
+  # keeps for a year without asking again: see StaticAssetHandlers. Everything else here -
+  # images, the favicon, and any address that does not name this release's content - is kept
+  # by the browser, which asks whether it has changed and is answered 304 by its content's
+  # ETag. Not by modification time, which is the same for every file of every release in a
+  # reproducibly built jar. Served on a filter chain of their own that never reads the session
+  # (StaticAssetsConfig). The pages themselves are never cached.
   web:
     resources:
+      chain:
+        # Rewrites the pages' @{...} links to those addresses. On already wherever the library
+        # locator is on the classpath; said here so that does not decide it.
+        enabled: true
       cache:
         use-last-modified: false
         cachecontrol:
@@ -119,6 +128,13 @@ server:
   port: 8080
   error:
     include-message: never
+
+  # Stylesheets and scripts go out gzipped where the browser accepts it: tabler.min.css is 635 KB
+  # as it is and about 80 KB compressed. Pages and JSON are left as they are. Off if a proxy in
+  # front already compresses (CERT_ALERT_COMPRESSION=false); compressing twice gains nothing.
+  compression:
+    enabled: ${CERT_ALERT_COMPRESSION:true}
+    mime-types: text/css,text/javascript,application/javascript
 
   # Redirects say "/login", not "http://<the host this server thinks it has>/login". Behind a
   # proxy that does not pass the original host and scheme on (or before
@@ -186,6 +202,10 @@ management:
   endpoint:
     health:
       show-details: when-authorized
+      # Whose sign-in shows the details (OPS-8). With no roles, Spring Boot counts anybody
+      # signed in as authorized; the components name the directory, the mail server and the
+      # audit sinks.
+      roles: ADMIN
       # Liveness and readiness as their own endpoints. An orchestrator should probe these,
       # not the aggregate: the aggregate turns DOWN when the directory is unreachable, and
       # that is not a reason to restart a process that is still serving cached data
@@ -198,13 +218,17 @@ management:
         # The process itself, nothing it talks to.
         liveness:
           include: livenessState
-        # What it cannot serve without: the database, and an audit log it can write (a
-        # sign-in that cannot be audited is refused). Not the directory: everything here
-        # is served from the cache and certificates sign in from it, so a directory outage
-        # is a reason to page somebody, not to stop serving. Add ldap here
-        # (MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE) to make it one.
+        # Whether this replica may be sent requests: started, and an audit log it can write
+        # (a sign-in that cannot be audited is refused). Not the database, which every
+        # replica shares: when it is slow, or the connection pool is busy, every replica
+        # would fail its probe at once and the load balancer would answer nothing at all,
+        # where waiting a few seconds would have served the page. A database that is down is
+        # still DOWN in /actuator/health, for monitoring. Not the directory either:
+        # everything here is served from the cache and certificates sign in from it, so a
+        # directory outage is a reason to page somebody, not to stop serving. Add db or ldap
+        # here (MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE) to make it one.
         readiness:
-          include: readinessState,db,auditLog
+          include: readinessState,auditLog
 
 # The ENS Solutions license is not configured here. Where it is kept comes from the
 # environment - ENS_LICENSE_FILE (default /etc/ens/certalert.lic) and ENS_LICENSE_STATE_DIR
@@ -439,6 +463,22 @@ cert-alert:
     # servers are expected to keep their own contacts current.
     contact-editors: ADMIN
 
+    # What a sign-in asks the directory as it happens. A certificate or single sign-on is
+    # matched to the cached copy of the directory; check-standing also asks the directory
+    # whether that entry still exists and is not disabled or locked (nsAccountLock, Active
+    # Directory's ACCOUNTDISABLE and lockout, password-policy locks), so a person removed or
+    # disabled there is refused at their next request rather than at the next prune. A yes is
+    # remembered for standing-cache-for; a no is asked again every time. when-unreachable:
+    # refuse (a directory outage stops certificate and single sign-on sign-ins) or allow
+    # (they sign in from the cache, with a warning). directory-timeout bounds each answer a
+    # sign-in waits for - groups, standing, a single sign-on lookup, a password bind - where
+    # it is shorter than spring.ldap's read timeout, which is sized for a sweep's pages.
+    sign-in:
+      check-standing: ${CERT_ALERT_SIGN_IN_CHECK_STANDING:true}
+      standing-cache-for: ${CERT_ALERT_SIGN_IN_STANDING_CACHE_FOR:5m}
+      when-unreachable: ${CERT_ALERT_SIGN_IN_WHEN_UNREACHABLE:refuse}
+      directory-timeout: ${CERT_ALERT_SIGN_IN_DIRECTORY_TIMEOUT:10s}
+
     x509:
       enabled: true
       # Match the presented certificate against the ones the directory publishes, by
@@ -533,6 +573,9 @@ cert-alert:
     # Most of the fetched lists held at once, counted as downloaded (a parsed list is several
     # times that on the heap); the least recently used is dropped first. Cleared after a run.
     crl-cache-max-bytes: 67108864
+    # And of the heap they take parsed - 12 to 15 times their download - as estimated from it.
+    # 0 is 15% of the maximum heap.
+    crl-cache-max-heap: 0
     # Counted as it downloads; a list over this is dropped there and then.
     max-crl-bytes: 16777216
     connect-timeout: 10s
@@ -544,10 +587,14 @@ cert-alert:
     max-run-time: 20h
     # Where lists and responders may be fetched from, when set: host names, *.domain, or
     # addresses and ranges (10.20.0.0/16). Empty: wherever the certificates say - except
-    # link-local and cloud metadata addresses, which are never fetched from, and loopback,
-    # which is only fetched from when named here. The hosts of default-ocsp-url and
+    # link-local, cloud metadata, unspecified, multicast and broadcast addresses (and IPv6
+    # forms carrying them), which are never fetched from, and loopback, which is only fetched
+    # from when named here. The hosts of default-ocsp-url and
     # default-crl-url are always allowed. Redirects are followed to http and https only.
     allowed-hosts: ${CERT_ALERT_REVOCATION_ALLOWED_HOSTS:}
+    # Refuse private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) unless
+    # allowed-hosts names them. Off: an internal authority's responder is often on one.
+    block-private-networks: ${CERT_ALERT_REVOCATION_BLOCK_PRIVATE_NETWORKS:false}
 
   # Asking a server's endpoint what it is actually serving, from its page. The one
   # outbound connection here that is not to the directory or the mail server, and the only
@@ -558,8 +605,15 @@ cert-alert:
     default-port: 443
     connect-timeout: 5s
     read-timeout: 5s
+    # How many probes run at once on a replica (more are refused as busy), and how soon the
+    # same server may be probed again on any port.
+    concurrent: 4
+    cooldown: 10s
     # Never connected to, whatever a directory entry's serverURL says: loopback, link-local
-    # (cloud metadata), unspecified, multicast and broadcast. Remove an entry to allow it.
+    # (cloud metadata), unspecified, multicast and broadcast, and an IPv6 address carrying one
+    # of them. Remove an entry to allow it - except link-local, cloud metadata, unspecified,
+    # multicast and broadcast addresses, which no outbound connection here goes to whatever
+    # this says (README, "What the server is actually serving").
     refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
 
   # Post-quantum compliance (licensed as risk analysis, risky-names; the TLS test as
@@ -584,8 +638,8 @@ cert-alert:
     report-for: 60s
     endpoint-test:
       # Never connected to, whatever a directory entry says: loopback, link-local (cloud
-      # metadata), unspecified, multicast, broadcast. The probe's switch and timeouts
-      # (cert-alert.probe) apply as well.
+      # metadata), unspecified, multicast, broadcast - the last four whatever this says, as
+      # for the probe. The probe's switch and timeouts (cert-alert.probe) apply as well.
       refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
       # The same server is not tested again sooner than this, nor while it is being tested,
       # on this replica or another.
@@ -691,9 +745,10 @@ cert-alert:
       # started in. Set it in your own configuration, or in the environment as
       # CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY.
       # template-directory: /etc/cert-alert/templates
-    # Off by default. When on, removes notifications read more than "after" ago, and those
-    # addressed to nobody who can sign in to read them (a distribution list, a serverPOC that
-    # names no entry) once older than "after" and repeat-after.
+    # Off by default. When on, removes notifications read, and those addressed to nobody who
+    # can sign in to read them (a distribution list, a serverPOC that names no entry), once
+    # older than both "after" and repeat-after. A read round-up stays: the round-up keeps
+    # its own up to date and removes it when there is nothing left to report.
     retention:
       enabled: false
       after: 90d
@@ -726,6 +781,10 @@ cert-alert:
     max-rows: 200000
     report-max-rows: 50000
     max-reports-per-user: 20
+    # How many downloads (the inventory export, the post-quantum files and PDF) one replica
+    # writes at once; one more is answered 429 with Retry-After. Each holds a database
+    # connection while it writes.
+    max-concurrent: 2
     # Domains a scheduled report may be sent to (example.gov, or *.mil). Required: while it is
     # empty no report can be scheduled or sent.
     report-recipient-domains: []
@@ -744,6 +803,22 @@ cert-alert:
     # A token's reads are audited as one api.token-used event per this interval.
     use-audit-interval: 1h
     max-page-size: 500
+    # The longest the database may spend on one draw of a search table (people, servers,
+    # certificates, audit records), page and count together. Ordinary draws take well under a
+    # second; this stops one request occupying a connection for minutes.
+    table-query-timeout-seconds: ${CERT_ALERT_API_TABLE_QUERY_TIMEOUT_SECONDS:30}
+    # How long a search table's "of N total" figure is kept before the whole table is counted
+    # again: one count(*) a minute per table rather than one per draw. 0s counts every draw.
+    table-total-kept-for: 1m
+
+  # Trigram indexes for the people and servers tables' free-text search, PostgreSQL only.
+  # On: built in the background at startup where missing (CONCURRENTLY, by one replica);
+  # off: dropped where present. Measured on 201,268 people, a rare-term search went from
+  # 490 ms to 0.3 ms - but the indexes took 50 MB beside a 58 MB table, and a sweep's update
+  # of every row took twice as long and wrote about four times the WAL. Turn on where the
+  # directory is large and searched. Needs the pg_trgm extension (CREATE EXTENSION pg_trgm).
+  search:
+    trigram-indexes: ${CERT_ALERT_SEARCH_TRIGRAM_INDEXES:false}
 
   # Outbound webhooks for expiry alerts and job results, configured on Admin > Integrations.
   # Signed with HMAC-SHA256; https only; never to loopback, link-local or metadata addresses.
@@ -862,7 +937,9 @@ ens:
     stdout: ${ENS_AUDIT_STDOUT:true}
     # A JSONL file, e.g. /var/log/ens/certalert/audit.jsonl, rotated daily or at 100 MB.
     file: ${ENS_AUDIT_FILE:}
+    # Days of rotated files to keep, and the most they may add up to (the oldest go first).
     file-keep: ${ENS_AUDIT_FILE_KEEP:30}
+    file-max-total: ${ENS_AUDIT_FILE_MAX_TOTAL:800MB}
     # 0 keeps everything. Above 0, events older than this many days are pruned daily once
     # every forwarding output has delivered them.
     retention-days: ${ENS_AUDIT_RETENTION_DAYS:0}

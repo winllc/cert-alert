@@ -1,5 +1,6 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.config.ProbeProperties;
 import com.winllc.certalert.domain.AuditAction;
 import com.winllc.certalert.domain.AuditEvent;
@@ -7,6 +8,7 @@ import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.domain.ProbeFinding;
 import com.winllc.certalert.net.AddressRange;
+import com.winllc.certalert.net.OutboundAddressPolicy;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -22,6 +24,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -44,6 +49,11 @@ import org.springframework.stereotype.Service;
 public class ServerProbeService {
 
     private static final Logger log = LoggerFactory.getLogger(ServerProbeService.class);
+
+    /** The subject alternative name types: dNSName and iPAddress (RFC 5280). */
+    private static final int DNS_NAME = 2;
+
+    private static final int IP_ADDRESS = 7;
 
     private final DirectoryServerRepository servers;
     private final TlsEndpointProbe probe;
@@ -68,7 +78,14 @@ public class ServerProbeService {
                 .map(String::trim)
                 .map(AddressRange::parse)
                 .toList();
+        this.running = new Semaphore(Math.max(1, properties.getConcurrent()));
     }
+
+    /** Probes under way on this replica, bounded by {@code cert-alert.probe.concurrent}. */
+    private final Semaphore running;
+
+    /** When each server was last probed here, for {@code cert-alert.probe.cooldown}. */
+    private final java.util.Map<Long, Instant> lastProbed = new ConcurrentHashMap<>();
 
     /** What the endpoint presented, and what is wrong with it. */
     public record Result(
@@ -111,8 +128,9 @@ public class ServerProbeService {
      *
      * @param port the port to ask on, or null for the one its URL names
      * @param actor who asked, for the audit trail
-     * @throws ProbeUnavailableException if probing is switched off, or the entry says
-     *     nothing about where the server is
+     * @throws ProbeUnavailableException if probing is switched off, the entry says nothing
+     *     about where the server is, or the server was probed within the cooldown
+     * @throws RejectedExecutionException where as many probes as may run at once already are
      */
     // No transaction around the whole: the handshake can take ten seconds and more, and a
     // pooled database connection held for it is one nobody else can have. The server (with
@@ -131,6 +149,48 @@ public class ServerProbeService {
                                 + "no address to connect to"));
 
         Instant now = Instant.now(clock);
+        claimCooldown(serverId, now);
+        if (!running.tryAcquire()) {
+            lastProbed.remove(serverId, now);
+            throw new RejectedExecutionException(
+                    "As many endpoint probes as may run at once are running now; try again in a minute");
+        }
+        try {
+            return probe(server, address, actor, now);
+        } finally {
+            running.release();
+        }
+    }
+
+    /**
+     * Claims this server's turn, or refuses: once per cooldown per server, whatever the port.
+     * Atomic, so that clicks arriving together cannot all find the server unclaimed.
+     */
+    private void claimCooldown(Long serverId, Instant now) {
+        java.time.Duration cooldown = properties.getCooldown();
+        if (cooldown.isZero() || cooldown.isNegative()) {
+            return;
+        }
+        if (lastProbed.size() > 10_000) {
+            lastProbed.values().removeIf(at -> !at.plus(cooldown).isAfter(now));
+        }
+        Instant[] refusedSince = new Instant[1];
+        lastProbed.compute(serverId, (id, last) -> {
+            if (last != null && last.plus(cooldown).isAfter(now)) {
+                refusedSince[0] = last;
+                return last;
+            }
+            return now;
+        });
+        if (refusedSince[0] != null) {
+            Instant ready = refusedSince[0].plus(cooldown);
+            throw new ProbeUnavailableException("Probed moments ago",
+                    "This server was probed at %s; it can be probed again in %d seconds"
+                            .formatted(refusedSince[0], Math.max(1, java.time.Duration.between(now, ready).toSeconds())));
+        }
+    }
+
+    private Result probe(DirectoryServer server, EndpointAddress address, String actor, Instant now) {
         Optional<CachedCertificate> latest = CertificateIssuance.mostRecentlyIssued(server.getCertificates());
         Expected expected = latest.map(certificate -> new Expected(
                         certificate.getSerialNumber(),
@@ -147,7 +207,10 @@ public class ServerProbeService {
             TlsEndpointProbe.Handshake handshake = probe.probe(checked, address.host(), address.port());
             result = describe(address, handshake, server.getCertificates(), latest.orElse(null), expected, now);
         } catch (EndpointProbeException e) {
-            log.info("Probe of {} for '{}' failed: {}", address, server.getDn(), e.getMessage());
+            // The host and the DN are the directory's, and the failure names the host: one line
+            // each, so an entry cannot write log lines of its own (OUT-6).
+            log.info("Probe of {} for '{}' failed: {}",
+                    LogSafe.oneLine(address), LogSafe.oneLine(server.getDn()), LogSafe.oneLine(e.getMessage()));
             result = new Result(
                     address.host(), address.port(), false, e.getMessage(),
                     null, null, null, null, List.of(), expected, Set.of(), now);
@@ -159,7 +222,11 @@ public class ServerProbeService {
         return result;
     }
 
-    /** The first address the name resolves to, once every one of them has been checked. */
+    /**
+     * The first address the name resolves to, once every one of them has been checked: against
+     * {@code cert-alert.probe.refused-networks}, and against the addresses no outbound
+     * connection here goes to, whatever that list says (OUT-8).
+     */
     private InetAddress resolveAndCheck(String host) {
         InetAddress[] addresses;
         try {
@@ -168,12 +235,10 @@ public class ServerProbeService {
             throw new EndpointProbeException("'%s' does not resolve".formatted(host), e);
         }
         for (InetAddress resolved : addresses) {
-            for (AddressRange range : refused) {
-                if (range.matches(resolved)) {
-                    throw new EndpointProbeException(
-                            "%s resolves to %s, in %s, which cert-alert.probe.refused-networks refuses"
-                                    .formatted(host, resolved.getHostAddress(), range));
-                }
+            String refusal = OutboundAddressPolicy.refusal(resolved, refused, "cert-alert.probe.refused-networks");
+            if (refusal != null) {
+                throw new EndpointProbeException(
+                        "%s resolves to %s, %s".formatted(host, resolved.getHostAddress(), refusal));
             }
         }
         return addresses[0];
@@ -209,7 +274,7 @@ public class ServerProbeService {
         if (leaf.getNotBefore().toInstant().isAfter(now)) {
             findings.add(ProbeFinding.NOT_YET_VALID);
         }
-        if (!hostMatches(address.host(), leaf, names)) {
+        if (!hostMatches(address.host(), leaf)) {
             findings.add(ProbeFinding.NAME_MISMATCH);
         }
         boolean selfSigned = leaf.getSubjectX500Principal().equals(leaf.getIssuerX500Principal());
@@ -272,13 +337,25 @@ public class ServerProbeService {
      * <p>Subject alternative names decide it, with the common name as the fallback for a
      * certificate old enough not to carry any. A wildcard covers one label and not a dot,
      * so {@code *.example.gov} is good for {@code web01.example.gov} and not for
-     * {@code web01.eu.example.gov}. An address is compared literally: a certificate naming
-     * an IP is unusual, and a name never matches one.
+     * {@code web01.eu.example.gov}.
+     *
+     * <p>An address is good only for an iPAddress name holding the same address, compared as
+     * addresses: a URL's IPv6 host keeps its brackets ({@code [2001:db8::1]}), and the JDK
+     * writes the certificate's address out in full ({@code 2001:db8:0:0:0:0:0:1}), so as
+     * strings no IPv6 endpoint ever matched. A DNS name never matches an address, even one
+     * that reads as the address, and the common name is not read for one. Recognised as an
+     * address by its shape alone, so nothing here looks a name up.
      */
-    static boolean hostMatches(String host, X509Certificate leaf, List<String> names) {
+    static boolean hostMatches(String host, X509Certificate leaf) {
+        List<String> dnsNames = subjectAlternativeNames(leaf, DNS_NAME);
+        List<String> addresses = subjectAlternativeNames(leaf, IP_ADDRESS);
+        InetAddress wantedAddress = AddressRange.literal(host);
+        if (wantedAddress != null) {
+            return addresses.stream().map(AddressRange::literal).anyMatch(wantedAddress::equals);
+        }
         String wanted = host.toLowerCase(Locale.ROOT);
-        List<String> candidates = new ArrayList<>(names);
-        if (candidates.isEmpty()) {
+        List<String> candidates = new ArrayList<>(dnsNames);
+        if (dnsNames.isEmpty() && addresses.isEmpty()) {
             commonNameOf(leaf).ifPresent(candidates::add);
         }
         for (String name : candidates) {
@@ -314,20 +391,25 @@ public class ServerProbeService {
         return Optional.empty();
     }
 
+    /** The names an endpoint answers to, as the certificate gives them: DNS names and addresses. */
     private static List<String> dnsNames(X509Certificate leaf) {
+        return subjectAlternativeNames(leaf, DNS_NAME, IP_ADDRESS);
+    }
+
+    private static List<String> subjectAlternativeNames(X509Certificate leaf, Integer... types) {
         try {
             Collection<List<?>> names = leaf.getSubjectAlternativeNames();
             if (names == null) {
                 return List.of();
             }
-            List<String> dns = new ArrayList<>();
+            List<Integer> wanted = List.of(types);
+            List<String> found = new ArrayList<>();
             for (List<?> entry : names) {
-                // 2 is dNSName, 7 is iPAddress: both are names an endpoint answers to.
-                if (entry.size() >= 2 && (Integer.valueOf(2).equals(entry.get(0)) || Integer.valueOf(7).equals(entry.get(0)))) {
-                    dns.add(String.valueOf(entry.get(1)));
+                if (entry.size() >= 2 && wanted.contains(entry.get(0))) {
+                    found.add(String.valueOf(entry.get(1)));
                 }
             }
-            return dns;
+            return found;
         } catch (CertificateParsingException e) {
             log.debug("Could not read the names from the presented certificate", e);
             return List.of();

@@ -26,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.FactorGrantedAuthority;
@@ -47,6 +48,7 @@ import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.servlet.FlashMap;
+import org.springframework.web.servlet.support.SessionFlashMapManager;
 
 /**
  * Every kind of value this application keeps in a session, written to the database and read
@@ -174,6 +176,32 @@ class StoredSessionAttributesTest {
         assertThat(roundTrip("at", now)).isEqualTo(now);
         assertThat(roundTrip("limit", Duration.ofMinutes(15))).isEqualTo(Duration.ofMinutes(15));
         assertThat(roundTrip("ended", "concurrent")).isEqualTo("concurrent");
+    }
+
+    /**
+     * A flash message as Spring MVC really keeps it: the redirect's flash map goes into the
+     * session inside the holder {@link SessionFlashMapManager} chooses (a CopyOnWriteArrayList,
+     * not the ArrayList above), and must come back from the database for the redirected page.
+     */
+    @Test
+    void aFlashMessageSavedBySpringMvcComesBack() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/admin/license");
+        SessionFlashMapManager flashMaps = new SessionFlashMapManager();
+        FlashMap flash = new FlashMap();
+        flash.put("error", "That license was not installed.");
+        flash.setTargetRequestPath("/admin/license");
+        flashMaps.saveOutputFlashMap(flash, request, new MockHttpServletResponse());
+
+        String name = SessionFlashMapManager.class.getName() + ".FLASH_MAPS";
+        Object held = request.getSession().getAttribute(name);
+        assertThat(held).as("what Spring MVC put in the session").isInstanceOf(List.class);
+
+        Object back = roundTrip(name, held);
+        assertThat(back).as("the flash maps, read back from the database").isInstanceOf(List.class);
+        assertThat((List<?>) back).singleElement().isInstanceOfSatisfying(FlashMap.class, read -> {
+            assertThat(read.get("error")).isEqualTo("That license was not installed.");
+            assertThat(read.getTargetRequestPath()).isEqualTo("/admin/license");
+        });
     }
 
     /**

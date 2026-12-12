@@ -78,6 +78,8 @@ public record PqcPolicy(
 
     private String fingerprint() {
         StringBuilder text = new StringBuilder(standards.revision());
+        // The classifier's own rules: a change to them reclassifies as a new standards file does.
+        text.append("|rules=").append(PqcClassifier.RULES);
         for (PqcStandards.Milestone milestone : framework.milestones()) {
             text.append('|').append(milestone.id()).append('=').append(milestone.date()).append(milestone.action());
         }

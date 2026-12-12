@@ -3,17 +3,28 @@
  *
  * The log is paged and filtered server side (/api/v1/admin/audit/events): this script only
  * reads the filter form into a query string, renders a page, and opens one event in full.
- * Export links carry the same query string, so an export is exactly what is on screen,
- * without the paging. Verification, the delivery panel and the API tokens are small calls
+ * An export posts the same fields as a form, so it is exactly what is on screen, without
+ * the paging. Verification, the delivery panel and the API tokens are small calls
  * of their own. Every request carries the CSRF token (set up in directory-table.js).
  */
 (function (window, $) {
     'use strict';
 
-    var API = '/api/v1/admin/audit';
+    var API = CertAlert.url('/api/v1/admin/audit');
     var PAGE_SIZE = 25;
     var page = 0;
-    var totalPages = 0;
+    var lastPage = true;
+    // The seq each page starts below, so the next page is read by seq's index rather than by
+    // skipping every event ahead of it (AUD-6). pageStarts[0] is the newest end: nothing.
+    var pageStarts = [null];
+    // A text search reads every event in its window, so the server wants one (a From date, at
+    // most 92 days before To): a From date this many days back is filled in when there is none.
+    var TEXT_DEFAULT_DAYS = 30;
+
+    function firstPage() {
+        page = 0;
+        pageStarts = [null];
+    }
 
     var SEVERITY_BADGE = {
         info: 'bg-secondary-lt',
@@ -68,16 +79,36 @@
             + '<span title="' + esc(row.targetId || '') + '">' + esc(label) + '</span>';
     }
 
+    /** The page being fetched: an answer to any other is out of date when it arrives (FE-5). */
+    var loading = null;
+
     function load() {
         var params = filterQuery();
         params.set('page', page);
         params.set('size', PAGE_SIZE);
-        $.getJSON(API + '/events?' + params.toString())
+        if (pageStarts[page] != null) {
+            params.set('before', pageStarts[page]);
+        }
+        if (loading) {
+            loading.abort();
+        }
+        var request = loading = $.getJSON(API + '/events?' + params.toString());
+        request
             .done(function (result) {
-                totalPages = result.totalPages;
+                if (request !== loading) {
+                    return;
+                }
+                lastPage = result.last;
+                if (!result.last && result.content.length) {
+                    pageStarts[page + 1] = result.content[result.content.length - 1].seq;
+                }
                 var rows = result.content.map(function (row) {
+                    // The time opens the event: a button, so the keyboard reaches it (FE-11); the
+                    // rest of the row still answers a click.
                     return '<tr class="audit-row" data-seq="' + esc(row.seq) + '" style="cursor:pointer">'
-                        + '<td class="mono audit-when">' + when(row.time) + '</td>'
+                        + '<td class="mono audit-when"><button type="button" class="btn btn-link p-0 mono audit-open"'
+                        + ' data-seq="' + esc(row.seq) + '">' + when(row.time)
+                        + '<span class="visually-hidden">: event ' + esc(row.seq) + ', details</span></button></td>'
                         + '<td><span class="badge ' + (SEVERITY_BADGE[row.severity] || 'bg-secondary-lt') + '">'
                         + esc(row.severity) + '</span></td>'
                         + '<td class="mono">' + esc(row.action) + '</td>'
@@ -96,18 +127,50 @@
                     + result.totalElements.toLocaleString());
                 // Said to assistive technology as well as shown: a grey link is still a link.
                 $('#audit-prev').attr('aria-disabled', String(page === 0)).parent().toggleClass('disabled', page === 0);
-                $('#audit-next').attr('aria-disabled', String(page + 1 >= totalPages))
-                    .parent().toggleClass('disabled', page + 1 >= totalPages);
+                $('#audit-next').attr('aria-disabled', String(lastPage))
+                    .parent().toggleClass('disabled', lastPage);
             })
             .fail(function (xhr) {
+                if (request !== loading || xhr.statusText === 'abort') {
+                    return;
+                }
+                if (xhr.status === 400) {
+                    var problem = xhr.responseJSON || {};
+                    $('#audit-log tbody').html('<tr><td colspan="7" class="text-danger">'
+                        + esc(problem.detail || problem.message || 'The filter could not be used') + '</td></tr>');
+                    $('#audit-page-info').text('');
+                    return;
+                }
                 CertAlert.handleUnauthorized(xhr);
             });
     }
 
-    function exportLink(format) {
+    /**
+     * Downloads the export as a form POST carrying the CSRF token: it writes to the trail, so
+     * it is not a link another site could send an administrator to (WEB-11). The fields are
+     * the filter on screen, so the export is exactly what is shown.
+     */
+    function exportAs(format) {
         var params = filterQuery();
         params.set('format', format);
-        return API + '/export?' + params.toString();
+        var form = document.createElement('form');
+        form.method = 'post';
+        form.action = API + '/export';
+        form.hidden = true;
+        var token = $('meta[name="_csrf"]').attr('content');
+        if (token) {
+            params.set('_csrf', token);
+        }
+        params.forEach(function (value, name) {
+            var input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = name;
+            input.value = value;
+            form.appendChild(input);
+        });
+        document.body.appendChild(form);
+        form.submit();
+        form.remove();
     }
 
     function showDetail(seq) {
@@ -139,6 +202,21 @@
             });
     }
 
+    /**
+     * What an output has still to deliver. Stdout and the file have nothing waiting - each
+     * replica writes them as its events commit - and the server sends no number for them.
+     */
+    function backlog(output) {
+        if (!output.enabled) {
+            return '';
+        }
+        if (output.backlog === null || output.backlog === undefined) {
+            return '<span class="text-secondary" title="Written as each event commits, by the replica that '
+                + 'commits it: nothing waits">n/a</span>';
+        }
+        return esc(output.backlog);
+    }
+
     function loadDelivery() {
         $.getJSON(API + '/delivery')
             .done(function (status) {
@@ -150,7 +228,7 @@
                             : '<span class="badge bg-green-lt">on</span>';
                     return '<tr><td>' + esc(output.output) + '</td><td>' + state + '</td>'
                         + '<td>' + (output.enabled && output.lastSeq ? 'seq ' + esc(output.lastSeq) + ' · ' + when(output.deliveredAt) : '') + '</td>'
-                        + '<td>' + (output.enabled ? esc(output.backlog) : '') + '</td>'
+                        + '<td>' + backlog(output) + '</td>'
                         + '<td class="small text-break">' + (output.lastError ? esc(output.lastError) + ' · ' + when(output.lastErrorAt) : '') + '</td></tr>';
                 }).join(''));
             })
@@ -235,12 +313,12 @@
         });
         $('#audit-filters').on('submit', function (event) {
             event.preventDefault();
-            page = 0;
+            firstPage();
             chips.render();
             load();
         }).on('reset', function () {
             window.setTimeout(function () {
-                page = 0;
+                firstPage();
                 chips.render();
                 load();
             }, 0);
@@ -249,7 +327,13 @@
         $('#f-q').on('input', function () {
             window.clearTimeout(searchTimer);
             searchTimer = window.setTimeout(function () {
-                page = 0;
+                var from = document.getElementById('f-from');
+                if (document.getElementById('f-q').value.trim() !== '' && from && !from.value) {
+                    var since = new Date(Date.now() - TEXT_DEFAULT_DAYS * 86400000);
+                    from.value = since.toISOString().slice(0, 10);
+                    chips.render();
+                }
+                firstPage();
                 load();
             }, 400);
         });
@@ -262,7 +346,7 @@
         });
         $('#audit-next').on('click', function (event) {
             event.preventDefault();
-            if (page + 1 < totalPages) {
+            if (!lastPage) {
                 page++;
                 load();
             }
@@ -272,38 +356,41 @@
         });
         $('#audit-export-csv').on('click', function (event) {
             event.preventDefault();
-            window.location.href = exportLink('csv');
+            exportAs('csv');
         });
         $('#audit-export-ndjson').on('click', function (event) {
             event.preventDefault();
-            window.location.href = exportLink('ndjson');
+            exportAs('ndjson');
         });
         $('#audit-verify').on('click', verify);
         $('#audit-token-form').on('submit', function (event) {
             event.preventDefault();
+            // One token per press: a second would replace the secret shown before it was
+            // seen, and stay active (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: API + '/tokens',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({name: $('#audit-token-name').val()})
+                });
+            });
+            if (!sent) {
+                return;
+            }
             $('#audit-token-message').text('');
-            $.ajax({
-                url: API + '/tokens',
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({name: $('#audit-token-name').val()})
-            }).done(function (created) {
+            sent.done(function (created) {
                 $('#audit-token-secret').val(created.secret);
                 $('#audit-token-created').removeClass('d-none');
+                // A new secret, not yet copied, whatever the button said of the last one.
+                $('#audit-token-copy').text('Copy');
                 $('#audit-token-name').val('');
                 loadTokens();
                 load();
             }).fail(sayTokenError);
         });
         $('#audit-token-copy').on('click', function () {
-            var secret = document.getElementById('audit-token-secret');
-            secret.select();
-            if (navigator.clipboard) {
-                navigator.clipboard.writeText(secret.value);
-            } else {
-                document.execCommand('copy');
-            }
-            $(this).text('Copied');
+            CertAlert.copyField(document.getElementById('audit-token-secret'), this);
         });
         $('#audit-tokens').on('click', '.audit-token-revoke', function () {
             var id = this.getAttribute('data-id');

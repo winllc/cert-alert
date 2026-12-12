@@ -98,7 +98,29 @@ public class LicenseAudit {
         }
     }
 
-    public void installed(LicenseCheck check) {
+    /**
+     * Someone is about to install a license: recorded before anything is stored, and failing
+     * the upload where it cannot be. The store commits on its own, so what it then installed
+     * cannot be undone if the record of it fails.
+     */
+    public void installRequested(int characters) {
+        audit.record(AuditRecord.of(AuditRecord.Category.LICENSE, "license.install-requested")
+                .detail("characters", characters));
+    }
+
+    /**
+     * A license installed: recorded after it is in place, so a record that cannot be written
+     * is reported rather than thrown - the install has happened.
+     *
+     * @return whether it was written
+     */
+    public boolean installedQuietly(LicenseCheck check) {
+        boolean written = audit.recordQuietly(installedEvent(check));
+        observe(check);
+        return written;
+    }
+
+    private AuditRecord installedEvent(LicenseCheck check) {
         AuditRecord event = AuditRecord.of(AuditRecord.Category.LICENSE, "license.installed")
                 .severity(AuditRecord.Severity.NOTICE)
                 .detail("state", check.state().name())
@@ -109,8 +131,7 @@ public class LicenseAudit {
         if (license != null) {
             event.target("license", license.id(), license.licensee());
         }
-        audit.record(event);
-        observe(check);
+        return event;
     }
 
     public void rejected(String reason, LicenseCheck check) {

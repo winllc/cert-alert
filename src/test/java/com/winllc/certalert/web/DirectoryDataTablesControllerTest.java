@@ -525,6 +525,57 @@ class DirectoryDataTablesControllerTest {
     }
 
     /** The day this many days from now, as the date inputs send it. */
+    /**
+     * WEB-2: requests that failed inside the library or the database as a 500 with an ERROR
+     * stack trace are refused as bad requests, or answered, instead.
+     */
+    @Test
+    void malformedDrawsAreBadRequestsNotInternalErrors() throws Exception {
+        String[] bodies = {
+            usersRequest(0, 10, null, null).replace("\"order\":[]", "\"order\":[{\"column\":999,\"dir\":\"asc\"}]"),
+            usersRequest(0, 10, null, null).replace("\"order\":[]", "\"order\":[{\"column\":1,\"dir\":\"x\"}]"),
+            usersRequest(0, 10, "a".repeat(300), null),
+            "{",
+        };
+        for (String body : bodies) {
+            mockMvc.perform(post(USERS).contentType(MediaType.APPLICATION_JSON).content(body).with(csrf()))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void anExpiryWindowBeyondAnyCertificateIsReadAsTheWidest() throws Exception {
+        for (String filter : new String[] {"expiringWithinDays=2147483647", "latestExpiryTo=9999-12-31"}) {
+            mockMvc.perform(post(USERS + "?" + filter)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(usersRequest(0, 10, null, null))
+                            .with(csrf()))
+                    .andExpect(status().isOk());
+        }
+        // A year the date parameter cannot be read as is the caller's mistake, not ours.
+        mockMvc.perform(post(USERS + "?latestExpiryTo=%2B99999-01-01")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(usersRequest(0, 10, null, null))
+                        .with(csrf()))
+                .andExpect(status().isBadRequest());
+    }
+
+    /** Twenty thousand copies of one searchable column took about 27 seconds; now it is refused. */
+    @Test
+    void aFloodOfColumnsIsRefusedQuickly() throws Exception {
+        StringBuilder columns = new StringBuilder();
+        for (int i = 0; i < 20_000; i++) {
+            columns.append(i == 0 ? "" : ",").append("{\"data\":\"dn\",\"name\":\"\",\"searchable\":true,"
+                    + "\"orderable\":false,\"search\":{\"value\":\"\",\"regex\":false}}");
+        }
+        String body = "{\"draw\":1,\"start\":0,\"length\":10,\"search\":{\"value\":\"a\",\"regex\":false},"
+                + "\"order\":[],\"columns\":[" + columns + "]}";
+        long started = System.nanoTime();
+        mockMvc.perform(post(USERS).contentType(MediaType.APPLICATION_JSON).content(body).with(csrf()))
+                .andExpect(status().isBadRequest());
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+    }
+
     private String day(int daysFromNow) {
         return LocalDate.ofInstant(Instant.now().plus(Duration.ofDays(daysFromNow)), ZoneOffset.UTC).toString();
     }

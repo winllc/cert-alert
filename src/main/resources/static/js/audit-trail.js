@@ -14,6 +14,7 @@
     var ACTION_BADGE = {
         ENTRY_DISCOVERED: 'bg-secondary-lt',
         ENTRY_PRUNED: 'bg-red-lt',
+        ENTRY_REMOVED: 'bg-red-lt',
         CERTIFICATE_CACHED: 'bg-green-lt',
         CERTIFICATE_REMOVED: 'bg-orange-lt',
         CERTIFICATE_STATUS_CHANGED: 'bg-yellow-lt',
@@ -24,7 +25,7 @@
     };
 
     function url(kind, id, page) {
-        return '/api/v1/' + kind + '/' + encodeURIComponent(id) + '/audit?page=' + page + '&size=' + PAGE_SIZE;
+        return CertAlert.url('/api/v1/') + kind + '/' + encodeURIComponent(id) + '/audit?page=' + page + '&size=' + PAGE_SIZE;
     }
 
     /** The placeholder that goes into the expanded row before the history has loaded. */
@@ -69,7 +70,7 @@
         var id = $container.data('audit-id');
         // The quick look lives here; the searchable one is on the details page.
         var html = '<div class="audit-heading">History'
-            + '<a class="ms-2 fw-normal" href="/' + kind + '/' + CertAlert.escapeHtml(id) + '">all records &rarr;</a>'
+            + '<a class="ms-2 fw-normal" href="' + CertAlert.url('/' + kind + '/') + CertAlert.escapeHtml(id) + '">all records &rarr;</a>'
             + '</div>';
         if (page.totalElements === 0) {
             $container.html(html + '<div class="text-secondary">Nothing has happened to this entry yet.</div>');
@@ -92,8 +93,14 @@
     function load($container, page) {
         var kind = $container.data('audit-kind');
         var id = $container.data('audit-id');
-        $.getJSON(url(kind, id, page))
+        // The page last asked for: an answer for another arrived too late to show (FE-5).
+        var request = $.getJSON(url(kind, id, page));
+        $container.data('audit-request', request);
+        request
             .done(function (result) {
+                if ($container.data('audit-request') !== request) {
+                    return;
+                }
                 $container.data('audit-page', result.page);
                 render($container, result);
                 $container.find('.audit-previous').on('click', function () {

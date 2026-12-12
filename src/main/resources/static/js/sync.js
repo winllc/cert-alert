@@ -14,7 +14,7 @@
         if ($badge.length === 0) {
             return;
         }
-        $.getJSON('/api/v1/changelog').done(function (status) {
+        $.getJSON(CertAlert.url('/api/v1/changelog')).done(function (status) {
             if (!status.enabled) {
                 return;
             }
@@ -28,6 +28,11 @@
             } else if (lag != null && lag > 0) {
                 tone = 'bg-yellow-lt';
                 label = lag + ' change' + (lag === 1 ? '' : 's') + ' behind';
+            } else if (lag != null && lag < 0) {
+                // Read further than the directory says it has written: its changelog was
+                // reset, or this is another server. The next poll recovers with a sweep.
+                tone = 'bg-yellow-lt';
+                label = 'Ahead of the directory';
             }
             var detail = status.lastChangeNumber == null ? '' : ' · change ' + status.lastChangeNumber;
             $badge.removeClass('d-none')
@@ -51,7 +56,7 @@
                 .html('<span class="spinner-border spinner-border-sm me-2" role="status"></span>Syncing…');
             $status.text('');
 
-            CertAlert.runJob('/api/v1/sync')
+            CertAlert.runJob(CertAlert.url('/api/v1/sync'))
                 .done(function (results) {
                     $status.html(results.map(function (result) {
                         var tone = result.errors > 0 ? 'bg-red-lt' : 'bg-green-lt';
@@ -77,7 +82,7 @@
                         return;
                     }
                     if (xhr.status === 401) {
-                        window.location.href = '/login';
+                        window.location.href = CertAlert.url('/login');
                         return;
                     }
                     var detail = xhr.responseJSON && xhr.responseJSON.detail

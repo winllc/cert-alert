@@ -67,8 +67,8 @@ load_images() {
     tag_loaded_images
 }
 
-# docker save writes a Docker Hub image under its short name (postgres:17.11-alpine), and Podman 5
-# loads a short name as localhost/postgres:17.11-alpine, not as the docker.io/library/... the compose
+# docker save writes a Docker Hub image under its short name (postgres:17.12-alpine), and Podman 5
+# loads a short name as localhost/postgres:17.12-alpine, not as the docker.io/library/... the compose
 # file runs: Podman then pulled that image from Docker Hub after all, which an offline host cannot and
 # Docker Hub's anonymous pull limit refuses. So each docker.io image of images/IMAGES that is missing
 # under that name after loading, but there under localhost/, is tagged with its own name. Docker loads
@@ -380,7 +380,11 @@ wait_until_healthy() {
     id=$(service_container cert-alert)
     [ -n "$id" ] || die "no cert-alert container was started. See: ${COMPOSE_CMD[*]} logs cert-alert"
     say "Waiting for cert-alert to report healthy ..."
-    for _ in $(seq 1 60); do
+    # While Docker says "starting": the image allows a start 10 minutes (an upgrade's
+    # migrations on a large database), so wait a little longer than that before giving up.
+    local wait
+    wait=$(env_value CERT_ALERT_START_WAIT); wait=${wait:-900}
+    for _ in $(seq 1 $(( (wait + 4) / 5 ))); do
         # Podman runs health checks from systemd timers; running one here as well means the
         # status is current without waiting for the next tick.
         [ "$ENGINE" != podman ] || engine healthcheck run "$id" > /dev/null 2>&1 || true

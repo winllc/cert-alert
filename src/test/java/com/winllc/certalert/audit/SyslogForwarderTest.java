@@ -65,6 +65,73 @@ class SyslogForwarderTest {
         }
     }
 
+    /**
+     * AUD-16: close() waited for the send monitor, so stopping the application while a send was
+     * blocked on a collector that stopped reading waited out the whole write timeout (30 s by
+     * default). It closes the connection under the send instead, which then fails at once.
+     */
+    @Test
+    void closingWhileASendIsBlockedReturnsAtOnceAndFailsTheSend() throws Exception {
+        try (ServerSocket listener = new ServerSocket()) {
+            listener.setReceiveBufferSize(4096);
+            listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 5);
+            listener.setSoTimeout(5000);
+            SyslogForwarder forwarder = forwarder(listener.getLocalPort());
+            forwarder.writeTimeoutMillis = 60_000;
+            String big = "x".repeat(64 * 1024);
+            List<StoredEvent> batch = LongStream.rangeClosed(1, 200).mapToObj(i -> event(i, big)).toList();
+            java.util.concurrent.CompletableFuture<Void> sending = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    forwarder.send(batch);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            });
+            try (Socket accepted = listener.accept()) { // connected, and then never read
+                Thread.sleep(500); // the socket buffers fill and the write blocks
+                assertThat(sending).isNotDone();
+
+                assertTimeoutPreemptively(Duration.ofSeconds(5), forwarder::close);
+
+                assertThatThrownBy(() -> sending.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                        .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                        .hasRootCauseInstanceOf(java.net.SocketException.class);
+            } finally {
+                forwarder.close();
+                sending.cancel(true);
+            }
+        }
+    }
+
+    /**
+     * AUD-1: an event over about 64 KB could never be sent as a datagram, so UDP delivery
+     * failed on it for good and held the cursor - and retention - where it was. It goes as a
+     * stub saying which event it was.
+     */
+    @Test
+    void anEventTooLongForADatagramIsSentAsAStub() throws Exception {
+        try (java.net.DatagramSocket collector = new java.net.DatagramSocket(0, java.net.InetAddress.getLoopbackAddress())) {
+            collector.setSoTimeout(5000);
+            EnsAuditProperties.Syslog settings = new EnsAuditProperties.Syslog();
+            settings.setHost("127.0.0.1");
+            settings.setPort(collector.getLocalPort());
+            settings.setProtocol("udp");
+            settings.setFacility("local0");
+            SyslogForwarder udp = new SyslogForwarder(settings, "host-1", "certalert");
+            String hash = "a".repeat(64);
+            String longLine = "{\"actor\":\"" + "\u4e2d".repeat(23_000) + "\",\"hash\":\"" + hash + "\"}";
+
+            udp.send(List.of(event(41, longLine)));
+
+            java.net.DatagramPacket packet = new java.net.DatagramPacket(new byte[65_536], 65_536);
+            collector.receive(packet);
+            String received = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
+            assertThat(packet.getLength()).isLessThanOrEqualTo(SyslogForwarder.MAX_DATAGRAM_BYTES);
+            assertThat(received).contains("\"seq\":41").contains("\"truncated\":true").contains(hash);
+            udp.close();
+        }
+    }
+
     private static SyslogForwarder forwarder(int port) {
         EnsAuditProperties.Syslog settings = new EnsAuditProperties.Syslog();
         settings.setHost("127.0.0.1");

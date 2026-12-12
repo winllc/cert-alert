@@ -1,9 +1,15 @@
 package com.winllc.certalert.web;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.data.jpa.datatables.mapping.Column;
 import org.springframework.data.jpa.datatables.mapping.DataTablesInput;
 import org.springframework.data.jpa.datatables.mapping.DataTablesOutput;
+import org.springframework.data.jpa.datatables.mapping.Order;
+import org.springframework.data.jpa.datatables.mapping.Search;
 
 /**
  * What every search table's endpoint does around the DataTables library's {@code findAll}.
@@ -20,8 +26,23 @@ import org.springframework.data.jpa.datatables.mapping.DataTablesOutput;
  * table does not show - an audit record's source address or its whole JSON line, a joined
  * collection - could filter on it, and read it back a character at a time from the count of
  * matches. A column the table does not have is neither searched nor ordered by.
+ *
+ * <p>And the request's size is held to what a table sends. The library adds a predicate for
+ * every searchable column it is given, to the page query and to the count, so twenty
+ * thousand copies of one column made one request cost the database about 27 seconds; an
+ * order naming a column past the end, or a direction other than asc or desc, failed inside
+ * the library as a 500. Those are refused as bad requests (WEB-2).
  */
 public final class DataTablesRequests {
+
+    /** More columns than any table here has; the widest sends about fifteen. */
+    static final int MAX_COLUMNS = 64;
+
+    /** Sort columns: the UI sends one, and shift-click adds a few. */
+    static final int MAX_ORDERS = 8;
+
+    /** A search term, global or per column: longer than any DN or address searched for. */
+    static final int MAX_SEARCH = 256;
 
     /** The users table's columns (users-table.js). */
     public static final Map<String, String> USERS = same("id", "displayName", "uid", "email", "title", "employeeType",
@@ -60,7 +81,9 @@ public final class DataTablesRequests {
      * @param maxLength the most rows one page may ask for ({@code cert-alert.api.max-page-size})
      * @param columns the table's columns: what a column's {@code data} may be, and the entity
      *     path it is searched and ordered by
-     * @throws IllegalArgumentException for a length below 1, or SearchPanes, which no table here uses
+     * @throws IllegalArgumentException for a length below 1, SearchPanes (which no table here
+     *     uses), more columns or sort columns than a table has, a sort naming no column or no
+     *     direction, a search term longer than {@link #MAX_SEARCH}, or a negative start
      */
     public static DataTablesInput bounded(DataTablesInput input, int maxLength, Map<String, String> columns) {
         Integer length = input.getLength();
@@ -70,23 +93,55 @@ public final class DataTablesRequests {
         if (length > maxLength) {
             input.setLength(maxLength);
         }
+        Integer start = input.getStart();
+        if (start != null && start < 0) {
+            throw new IllegalArgumentException("A table page cannot start before the first row");
+        }
         Map<String, ?> panes = input.getSearchPanes();
         if (panes != null && !panes.isEmpty()) {
             throw new IllegalArgumentException("SearchPanes are not supported");
         }
-        if (input.getColumns() != null) {
-            for (Column column : input.getColumns()) {
-                String path = column.getData() == null ? null : columns.get(column.getData());
-                if (path == null) {
-                    column.setSearchable(false);
-                    column.setOrderable(false);
-                    column.setSearchValue("");
-                } else {
-                    column.setData(path);
-                }
+        checkSearch(input.getSearch());
+        List<Column> requested = input.getColumns() == null ? List.of() : input.getColumns();
+        if (requested.size() > MAX_COLUMNS) {
+            throw new IllegalArgumentException("A table has at most " + MAX_COLUMNS + " columns");
+        }
+        // Each entity path once: a second column naming the same one adds nothing a person can
+        // see, only another predicate to every query.
+        Set<String> seen = new HashSet<>();
+        for (Column column : requested) {
+            checkSearch(column.getSearch());
+            String path = column.getData() == null ? null : columns.get(column.getData());
+            if (path == null || !seen.add(path)) {
+                column.setSearchable(false);
+                column.setOrderable(false);
+                column.setSearchValue("");
+            } else {
+                column.setData(path);
             }
         }
+        List<Order> order = input.getOrder() == null ? List.of() : input.getOrder();
+        if (order.size() > MAX_ORDERS) {
+            throw new IllegalArgumentException("A table is sorted by at most " + MAX_ORDERS + " columns");
+        }
+        for (Order by : order) {
+            Integer index = by.getColumn();
+            if (index == null || index < 0 || index >= requested.size()) {
+                throw new IllegalArgumentException("A sort has to name one of the table's columns");
+            }
+            String direction = by.getDir() == null ? "" : by.getDir().toLowerCase(Locale.ROOT);
+            if (!direction.equals("asc") && !direction.equals("desc")) {
+                throw new IllegalArgumentException("A sort is asc or desc");
+            }
+            by.setDir(direction);
+        }
         return input;
+    }
+
+    private static void checkSearch(Search search) {
+        if (search != null && search.getValue() != null && search.getValue().length() > MAX_SEARCH) {
+            throw new IllegalArgumentException("A search is at most " + MAX_SEARCH + " characters");
+        }
     }
 
     /** The output, unless the library caught a failure and put it in {@code error}. */

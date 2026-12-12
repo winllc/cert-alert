@@ -169,6 +169,26 @@ class ServerProbeServiceTest {
         }
     }
 
+    /**
+     * OUT-9: an endpoint named by its address is good for a certificate naming the same address
+     * as an iPAddress, however either is written - a URL's IPv6 host keeps its brackets, and
+     * the JDK writes the certificate's address out in full - and never for a DNS name that
+     * happens to read as the address. Compared as strings, every IPv6 endpoint was a mismatch.
+     */
+    @Test
+    void anAddressIsMatchedByTheSameAddressAndNeverByADnsName() {
+        X509Certificate byAddress = TestCertificates.certificateOf(TestCertificates.withAddresses(
+                "endpoint01", java.util.List.of("endpoint01.example.gov"), "2001:db8::1", "192.0.2.10"));
+        assertThat(ServerProbeService.hostMatches("[2001:db8::1]", byAddress)).isTrue();
+        assertThat(ServerProbeService.hostMatches("2001:db8:0:0:0:0:0:1", byAddress)).isTrue();
+        assertThat(ServerProbeService.hostMatches("192.0.2.10", byAddress)).isTrue();
+        assertThat(ServerProbeService.hostMatches("[2001:db8::2]", byAddress)).isFalse();
+        assertThat(ServerProbeService.hostMatches("endpoint01.example.gov", byAddress)).isTrue();
+
+        X509Certificate byName = TestCertificates.certificateOf(TestCertificates.withNames("192.0.2.10", "192.0.2.10"));
+        assertThat(ServerProbeService.hostMatches("192.0.2.10", byName)).isFalse();
+    }
+
     @Test
     void aSelfSignedCertificateIsStillReadAndStillCompared() {
         // Every certificate these tests mint is its own issuer, which is the point here:

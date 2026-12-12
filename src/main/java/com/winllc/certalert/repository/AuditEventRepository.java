@@ -31,7 +31,8 @@ public interface AuditEventRepository extends DataTablesRepository<AuditEvent, L
 
     long countByOccurredAtAfter(Instant since);
 
-    @Query("select count(distinct e.actor) from AuditEvent e")
+    /** By the actor's id, which idx_audit_event_actor_id serves; the display name has no index (AUD-6). */
+    @Query("select count(distinct e.actorId) from AuditEvent e")
     long countDistinctActors();
 
     @Query("select min(e.occurredAt) from AuditEvent e")

@@ -165,7 +165,9 @@ public class AuditDeliveryService implements SmartLifecycle {
         // One replica delivers to each output at a time. Two would both read from the same
         // cursor and send the same batch, and the slower would then move the cursor back.
         Exception[] failure = new Exception[1];
-        Optional<Integer> delivered = locks.runExclusively("audit-delivery-" + name, () -> {
+        // Quietly: another replica delivering to this output is what every other one finds
+        // each time it asks, every few seconds.
+        Optional<Integer> delivered = locks.runExclusivelyQuietly("audit-delivery-" + name, () -> {
             try {
                 return deliverBatch(name, forwarder);
             } catch (Exception e) {
@@ -190,12 +192,53 @@ public class AuditDeliveryService implements SmartLifecycle {
         }
         try {
             forwarder.send(batch);
+        } catch (AuditForwarder.Rejected rejected) {
+            return deliverOneByOne(name, forwarder, batch, cursor.getLastSeq());
         } catch (Exception e) {
             failed(name, e);
             throw e;
         }
         succeeded(name, batch.getLast().seq());
         return batch.size();
+    }
+
+    /**
+     * A batch the receiver refused, sent again an event at a time: what it takes is delivered,
+     * and an event it refuses on its own is set aside with an {@code audit.delivery-skipped}
+     * record, so the cursor moves past it. Any other failure stops here, as a batch's would.
+     */
+    private int deliverOneByOne(String name, AuditForwarder forwarder, List<StoredEvent> batch, long from)
+            throws Exception {
+        long delivered = from;
+        for (StoredEvent event : batch) {
+            try {
+                forwarder.send(List.of(event));
+            } catch (AuditForwarder.Rejected alone) {
+                skipped(name, event, alone);
+            } catch (Exception e) {
+                if (delivered > from) {
+                    succeeded(name, delivered);
+                }
+                failed(name, e);
+                throw e;
+            }
+            delivered = event.seq();
+        }
+        succeeded(name, delivered);
+        return batch.size();
+    }
+
+    private void skipped(String name, StoredEvent event, AuditForwarder.Rejected why) {
+        String reason = why.getMessage() == null ? "refused by the receiver" : why.getMessage();
+        log.warn("Audit output {} refused event {} on its own; set aside: {}", name, event.seq(), reason);
+        audit.recordQuietly(AuditRecord.of(AuditRecord.Category.AUDIT, "audit.delivery-skipped")
+                .actor(AuditRecord.Actor.system("audit delivery"))
+                .outcome(AuditRecord.Outcome.FAILURE)
+                .severity(AuditRecord.Severity.WARNING)
+                .reason(reason)
+                .detail("output", name)
+                .detail("seq", event.seq())
+                .detail("eventAction", event.action()));
     }
 
     private AuditDelivery cursor(String name) {
@@ -248,24 +291,36 @@ public class AuditDeliveryService implements SmartLifecycle {
         });
     }
 
-    /** One row of the delivery panel. */
+    /**
+     * One row of the delivery panel.
+     *
+     * @param backlog events the output has still to deliver; null for stdout and the file, which
+     *     have none to count (see {@link #statuses})
+     */
     public record Status(
             String output,
             boolean enabled,
             long lastSeq,
             Instant deliveredAt,
-            long backlog,
+            Long backlog,
             String lastError,
             Instant lastErrorAt,
             boolean failing) {}
 
+    /**
+     * Every output's row. Stdout and the file are written as each event commits, by the replica
+     * that committed it, so no event waits for them: their backlog is null, shown as not
+     * applicable, and their last seq and error are this replica's own, kept in memory. (The head
+     * less that seq counted as waiting every event from before this replica started, and every
+     * event the other replicas wrote.) Splunk and syslog deliver from a cursor in the database,
+     * shared by every replica, and their backlog is counted from it.
+     */
     public List<Status> statuses() {
         long head = store.headSeq();
         List<Status> rows = new ArrayList<>();
         for (AuditSinks.OutputStatus sink : sinks.statuses()) {
-            rows.add(new Status(sink.name(), sink.enabled(), sink.lastSeq(), sink.deliveredAt(),
-                    sink.enabled() ? Math.max(0, head - sink.lastSeq()) : 0, sink.lastError(), sink.lastErrorAt(),
-                    false));
+            rows.add(new Status(sink.name(), sink.enabled(), sink.lastSeq(), sink.deliveredAt(), null,
+                    sink.lastError(), sink.lastErrorAt(), false));
         }
         List<String> enabled = outputs();
         for (String name : List.of("splunk", "syslog")) {
@@ -276,7 +331,7 @@ public class AuditDeliveryService implements SmartLifecycle {
                     on,
                     cursor.map(AuditDelivery::getLastSeq).orElse(0L),
                     cursor.map(AuditDelivery::getDeliveredAt).orElse(null),
-                    on ? Math.max(0, head - cursor.map(AuditDelivery::getLastSeq).orElse(0L)) : 0,
+                    on ? Math.max(0, head - cursor.map(AuditDelivery::getLastSeq).orElse(0L)) : 0L,
                     cursor.map(AuditDelivery::getLastError).orElse(null),
                     cursor.map(AuditDelivery::getLastErrorAt).orElse(null),
                     cursor.map(c -> c.getFailingSince() != null).orElse(false)));

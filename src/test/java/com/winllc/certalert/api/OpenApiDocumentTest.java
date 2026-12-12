@@ -18,13 +18,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.MethodParameter;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.util.pattern.PathPattern;
@@ -123,6 +129,89 @@ class OpenApiDocumentTest {
         Set<String> rules = new LinkedHashSet<>();
         ApiEndpoints.RULES.forEach(rule -> rules.add(rule.method() + " " + rule.pattern()));
         assertThat(documented.keySet()).allMatch(rules::contains, "is an ApiEndpoints rule");
+    }
+
+    /**
+     * WEB-12: what each operation answers with on success, and the query parameters it reads,
+     * are the ones documented. Six project operations were documented as 200 with a body and
+     * answer 204, and the probe's port was not documented at all.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void everyOperationAnswersAsDocumentedAndItsParametersAreDocumented() throws Exception {
+        Map<String, Object> document;
+        try (InputStream in = new ClassPathResource(OpenApiController.RESOURCE).getInputStream()) {
+            document = new Yaml().load(in);
+        }
+        List<String> wrong = new ArrayList<>();
+        Map<String, Map<String, Object>> paths = (Map<String, Map<String, Object>>) document.get("paths");
+        paths.forEach((path, item) -> item.forEach((method, value) -> {
+            if (!METHODS.contains(method)) {
+                return;
+            }
+            Map<String, Object> operation = (Map<String, Object>) value;
+            HttpMethod http = HttpMethod.valueOf(method.toUpperCase(Locale.ROOT));
+            String shape = path.replaceAll("\\{[^}]+}", "*");
+            HandlerMethod handler = mappings.getHandlerMethods().entrySet().stream()
+                    .filter(entry -> serves(entry.getKey(), http, path.replaceAll("\\{[^}]+}", "1")))
+                    .filter(entry -> entry.getKey().getPathPatternsCondition().getPatterns().stream()
+                            .anyMatch(pattern -> pattern.getPatternString().replaceAll("\\{[^}]+}", "*").equals(shape)))
+                    .map(Map.Entry::getValue)
+                    .findFirst()
+                    .orElse(null);
+            if (handler == null) {
+                return; // everyDocumentedOperationIsServed says so
+            }
+            Set<String> successes = new LinkedHashSet<>();
+            ((Map<Object, Object>) operation.get("responses")).keySet().stream()
+                    .map(String::valueOf).filter(code -> code.startsWith("2")).forEach(successes::add);
+            Integer served = successOf(handler);
+            if (served != null && !successes.contains(String.valueOf(served))) {
+                wrong.add("%s %s answers %d, documented %s".formatted(method, path, served, successes));
+            }
+            Set<String> documentedParameters = new LinkedHashSet<>();
+            List<Map<String, Object>> parameters = (List<Map<String, Object>>) operation.getOrDefault("parameters", List.of());
+            Map<String, Map<String, Object>> shared = (Map<String, Map<String, Object>>)
+                    ((Map<String, Object>) document.get("components")).getOrDefault("parameters", Map.of());
+            parameters.stream()
+                    .map(parameter -> parameter.containsKey("$ref")
+                            ? shared.get(((String) parameter.get("$ref")).replace("#/components/parameters/", ""))
+                            : parameter)
+                    .filter(parameter -> parameter != null && "query".equals(parameter.get("in")))
+                    .forEach(parameter -> documentedParameters.add((String) parameter.get("name")));
+            for (MethodParameter parameter : handler.getMethodParameters()) {
+                RequestParam param = parameter.getParameterAnnotation(RequestParam.class);
+                if (param == null || Map.class.isAssignableFrom(parameter.getParameterType())) {
+                    continue;
+                }
+                String name = !param.name().isEmpty() ? param.name()
+                        : !param.value().isEmpty() ? param.value() : parameter.getParameterName();
+                if (!documentedParameters.contains(name)) {
+                    wrong.add("%s %s reads ?%s, not documented".formatted(method, path, name));
+                }
+            }
+        }));
+        assertThat(wrong).isEmpty();
+    }
+
+    /** The status a handler answers with when it succeeds, where its declaration says. */
+    private static Integer successOf(HandlerMethod handler) {
+        ResponseStatus status = handler.getMethodAnnotation(ResponseStatus.class);
+        if (status != null) {
+            return (status.code() != HttpStatus.INTERNAL_SERVER_ERROR ? status.code() : status.value()).value();
+        }
+        Class<?> returned = handler.getMethod().getReturnType();
+        if (ResponseEntity.class.isAssignableFrom(returned) || returned == void.class) {
+            // Decided at run time, or written to the response by the handler itself.
+            return returned == void.class && !writesItself(handler) ? 200 : null;
+        }
+        return 200;
+    }
+
+    private static boolean writesItself(HandlerMethod handler) {
+        return java.util.Arrays.stream(handler.getMethod().getParameterTypes())
+                .anyMatch(type -> jakarta.servlet.http.HttpServletResponse.class.isAssignableFrom(type)
+                        || java.io.OutputStream.class.isAssignableFrom(type));
     }
 
     @Test

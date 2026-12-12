@@ -8,7 +8,6 @@ import jakarta.persistence.ForeignKey;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
@@ -17,6 +16,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.time.Instant;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -36,8 +36,10 @@ import java.util.Set;
 @Entity
 @Table(
         name = "project",
-        uniqueConstraints = @UniqueConstraint(name = "uk_project_name", columnNames = "name"),
-        indexes = @Index(name = "idx_project_name", columnList = "name"))
+        uniqueConstraints = {
+            @UniqueConstraint(name = "uk_project_name", columnNames = "name"),
+            @UniqueConstraint(name = "uk_project_name_key", columnNames = "name_key")
+        })
 public class Project {
 
     @Id
@@ -47,6 +49,13 @@ public class Project {
 
     @Column(nullable = false, length = 255)
     private String name;
+
+    /**
+     * The name lowercased (see {@link #keyOf}), under a unique constraint: two projects whose
+     * names differ only in case cannot both be made, even by two requests at once (WEB-7).
+     */
+    @Column(name = "name_key", nullable = false, length = 280)
+    private String nameKey;
 
     @Column(length = 2000)
     private String description;
@@ -92,6 +101,7 @@ public class Project {
 
     public Project(String name, String description, String createdBy, Instant createdAt) {
         this.name = name;
+        this.nameKey = keyOf(name);
         this.description = description;
         this.createdBy = createdBy;
         this.createdAt = createdAt;
@@ -99,6 +109,7 @@ public class Project {
 
     public void rename(String name, String description) {
         this.name = name;
+        this.nameKey = keyOf(name);
         this.description = description;
     }
 
@@ -140,6 +151,11 @@ public class Project {
 
     public Long getId() {
         return id;
+    }
+
+    /** What two names are compared by: the same name, whatever its case. */
+    public static String keyOf(String name) {
+        return name.toLowerCase(Locale.ROOT);
     }
 
     public String getName() {

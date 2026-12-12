@@ -68,8 +68,7 @@ public class CertificateRefreshPageProcessor {
      */
     @Transactional
     public RefreshPage refreshPage(Instant horizon, long afterId, Instant now, int pageSize) {
-        List<CachedCertificate> stale = certificateRepository.findStale(
-                CertificateStatus.EXPIRED, horizon, afterId, PageRequest.of(0, pageSize));
+        List<CachedCertificate> stale = certificateRepository.findStale(horizon, afterId, PageRequest.of(0, pageSize));
         if (stale.isEmpty()) {
             return new RefreshPage(0, 0, afterId);
         }
@@ -81,7 +80,7 @@ public class CertificateRefreshPageProcessor {
         List<CachedCertificate> alertable = new ArrayList<>();
         for (CachedCertificate certificate : stale) {
             CertificateStatus previous = certificate.getStatus();
-            CertificateStatus current = evaluator.evaluate(certificate.getNotAfter(), now);
+            CertificateStatus current = evaluator.evaluate(certificate.getNotAfter(), certificate.evaluationInstant(now));
             if (current == previous) {
                 // Still expiring, and now inside the critical threshold: alerted as a
                 // WARNING when it came into the window, and escalated once, here.

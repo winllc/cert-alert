@@ -9,9 +9,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
+import org.springframework.data.domain.SliceImpl;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
@@ -32,8 +33,24 @@ public class AuditStore {
     private volatile List<String> actions;
     private volatile long actionsReadAt;
 
-    public AuditStore(AuditEventRepository repository) {
+    private final com.winllc.certalert.api.ApiProperties api;
+
+    /** How many events each recent filter matched, and when that was counted (System.nanoTime). */
+    private record Kept(long count, long at) {}
+
+    /** The most recently used filters' counts; a handful, as a few people at a time read the log. */
+    private final java.util.Map<AuditQuery, Kept> keptCounts = new java.util.LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<AuditQuery, Kept> eldest) {
+            return size() > KEPT_COUNTS;
+        }
+    };
+
+    private static final int KEPT_COUNTS = 64;
+
+    public AuditStore(AuditEventRepository repository, com.winllc.certalert.api.ApiProperties api) {
         this.repository = repository;
+        this.api = api;
     }
 
     /** The last seq handed out. */
@@ -84,11 +101,59 @@ public class AuditStore {
                 .findFirst();
     }
 
-    /** Newest first. */
+    /** Newest first: the {@code page}th page of {@code size}. Not counted; see {@link #count}. */
     @Transactional(readOnly = true)
-    public Page<AuditEvent> search(AuditQuery query, int page, int size) {
-        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 200), Sort.by(Sort.Direction.DESC, "seq"));
-        return repository.findAll(query.toSpecification(), pageable);
+    public Slice<AuditEvent> search(AuditQuery query, int page, int size) {
+        return search(query, page, size, null);
+    }
+
+    /**
+     * Newest first, without counting the matches (AUD-6). With {@code before}, the {@code size}
+     * matches just below that seq - the page after one ending there - read by seq's index rather
+     * than by skipping every row ahead of it, which gets slower the further back the page is.
+     */
+    @Transactional(readOnly = true)
+    public Slice<AuditEvent> search(AuditQuery query, int page, int size, @org.jspecify.annotations.Nullable Long before) {
+        int bounded = Math.clamp(size, 1, 200);
+        Sort newestFirst = Sort.by(Sort.Direction.DESC, "seq");
+        if (before == null) {
+            Pageable pageable = PageRequest.of(
+                    com.winllc.certalert.web.PageLimits.readable(page, bounded), bounded, newestFirst);
+            return repository.findBy(query.toSpecification(), found -> found.slice(pageable));
+        }
+        Specification<AuditEvent> below = query.toSpecification()
+                .and((root, q, cb) -> cb.lessThan(root.get("seq"), before));
+        // One more than the page, to say whether there is another after it.
+        List<AuditEvent> rows = repository.findBy(below, found -> found.sortBy(newestFirst).limit(bounded + 1).all());
+        boolean more = rows.size() > bounded;
+        return new SliceImpl<>(more ? rows.subList(0, bounded) : rows, PageRequest.of(0, bounded, newestFirst), more);
+    }
+
+    /**
+     * How many events match, counted at most once per {@code cert-alert.api.table-total-kept-for}
+     * for each filter: a count over a long trail reads all of it, and the log asked for one with
+     * every page it showed. The figure can lag what has been appended since by that long.
+     */
+    @Transactional(readOnly = true)
+    public long count(AuditQuery query) {
+        Duration keptFor = api.getTableTotalKeptFor();
+        boolean keeping = keptFor != null && keptFor.isPositive();
+        long now = System.nanoTime();
+        if (keeping) {
+            synchronized (keptCounts) {
+                Kept kept = keptCounts.get(query);
+                if (kept != null && now - kept.at() < keptFor.toNanos()) {
+                    return kept.count();
+                }
+            }
+        }
+        long counted = repository.count(query.toSpecification());
+        if (keeping) {
+            synchronized (keptCounts) {
+                keptCounts.put(query, new Kept(counted, now));
+            }
+        }
+        return counted;
     }
 
     /**

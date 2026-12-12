@@ -50,7 +50,14 @@ case "$1" in
     inspect)
         case "$*" in
             *State.Running*) echo "${STUB_PG_RUNNING:-true}" ;;
-            *) echo healthy ;;
+            *)
+                # "starting" as many times as $STUB_STARTING_FILE says, then healthy.
+                if [ -n "${STUB_STARTING_FILE:-}" ] && [ "$(cat "$STUB_STARTING_FILE")" -gt 0 ]; then
+                    echo $(( $(cat "$STUB_STARTING_FILE") - 1 )) > "$STUB_STARTING_FILE"
+                    echo starting
+                else
+                    echo healthy
+                fi ;;
         esac ;;
     exec)
         case "$*" in
@@ -135,6 +142,16 @@ set_env CERT_ALERT_ALLOW_PLAIN_HTTP false
 set_env CERT_ALERT_BIND_ADDRESS 127.0.0.1
 check "starts on 127.0.0.1 without the opt-in" run ./install.sh
 check "with no warning" bash -c "! grep -q WARNING '$OUT'"
+
+echo "a start that takes longer than five minutes"
+# Its migrations on a large database: Docker says "starting" until it is up. Sleep does
+# nothing here, so 70 answers stand for 70 polls of 5 seconds.
+mkdir -p "$WORK/nosleep" && printf '#!/bin/sh\nexit 0\n' > "$WORK/nosleep/sleep" && chmod +x "$WORK/nosleep/sleep"
+echo 70 > "$WORK/starting"
+check "keeps waiting while it is starting" env PATH="$WORK/nosleep:$PATH" STUB_STARTING_FILE="$WORK/starting" \
+    bash -c "cd '$DIR' && ./install.sh > '$OUT' 2>&1"
+check "until it is healthy" output_has "is up:"
+check "having asked every time" test "$(cat "$WORK/starting")" = 0
 set_env CERT_ALERT_BIND_ADDRESS 0.0.0.0
 mkdir -p "$DIR/tls" && touch "$DIR/tls/keystore.p12"
 set_env CERT_ALERT_TLS_ENABLED true

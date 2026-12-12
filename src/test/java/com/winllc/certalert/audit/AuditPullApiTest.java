@@ -6,11 +6,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.enssolutions.license.LicenseManager;
+import com.winllc.certalert.repository.AuditEventRepository;
 import com.winllc.certalert.support.TestLicenses;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.context.ActiveProfiles;
@@ -54,6 +59,18 @@ class AuditPullApiTest {
     @Autowired
     private AccessDenials denials;
 
+    @Autowired
+    private AuditRetention retention;
+
+    @Autowired
+    private EnsAuditProperties properties;
+
+    @Autowired
+    private AuditEventRepository repository;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -66,6 +83,7 @@ class AuditPullApiTest {
     @AfterEach
     void restore() {
         TestLicenses.restoreFull(licenses);
+        properties.setRetentionDays(0);
     }
 
     private static RequestPostProcessor admin() {
@@ -125,6 +143,40 @@ class AuditPullApiTest {
                 .andExpect(jsonPath("$.next").value(cursor + 2));
     }
 
+    /**
+     * AUD-16: retention waits for HEC and syslog, not for a reader of this API, so a reader
+     * that falls behind finds the events it was due deleted. The response said nothing of it;
+     * now it says how far retention has pruned, in the JSON and in a header for NDJSON.
+     */
+    @Test
+    void aReaderBehindRetentionIsToldHowFarItHasPruned() throws Exception {
+        String token = newToken();
+        // Retention prunes an unbroken run from the oldest event, so start from an empty trail.
+        repository.deleteAll();
+        PrunedTrail.asIfPruned(jdbc);
+        long cursor = store.headSeq();
+        Instant old = Instant.now().minus(Duration.ofDays(40));
+        for (int i = 0; i < 3; i++) {
+            audit.record(AuditRecord.of(AuditRecord.Category.SYSTEM, "test.pull.old")
+                    .actor(AuditRecord.Actor.system("t")).time(old.plusSeconds(i)));
+        }
+        record("test.pull.recent");
+        properties.setRetentionDays(30);
+        assertThat(retention.prune()).isEqualTo(3);
+        long pruned = cursor + 3;
+
+        // The reader last had seq cursor: the next three are gone, and the response says so.
+        mockMvc.perform(get("/api/audit/events").param("after", String.valueOf(cursor))
+                        .header("Authorization", "Bearer " + token).accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events[0].seq").value(pruned + 1))
+                .andExpect(jsonPath("$.prunedThrough").value(pruned));
+        mockMvc.perform(get("/api/audit/events").param("after", String.valueOf(cursor))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Audit-Pruned-Through", String.valueOf(pruned)));
+    }
+
     @Test
     void noTokenAWrongOneOrASessionGets401() throws Exception {
         denials.flush();
@@ -169,7 +221,7 @@ class AuditPullApiTest {
                 .andExpect(status().isOk());
         mockMvc.perform(get("/admin/audit").with(admin())).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/admin/audit/events").with(admin())).andExpect(status().isOk());
-        mockMvc.perform(get("/api/v1/admin/audit/export").param("format", "ndjson").with(admin()))
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).param("format", "ndjson").with(admin()))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/admin/audit/verify").with(admin()).with(csrf()))
                 .andExpect(status().isOk());
@@ -184,7 +236,7 @@ class AuditPullApiTest {
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/admin/audit/verify").with(admin()).with(csrf()))
                 .andExpect(status().isOk());
-        mockMvc.perform(get("/api/v1/admin/audit/export").param("format", "csv").with(admin()))
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).param("format", "csv").with(admin()))
                 .andExpect(status().isOk());
     }
 }

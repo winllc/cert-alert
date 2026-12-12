@@ -54,9 +54,10 @@ class InventoryWalkTest {
             server.setCommonName("walk" + s);
             server.setServerPocs(List.of("owner" + s + "@example.gov"));
             for (int i = s; i < ROWS; i += 3) {
-                // Few distinct expiries and key sizes, and a fifth with no key size at all, so the
-                // chunks break inside runs of equal values and of nulls.
-                Instant notAfter = now.plus(Duration.ofDays(10 + i % 7));
+                // Few distinct expiries and key sizes, a fifth with no key size at all and one in
+                // thirteen with no expiry, so the chunks break inside runs of equal values and of
+                // nulls. The post-quantum columns are null throughout.
+                Instant notAfter = i % 13 == 0 ? null : now.plus(Duration.ofDays(10 + i % 7));
                 CachedCertificate certificate = new CachedCertificate(
                         String.format("%064x", i), Integer.toHexString(i), "CN=walk-" + (i % 11), "CN=Walk CA",
                         now.minus(Duration.ofDays(30)), notAfter, "SHA256withRSA", "SHA256", "RSA",
@@ -78,9 +79,19 @@ class InventoryWalkTest {
         users.deleteAll();
     }
 
+    /**
+     * Every column a list may be sorted by, both ways, against the one-query page: the chunks
+     * follow on from the last row by the sort's own values, then its nulls (DB-7).
+     */
     @Test
     void everyRowOnceInTheOrderAskedFor() {
-        for (String sort : new String[] {null, "keySize", "keySize,desc", "notAfter,desc", "subjectDn", "id,desc"}) {
+        List<String> sorts = new ArrayList<>();
+        sorts.add(null);
+        for (String column : new java.util.TreeSet<>(CertificateInventory.SORTABLE)) {
+            sorts.add(column);
+            sorts.add(column + ",desc");
+        }
+        for (String sort : sorts) {
             List<String> expected = inventory.page(CertificateFilter.NONE, 0, ROWS + 10, CertificateInventory.sort(sort))
                     .map(CertificateInventoryRow::sha256Fingerprint).getContent();
             assertThat(expected).hasSize(ROWS);

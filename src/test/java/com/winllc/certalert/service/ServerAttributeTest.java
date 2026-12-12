@@ -12,6 +12,7 @@ import com.winllc.certalert.repository.AuditEventRepository;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.ServerAttributeDefinitionRepository;
 import com.winllc.certalert.support.EmbeddedDirectory;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -91,6 +93,19 @@ class ServerAttributeTest {
         directory.modify(webDn, "icNetworks");
         syncService.syncServers();
         webId = servers.findByDn(webDn).orElseThrow().getId();
+    }
+
+    @Test
+    void theDatabaseRefusesAnAttributeOrLabelDefinedTwiceInAnyCase() {
+        // WEB-7, DB-9: LDAP attribute names are not case sensitive, and the constraint was.
+        definitions.saveAndFlush(new ServerAttributeDefinition("owner", "Owner", null, ServerAttributeType.TEXT,
+                false, List.of(), 0, "test", Instant.now()));
+        assertThatThrownBy(() -> definitions.saveAndFlush(new ServerAttributeDefinition("OWNER", "Someone else", null,
+                        ServerAttributeType.TEXT, false, List.of(), 1, "test", Instant.now())))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> definitions.saveAndFlush(new ServerAttributeDefinition("manager", "OWNER", null,
+                        ServerAttributeType.TEXT, false, List.of(), 1, "test", Instant.now())))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

@@ -46,6 +46,35 @@ public class ApiProperties {
     /** The largest page a list endpoint returns. */
     private int maxPageSize = 500;
 
+    /**
+     * The longest one draw of a search table may run in the database, in seconds. Read by the
+     * tables' {@code @Transactional(timeoutString = ...)}; held here so it is documented and
+     * bound with the rest.
+     */
+    private int tableQueryTimeoutSeconds = 30;
+
+    /**
+     * How long a search table's total ("filtered from N total entries") is kept before it is
+     * counted again. Zero counts it on every draw, as before (GEN-7).
+     */
+    private Duration tableTotalKeptFor = Duration.ofMinutes(1);
+
+    public Duration getTableTotalKeptFor() {
+        return tableTotalKeptFor;
+    }
+
+    public void setTableTotalKeptFor(Duration tableTotalKeptFor) {
+        this.tableTotalKeptFor = tableTotalKeptFor == null ? Duration.ZERO : tableTotalKeptFor;
+    }
+
+    public int getTableQueryTimeoutSeconds() {
+        return tableQueryTimeoutSeconds;
+    }
+
+    public void setTableQueryTimeoutSeconds(int tableQueryTimeoutSeconds) {
+        this.tableQueryTimeoutSeconds = tableQueryTimeoutSeconds;
+    }
+
     public boolean isTokensEnabled() {
         return tokensEnabled;
     }

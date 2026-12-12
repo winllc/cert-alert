@@ -2,7 +2,7 @@ package com.winllc.certalert.mailtemplate;
 
 import java.util.Collection;
 import java.util.Locale;
-import java.util.stream.Collectors;
+import org.thymeleaf.exceptions.TemplateProcessingException;
 
 /**
  * {@code #strings} in an email template: the few things a template has a use for, and
@@ -23,6 +23,13 @@ public final class SandboxStrings {
 
     private SandboxStrings() {}
 
+    /**
+     * The longest text {@link #listJoin} builds: every serial number of thousands of
+     * certificates fits many times over. Built in one call, a join is otherwise as long as
+     * its list times its separator, which no other limit sees until it is made (NOTIFY-1).
+     */
+    static final int MAX_JOINED = 1024 * 1024;
+
     /** The items as text, with the separator between them. */
     public String listJoin(Object items, Object separator) {
         if (items == null) {
@@ -30,7 +37,20 @@ public final class SandboxStrings {
         }
         String between = separator == null ? "" : separator.toString();
         if (items instanceof Collection<?> collection) {
-            return collection.stream().map(SandboxStrings::text).collect(Collectors.joining(between));
+            StringBuilder joined = new StringBuilder();
+            boolean first = true;
+            for (Object item : collection) {
+                if (!first) {
+                    joined.append(between);
+                }
+                first = false;
+                joined.append(text(item));
+                if (joined.length() > MAX_JOINED) {
+                    throw new TemplateProcessingException("This template does too much: a joined list is longer than "
+                            + MAX_JOINED + " characters");
+                }
+            }
+            return joined.toString();
         }
         return text(items);
     }

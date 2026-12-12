@@ -39,7 +39,11 @@ import org.springframework.stereotype.Component;
  * <p>A renewal can fail: the database fails over, or the renewal is held up past the lock's
  * end and another replica takes it. The job holding it is then no longer alone, and is told
  * so: long jobs call {@link #ensureHeld()} between pages and batches, and stop with a
- * {@link LockLostException} rather than carry on alongside a second run of the same job.
+ * {@link LockLostException} rather than carry on alongside a second run of the same job. A
+ * renewal that throws is tried again within seconds rather than a period later, and every
+ * statement on the lock table has a timeout, so a renewal cannot hang unnoticed; and
+ * {@link #ensureHeld()} also stops a job whose lock has run out by this replica's clock,
+ * whether or not a renewal has said so yet.
  *
  * <p>Not reentrant: a job that asks for a lock it already holds is refused it, as any other
  * caller would be.
@@ -50,6 +54,15 @@ public class JobLocks {
     private static final Logger log = LoggerFactory.getLogger(JobLocks.class);
 
     private static final Duration MINIMUM = Duration.ofSeconds(30);
+
+    /** The longest a statement on the lock table may take before it counts as failed. */
+    private static final Duration STATEMENT_TIMEOUT = Duration.ofSeconds(15);
+
+    /** How soon a renewal that threw is tried again, at most. */
+    private static final Duration RETRY = Duration.ofSeconds(5);
+
+    /** Allowance, at most, for the database's clock and this replica's disagreeing. */
+    private static final Duration SKEW = Duration.ofSeconds(30);
 
     /** The locks the current thread holds, innermost last: what {@link #ensureHeld()} asks about. */
     private static final ThreadLocal<Deque<Held>> HELD = ThreadLocal.withInitial(ArrayDeque::new);
@@ -70,17 +83,41 @@ public class JobLocks {
 
     /** With a shorter floor on how long a lock lasts between renewals, for a test. */
     JobLocks(DataSource dataSource, ClusterProperties properties, Duration minimum) {
-        this.lockAtMostFor = properties.getLockAtMostFor().compareTo(minimum) < 0
-                ? minimum
-                : properties.getLockAtMostFor();
+        this(jdbcProvider(dataSource, atMostFor(properties, minimum)), properties, minimum);
+    }
+
+    /** Over a lock provider of a test's own, to make renewals fail or hang. */
+    JobLocks(LockProvider provider, ClusterProperties properties, Duration minimum) {
+        this.lockAtMostFor = atMostFor(properties, minimum);
         Duration atLeast = properties.getScheduledLockAtLeastFor();
         this.scheduledAtLeastFor = atLeast == null || atLeast.isNegative() ? Duration.ZERO : atLeast;
-        JdbcTemplateLockProvider jdbc = new JdbcTemplateLockProvider(JdbcTemplateLockProvider.Configuration.builder()
-                .withJdbcTemplate(new JdbcTemplate(dataSource))
+        this.provider = provider;
+    }
+
+    private static Duration atMostFor(ClusterProperties properties, Duration minimum) {
+        return properties.getLockAtMostFor().compareTo(minimum) < 0 ? minimum : properties.getLockAtMostFor();
+    }
+
+    /**
+     * The lock table, read and written by the database's clock, with a timeout on every
+     * statement. Without one, a renewal over a connection the network has black-holed waits
+     * for ever - PostgreSQL's driver has no socket timeout by default - and while it waits no
+     * renewal fails, and nothing tells the job the lock has run out.
+     */
+    private static LockProvider jdbcProvider(DataSource dataSource, Duration lockAtMostFor) {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        // Well inside the time a renewal has before the lock runs out.
+        Duration timeout = min(STATEMENT_TIMEOUT, lockAtMostFor.dividedBy(8));
+        jdbc.setQueryTimeout((int) Math.max(1, timeout.toSeconds()));
+        return new JdbcTemplateLockProvider(JdbcTemplateLockProvider.Configuration.builder()
+                .withJdbcTemplate(jdbc)
                 .withTableName("shedlock")
                 .usingDbTime()
                 .build());
-        this.provider = jdbc;
+    }
+
+    private static Duration min(Duration a, Duration b) {
+        return a.compareTo(b) <= 0 ? a : b;
     }
 
     /** The job's lock was lost while it ran: another replica may be running it now. */
@@ -98,8 +135,11 @@ public class JobLocks {
      * @throws LockLostException where one has been lost
      */
     public static void ensureHeld() {
+        Instant now = Instant.now();
         for (Held held : HELD.get()) {
-            if (held.lost) {
+            // Lost, or run out by this replica's clock - less an allowance for the database's
+            // disagreeing - with no renewal through. The renewal may be the thing that is stuck.
+            if (held.lost || !now.isBefore(held.until.minus(held.skew))) {
                 throw new LockLostException(held.name);
             }
         }
@@ -112,7 +152,16 @@ public class JobLocks {
      *     nothing (a job that returns null also comes back empty)
      */
     public <T> Optional<T> runExclusively(String job, Supplier<T> work) {
-        return runExclusively(job, Duration.ZERO, work);
+        return runExclusively(job, Duration.ZERO, work, false);
+    }
+
+    /**
+     * As {@link #runExclusively(String, Supplier)}, for a loop that asks every few seconds:
+     * finding the job running on another replica is what it expects there, and is logged at
+     * DEBUG rather than said every time it asks.
+     */
+    public <T> Optional<T> runExclusivelyQuietly(String job, Supplier<T> work) {
+        return runExclusively(job, Duration.ZERO, work, true);
     }
 
     /**
@@ -125,14 +174,18 @@ public class JobLocks {
         return runExclusively(job, scheduledAtLeastFor, () -> {
             work.run();
             return Boolean.TRUE;
-        }).isPresent();
+        }, false).isPresent();
     }
 
-    private <T> Optional<T> runExclusively(String job, Duration atLeastFor, Supplier<T> work) {
+    private <T> Optional<T> runExclusively(String job, Duration atLeastFor, Supplier<T> work, boolean quietly) {
         Duration atMost = atLeastFor.compareTo(lockAtMostFor) >= 0 ? atLeastFor.plus(lockAtMostFor) : lockAtMostFor;
         Optional<SimpleLock> lock = provider.lock(new LockConfiguration(Instant.now(), job, atMost, atLeastFor));
         if (lock.isEmpty()) {
-            log.info("Not running {}: it is already running", job);
+            if (quietly) {
+                log.debug("Not running {}: it is already running", job);
+            } else {
+                log.info("Not running {}: it is already running", job);
+            }
             return Optional.empty();
         }
         Held held = new Held(job, lock.get(), atMost, atLeastFor);
@@ -163,23 +216,27 @@ public class JobLocks {
     }
 
     /**
-     * One lock while its job runs: renewed at half its length, for as long as the job runs.
+     * One lock while its job runs: renewed at a quarter of its length, for as long as the job
+     * runs.
      *
      * <p>What ShedLock's own keep-alive does, except that a renewal that fails is not
      * forgotten. A renewal the database refuses means somebody else has the lock; one that
-     * throws - the database is failing over - is tried again at the next renewal, and the
-     * lock counts as lost only once it has run out unrenewed, which is when another replica
-     * may take it.
+     * throws - the database is failing over - is tried again within seconds, and the lock
+     * counts as lost only once it has run out unrenewed, which is when another replica may
+     * take it.
      */
     private final class Held {
 
         private final String name;
         private final Duration atMost;
+        private final Duration atLeastFor;
         private final Duration period;
-        private final ScheduledFuture<?> renewal;
+        private final Duration retry;
+        private final Duration skew;
         private SimpleLock lock;
-        private Duration atLeastLeft;
-        private Instant until;
+        private ScheduledFuture<?> renewal;
+        /** When the lock runs out unrenewed, by this replica's clock: read by the job's thread. */
+        private volatile Instant until;
         private boolean finished;
         private volatile boolean lost;
 
@@ -187,56 +244,91 @@ public class JobLocks {
             this.name = name;
             this.lock = lock;
             this.atMost = atMost;
-            this.atLeastLeft = atLeastFor;
+            this.atLeastFor = atLeastFor;
             this.until = Instant.now().plus(atMost);
-            this.period = atMost.dividedBy(2);
-            this.renewal = renewals.scheduleAtFixedRate(
-                    this::renew, period.toMillis(), period.toMillis(), TimeUnit.MILLISECONDS);
+            // Three tries before it runs out, rather than one: the second at half its length
+            // was a coin flip against the database's own deadline.
+            this.period = atMost.dividedBy(4);
+            this.retry = min(RETRY, period.dividedBy(2));
+            this.skew = min(SKEW, atMost.dividedBy(10));
+            schedule(period);
         }
 
-        private synchronized void renew() {
-            if (finished || lost) {
-                return;
+        private synchronized void schedule(Duration delay) {
+            if (!finished && !lost) {
+                renewal = renewals.schedule(this::renew, delay.toMillis(), TimeUnit.MILLISECONDS);
             }
-            Instant now = Instant.now();
-            atLeastLeft = atLeastLeft.minus(period);
-            if (atLeastLeft.isNegative()) {
-                atLeastLeft = Duration.ZERO;
-            }
-            try {
-                Optional<SimpleLock> extended = lock.extend(atMost, atLeastLeft);
-                if (extended.isPresent()) {
-                    lock = extended.get();
-                    until = now.plus(atMost);
+        }
+
+        /**
+         * Renews outside the lock on this object, so a job that ends while a renewal is held
+         * up - by the database, up to the statement timeout - is not held up with it.
+         */
+        private void renew() {
+            SimpleLock current;
+            synchronized (this) {
+                if (finished || lost) {
                     return;
                 }
-                lose("the database no longer has it as this replica's");
+                current = lock;
+            }
+            Instant now = Instant.now();
+            Optional<SimpleLock> extended;
+            try {
+                // The same lock-at-least-for as when it was taken: ShedLock measures it from
+                // locked_at, which a renewal does not move. Counting it down here released
+                // a scheduled job's lock early when it outlasted a renewal.
+                extended = current.extend(atMost, atLeastFor);
             } catch (RuntimeException e) {
-                if (!now.isBefore(until)) {
-                    lose("it could not be renewed before it ran out: " + e);
-                } else {
-                    log.warn("Could not renew the lock on {}; trying again in {}s: {}",
-                            name, period.toSeconds(), e.toString());
+                synchronized (this) {
+                    if (finished || lost) {
+                        return;
+                    }
+                    if (!Instant.now().isBefore(until)) {
+                        lose("it could not be renewed before it ran out: " + e);
+                    } else {
+                        log.warn("Could not renew the lock on {}; trying again in {}ms: {}",
+                                name, retry.toMillis(), e.toString());
+                        schedule(retry);
+                    }
+                }
+                return;
+            }
+            synchronized (this) {
+                if (extended.isPresent() && finished) {
+                    // The job ended while this was renewing: let go of what it renewed.
+                    unlock(extended.get());
+                } else if (extended.isPresent()) {
+                    lock = extended.get();
+                    until = now.plus(atMost);
+                    schedule(period);
+                } else if (!finished) {
+                    lose("the database no longer has it as this replica's");
                 }
             }
         }
 
         private void lose(String why) {
             lost = true;
-            renewal.cancel(false);
             log.error("Lost the lock on {}: {}. The job stops at its next page rather than run alongside "
                     + "another replica's run", name, why);
         }
 
         synchronized void release() {
             finished = true;
-            renewal.cancel(false);
+            if (renewal != null) {
+                renewal.cancel(false);
+            }
             if (lost) {
                 // Not ours to release any more: it may be another replica's by now.
                 return;
             }
+            unlock(lock);
+        }
+
+        private void unlock(SimpleLock which) {
             try {
-                lock.unlock();
+                which.unlock();
             } catch (RuntimeException e) {
                 // Released when lock-at-most-for passes instead.
                 log.warn("Could not release the lock on {}: {}", name, e.getMessage());

@@ -1,10 +1,12 @@
 package com.winllc.certalert.web;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.audit.AccessDenials;
 import com.winllc.certalert.license.LicenseRequiredException;
 import com.winllc.certalert.service.AlreadyExistsException;
 import com.winllc.certalert.service.ProbeUnavailableException;
 import com.winllc.certalert.service.ResourceNotFoundException;
+import com.winllc.certalert.service.UniqueViolations;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Clock;
@@ -12,8 +14,10 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -75,6 +79,24 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Two requests adding the same thing at once (WEB-7): both pass the check that it is not
+     * there yet, and the database's unique constraint refuses the second. That is the answer
+     * the check would have given, so it is the one given - 409, not a 500 logged as a fault.
+     * Any other constraint failing is a fault, and goes to the catch-all.
+     */
+    @ExceptionHandler({DataIntegrityViolationException.class, ConstraintViolationException.class})
+    public Object handleConstraint(RuntimeException e,
+            HttpServletRequest request, HttpServletResponse response) throws Exception {
+        if (!UniqueViolations.is(e)) {
+            return handleUnexpected(e, request, response);
+        }
+        log.debug("Unique constraint refused a write to {}: {}",
+                LogSafe.oneLine(request.getRequestURI()), LogSafe.oneLine(e.toString()));
+        return respond(request, HttpStatus.CONFLICT, "Already exists",
+                "That already exists. Reload to see it.");
+    }
+
+    /**
      * Asked to probe something there is no probing: an entry that says nowhere it lives, or
      * probing switched off here. A refusal about this request rather than a fault, and
      * distinct from an endpoint that answered by being unreachable - which is a result.
@@ -82,6 +104,19 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ProbeUnavailableException.class)
     public Object handleProbeUnavailable(ProbeUnavailableException e, HttpServletRequest request) {
         return respond(request, HttpStatus.CONFLICT, e.getTitle(), e.getMessage());
+    }
+
+    /**
+     * As many exports as may be written at once are being written (see ExportSlots). Said with
+     * when to ask again, as a token over its rate is told.
+     */
+    @ExceptionHandler(com.winllc.certalert.export.ExportSlots.BusyException.class)
+    public Object handleExportsBusy(
+            com.winllc.certalert.export.ExportSlots.BusyException e,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        response.setHeader("Retry-After", String.valueOf(com.winllc.certalert.export.ExportSlots.RETRY_AFTER_SECONDS));
+        return respond(request, HttpStatus.TOO_MANY_REQUESTS, "Busy", e.getMessage());
     }
 
     /** Too many jobs started by hand are already waiting to run (see JobRuns). */
@@ -139,6 +174,23 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(problem);
     }
 
+    /**
+     * A body that would not parse, or a parameter or path segment of the wrong type: a
+     * mistake in the request, answered 400 as the API documents. Neither exception carries
+     * its own status - they are not {@link ErrorResponse}s - so without this they reached the
+     * catch-all, were logged at ERROR with a stack trace and answered 500 (WEB-1). The
+     * parser's own message names classes and offsets, so it is logged, not repeated.
+     */
+    @ExceptionHandler({
+        org.springframework.http.converter.HttpMessageNotReadableException.class,
+        org.springframework.beans.TypeMismatchException.class
+    })
+    public Object handleUnreadable(Exception e, HttpServletRequest request) {
+        log.debug("Unreadable request to {}: {}", LogSafe.oneLine(request.getRequestURI()), LogSafe.oneLine(e.toString()));
+        return respond(request, HttpStatus.BAD_REQUEST, "Invalid request",
+                "The request could not be read: check its body and its parameters");
+    }
+
     /** A rejected request body, answered with the fields that were wrong. */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public Object handleValidation(MethodArgumentNotValidException e, HttpServletRequest request) {
@@ -177,17 +229,23 @@ public class GlobalExceptionHandler {
             // the connection without ending the response, so the client sees a failed
             // download. (Tomcat appends what it can of its error page first.)
             log.error("Failed after the answer to {} had begun; ending the connection",
-                    request.getRequestURI().replace('\n', '_').replace('\r', '_'), e);
+                    LogSafe.oneLine(request.getRequestURI()), e);
             throw e;
         }
         if (e instanceof ErrorResponse framework) {
             HttpStatus status = HttpStatus.valueOf(framework.getStatusCode().value());
-            log.debug("{} while serving {}: {}", status, request.getRequestURI(), e.getMessage());
+            log.debug("{} while serving {}: {}", status, LogSafe.oneLine(request.getRequestURI()), LogSafe.oneLine(e.getMessage()));
             String title = framework.getBody().getTitle();
-            return respond(request, status, title != null ? title : status.getReasonPhrase(), null);
+            // A reason the application gave - "a rehearsal is already running" - is the
+            // point of the refusal, and was written to be read. Spring's own descriptions are
+            // not passed on.
+            String detail = e instanceof org.springframework.web.server.ResponseStatusException refused
+                    ? refused.getReason()
+                    : null;
+            return respond(request, status, title != null ? title : status.getReasonPhrase(), detail);
         }
 
-        log.error("Unhandled exception while serving {}", request.getRequestURI(), e);
+        log.error("Unhandled exception while serving {}", LogSafe.oneLine(request.getRequestURI()), e);
         return respond(request, HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", null);
     }
 

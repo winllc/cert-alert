@@ -58,7 +58,8 @@ public class InventoryApiController {
             @RequestParam(defaultValue = "100") int size,
             @RequestParam(required = false) String sort) {
         return PageResponse.of(
-                inventory.page(filter, Math.max(page, 0), pageSize(size), CertificateInventory.sort(sort)), row -> row);
+                inventory.page(filter, com.winllc.certalert.web.PageLimits.readable(page, pageSize(size)), pageSize(size),
+                        CertificateInventory.sort(sort)), row -> row);
     }
 
     @GetMapping("/certificates/{id:\\d+}")
@@ -91,7 +92,7 @@ public class InventoryApiController {
                 .and(text(q, "commonName", "uid", "serverUrl", "dn"))
                 .and(pointOfContact(pocEmail, pocUserId));
         return PageResponse.of(
-                servers.findAll(filter, PageRequest.of(Math.max(page, 0), pageSize(size), Sort.by("id"))),
+                servers.findAll(filter, PageRequest.of(com.winllc.certalert.web.PageLimits.readable(page, pageSize(size)), pageSize(size), Sort.by("id"))),
                 DirectoryServerRow::from);
     }
 
@@ -111,7 +112,7 @@ public class InventoryApiController {
         Specification<DirectoryUser> filter = DirectorySpecifications.<DirectoryUser>certificateStatusIn(certificateStatus)
                 .and(text(q, "displayName", "commonName", "uid", "email", "dn"));
         return PageResponse.of(
-                users.findAll(filter, PageRequest.of(Math.max(page, 0), pageSize(size), Sort.by("id"))),
+                users.findAll(filter, PageRequest.of(com.winllc.certalert.web.PageLimits.readable(page, pageSize(size)), pageSize(size), Sort.by("id"))),
                 DirectoryUserRow::from);
     }
 

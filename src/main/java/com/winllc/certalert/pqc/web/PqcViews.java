@@ -30,8 +30,26 @@ public class PqcViews {
         this.probeProperties = probeProperties;
     }
 
+    /**
+     * A server's section. Two fragments on the server page read it, so it is worked out once a
+     * request and kept on the request for the second (PQX-8).
+     */
     public PqcReportService.Section server(Long serverId) {
-        return licensing.shows("risky-names") ? reports.server(serverId) : null;
+        if (!licensing.shows("risky-names")) {
+            return null;
+        }
+        org.springframework.web.context.request.RequestAttributes request =
+                org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        String key = PqcViews.class.getName() + ".server." + serverId;
+        int scope = org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST;
+        if (request != null && request.getAttribute(key, scope) instanceof PqcReportService.Section held) {
+            return held;
+        }
+        PqcReportService.Section section = reports.server(serverId);
+        if (request != null) {
+            request.setAttribute(key, section, scope);
+        }
+        return section;
     }
 
     public PqcReportService.Section user(Long userId) {

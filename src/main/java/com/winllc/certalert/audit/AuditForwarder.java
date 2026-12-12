@@ -24,4 +24,17 @@ public interface AuditForwarder extends AutoCloseable {
 
     @Override
     default void close() {}
+
+    /**
+     * The receiver refused what it was sent, and will refuse it however often it is sent
+     * again - a body too large, an event it cannot parse - as opposed to being unreachable or
+     * busy. The delivery service then sends the batch an event at a time and sets aside only
+     * an event refused on its own, so one event cannot stop every later one from being
+     * delivered, nor retention from pruning past it (AUD-1).
+     */
+    class Rejected extends java.io.IOException {
+        public Rejected(String message) {
+            super(message);
+        }
+    }
 }

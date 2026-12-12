@@ -1,7 +1,6 @@
 package com.winllc.certalert.security;
 
 import com.winllc.certalert.mailtemplate.web.EmailTemplateAdminController;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import com.winllc.certalert.audit.AccessDenials;
@@ -43,7 +42,7 @@ import org.springframework.security.web.authentication.preauth.x509.SubjectX500P
 import org.springframework.security.web.authentication.preauth.x509.X509AuthenticationFilter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
-import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcherEntry;
 
 /**
  * Two ways in, in order of preference.
@@ -178,9 +177,14 @@ public class SecurityConfig {
                         "/api/v1/sync/prune/preview",
                         "/api/v1/sync/certificate-cleanup/preview")
                 .hasAnyRole("ADMIN", "AUDITOR")
+                // Every other method on them, HEAD above all: Spring MVC answers HEAD from the
+                // GET handler, so without this a plain user ran the preview (SEC-4).
+                .requestMatchers(
+                        "/api/v1/sync/runs", "/api/v1/sync/prune/preview", "/api/v1/sync/certificate-cleanup/preview")
+                .hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/v1/admin/**")
                 .hasAnyRole("ADMIN", "AUDITOR")
-                .requestMatchers(HttpMethod.POST, "/api/v1/admin/audit/verify")
+                .requestMatchers(HttpMethod.POST, "/api/v1/admin/audit/verify", "/api/v1/admin/audit/export")
                 .hasAnyRole("ADMIN", "AUDITOR")
                 // Rendering an email template, saved or as drafted, sends and saves nothing.
                 .requestMatchers(HttpMethod.POST, EmailTemplateAdminController.PREVIEW)
@@ -293,6 +297,8 @@ public class SecurityConfig {
         DefaultAuthenticationEventPublisher events = new DefaultAuthenticationEventPublisher(publisher);
         events.setAdditionalExceptionMappings(Map.of(
                 RefusedCertificateException.class, AuthenticationFailureBadCredentialsEvent.class,
+                StandingRefusedException.class,
+                org.springframework.security.authentication.event.AuthenticationFailureDisabledEvent.class,
                 InternalAuthenticationServiceException.class, AuthenticationFailureServiceExceptionEvent.class,
                 // A single sign-on refused: a token or response that did not check out, or
                 // a person the directory does not hold.
@@ -309,14 +315,11 @@ public class SecurityConfig {
      * rule alone would send a browser a bare 401 instead of somewhere to sign in.
      */
     private AuthenticationEntryPoint authenticationEntryPoint() {
-        LinkedHashMap<RequestMatcher, AuthenticationEntryPoint> mappings = new LinkedHashMap<>();
-        mappings.put(
-                PathPatternRequestMatcher.withDefaults().matcher("/api/**"),
-                new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED));
-
-        DelegatingAuthenticationEntryPoint entryPoint = new DelegatingAuthenticationEntryPoint(mappings);
-        entryPoint.setDefaultEntryPoint(SignInSuccessHandler.signInPage());
-        return entryPoint;
+        return new DelegatingAuthenticationEntryPoint(
+                SignInSuccessHandler.signInPage(),
+                new RequestMatcherEntry<>(
+                        PathPatternRequestMatcher.withDefaults().matcher("/api/**"),
+                        new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)));
     }
 
 }

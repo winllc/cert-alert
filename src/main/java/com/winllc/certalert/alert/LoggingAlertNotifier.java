@@ -1,5 +1,6 @@
 package com.winllc.certalert.alert;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.domain.Severity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,10 +19,13 @@ public class LoggingAlertNotifier implements AlertNotifier {
 
     @Override
     public void send(CertificateAlert alert) {
+        // The summary carries the owner's name as the directory has it, which is somebody's
+        // free text: on one line, so it cannot write a log line of its own (NOTIFY-10).
+        String summary = LogSafe.oneLine(alert.summary());
         if (alert.severity() == Severity.CRITICAL) {
-            log.error("{}", alert.summary());
+            log.error("{}", summary);
         } else {
-            log.warn("{}", alert.summary());
+            log.warn("{}", summary);
         }
     }
 

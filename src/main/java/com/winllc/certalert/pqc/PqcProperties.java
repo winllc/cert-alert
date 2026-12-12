@@ -99,7 +99,9 @@ public class PqcProperties {
          * Addresses never connected to, whatever the directory says a server's address is:
          * loopback, link-local (where cloud metadata services listen), unspecified, multicast
          * and broadcast. A directory entry is somebody else's free text, and a test is a
-         * connection made from inside the network this runs on.
+         * connection made from inside the network this runs on. On top of the addresses no
+         * outbound connection here goes to, whatever this says
+         * ({@link com.winllc.certalert.net.OutboundAddressPolicy}), as for the endpoint probe.
          */
         private List<String> refusedNetworks = new ArrayList<>(List.of(
                 "127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "0.0.0.0/8", "::/128",

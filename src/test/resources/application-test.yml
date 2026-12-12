@@ -23,6 +23,10 @@ cert-alert:
     ldap:
       user-search-base: ou=people
       user-search-filter: "(uid={0})"
+    # Most tests sign in with certificates whose people they saved to the database directly,
+    # with no directory holding them. The tests of the standing check turn it on.
+    sign-in:
+      check-standing: false
 
   # Tests drive scheduled jobs one after another, against one shared database; the minimum
   # hold that keeps a late replica from repeating a firing would make the second wait.
@@ -54,6 +58,11 @@ cert-alert:
   # The probe tests connect to TLS servers on localhost; the metadata range is still refused.
   probe:
     refused-networks: [169.254.0.0/16]
+    cooldown: 0s
+  # Tests change a table and read its total at once, under one shared context; a total kept
+  # from the test before would be the wrong number. DataTablesDrawsTest covers the keeping.
+  api:
+    table-total-kept-for: 0s
   pqc:
     backfill-on-startup: false
     endpoint-test:

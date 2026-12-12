@@ -107,6 +107,8 @@ public class LicenseScreenController {
             return "redirect:/admin/license";
         }
         try {
+            // Before anything is stored: an upload that cannot be audited is not installed.
+            audit.installRequested(license.length());
             LicenseCheck check = licensing.manager().install(license);
             boolean refused = switch (check.state()) {
                 case WRONG_PRODUCT, WRONG_INSTALLATION, SUPERSEDED, NOT_IN_EFFECT -> true;
@@ -120,9 +122,12 @@ public class LicenseScreenController {
             } else {
                 log.info("{} installed a license: {} ({})",
                         AuditActors.current(AuditActors.SYSTEM), check.message(), check.state());
-                audit.installed(check);
-                flash.addFlashAttribute(check.isFullyLicensed() ? "notice" : "error",
-                        "License installed. " + check.message());
+                // Installed whatever happens next: a record of it that fails is said, not taken
+                // for the install failing.
+                boolean audited = audit.installedQuietly(check);
+                flash.addFlashAttribute(check.isFullyLicensed() && audited ? "notice" : "error",
+                        "License installed. " + check.message()
+                                + (audited ? "" : " The audit record of the install could not be written; see the log."));
                 events.publishEvent(new LicenseInstalled(check));
             }
         } catch (LicenseException e) {

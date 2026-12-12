@@ -1,5 +1,6 @@
 package com.winllc.certalert.pqc;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.config.ProbeProperties;
 import com.winllc.certalert.domain.AuditAction;
@@ -8,6 +9,7 @@ import com.winllc.certalert.domain.CertificateUse;
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.domain.KeyUsage;
 import com.winllc.certalert.net.AddressRange;
+import com.winllc.certalert.net.OutboundAddressPolicy;
 import com.winllc.certalert.pqc.tls.PqTlsProbe;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.service.AuditService;
@@ -50,9 +52,11 @@ import tools.jackson.databind.ObjectMapper;
  *   <li>The host comes from the directory entry ({@link EndpointAddress}), never from the
  *       request; the caller chooses only the port.
  *   <li>The name is resolved once, every address it resolves to is checked against
- *       {@code cert-alert.pqc.endpoint-test.refused-networks} (loopback, link-local - where
- *       cloud metadata services listen - and the like), and the connections go to the checked
- *       address, so a name cannot be re-pointed between the check and the connection.
+ *       {@code cert-alert.pqc.endpoint-test.refused-networks} (loopback by default) and the
+ *       addresses no outbound connection here goes to ({@link OutboundAddressPolicy}:
+ *       link-local - where cloud metadata services listen - and the like), and the
+ *       connections go to the checked address, so a name cannot be re-pointed between the
+ *       check and the connection.
  *   <li>The endpoint probe's switch and timeouts ({@code cert-alert.probe}) apply.
  *   <li>The same server is not tested again within {@code cooldown}, nor while it is being
  *       tested: the check and the test are made holding a lock on the server ({@link JobLocks}),
@@ -72,6 +76,9 @@ import tools.jackson.databind.ObjectMapper;
 public class PqcEndpointTestService {
 
     private static final Logger log = LoggerFactory.getLogger(PqcEndpointTestService.class);
+
+    /** The most a kept check says, in characters: several times what any says of itself. */
+    static final int CHECK_TEXT = 1_000;
 
     private final DirectoryServerRepository servers;
     private final PqcEndpointTestRepository tests;
@@ -196,7 +203,9 @@ public class PqcEndpointTestService {
 
             fill(result, findings, chain, chainError, policy);
         } catch (EndpointProbeException | RefusedAddressException e) {
-            log.info("Post-quantum test of {} for '{}' did not run: {}", address, server.getDn(), e.getMessage());
+            // The host and the DN are the directory's, and the failure names the host (OUT-6).
+            log.info("Post-quantum test of {} for '{}' did not run: {}",
+                    LogSafe.oneLine(address), LogSafe.oneLine(server.getDn()), LogSafe.oneLine(e.getMessage()));
             result.failed(e.getMessage());
         }
 
@@ -239,7 +248,21 @@ public class PqcEndpointTestService {
                         .map(entry -> "%s | %s | %s | %s".formatted(entry.subject(), entry.classification().keyLabel(),
                                 entry.classification().signatureLabel(), entry.classification().readiness().name()))
                         .collect(Collectors.joining("\n")),
-                json.writeValueAsString(verdict.checks()));
+                json.writeValueAsString(verdict.checks().stream().map(PqcEndpointTestService::bounded).toList()));
+    }
+
+    /**
+     * A check as it is kept: what it says, cut to {@value #CHECK_TEXT} characters. It can quote
+     * what the endpoint sent - a DN, an error - which is as long as the endpoint makes it, and
+     * the list is kept as JSON, which is cut as a whole only at the cost of all of it.
+     */
+    private static PqcEndpointEvaluator.Check bounded(PqcEndpointEvaluator.Check check) {
+        String explanation = check.explanation();
+        if (explanation == null || explanation.length() <= CHECK_TEXT) {
+            return check;
+        }
+        return new PqcEndpointEvaluator.Check(
+                check.id(), check.label(), check.outcome(), explanation.substring(0, CHECK_TEXT - 3) + "...");
     }
 
     /**
@@ -274,7 +297,11 @@ public class PqcEndpointTestService {
         }
     }
 
-    /** The first address the name resolves to, once every one of them has been checked. */
+    /**
+     * The first address the name resolves to, once every one of them has been checked: against
+     * {@code refused-networks}, and against the addresses no outbound connection here goes to,
+     * whatever that list says (OUT-8).
+     */
     InetAddress resolveAndCheck(String host) throws RefusedAddressException {
         InetAddress[] addresses;
         try {
@@ -283,12 +310,11 @@ public class PqcEndpointTestService {
             throw new EndpointProbeException("'%s' does not resolve".formatted(host), e);
         }
         for (InetAddress address : addresses) {
-            for (AddressRange range : refused) {
-                if (range.matches(address)) {
-                    throw new RefusedAddressException(
-                            "%s resolves to %s, in %s, which cert-alert.pqc.endpoint-test.refused-networks refuses"
-                                    .formatted(host, address.getHostAddress(), range));
-                }
+            String refusal = OutboundAddressPolicy.refusal(
+                    address, refused, "cert-alert.pqc.endpoint-test.refused-networks");
+            if (refusal != null) {
+                throw new RefusedAddressException(
+                        "%s resolves to %s, %s".formatted(host, address.getHostAddress(), refusal));
             }
         }
         return addresses[0];

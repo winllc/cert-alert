@@ -68,7 +68,7 @@ public class SavedViewController {
         if (name.isEmpty() || name.length() > 120) {
             throw new IllegalArgumentException("Give the view a name of up to 120 characters");
         }
-        String query = request.query() == null ? "" : request.query().trim();
+        String query = CertificateFilters.normalise(request.query());
         // Only ever a filter: every key and value is checked before it is kept.
         CertificateFilters.parse(query);
         SavedView existing = views.findByOwnerAndPageAndName(owner, page, name).orElse(null);

@@ -321,7 +321,19 @@ class DemoModeTest {
                     .andExpect(status().isForbidden());
             mockMvc.perform(delete("/api/v1/projects/1").session(session).with(csrf()))
                     .andExpect(status().isForbidden());
+            // PQX-2: the administrator's actuator was writable - a log level could be changed.
+            mockMvc.perform(post("/actuator/loggers/ROOT")
+                            .session(session)
+                            .with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"configuredLevel\":\"TRACE\"}"))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/jobs").session(session).with(csrf()))
+                    .andExpect(status().isForbidden());
         }
+        // Still the administrator's to read.
+        mockMvc.perform(get("/actuator/loggers/ROOT").session(admin)).andExpect(status().isOk());
+        mockMvc.perform(get("/actuator/loggers/ROOT").session(reader)).andExpect(status().isForbidden());
     }
 
     /**

@@ -60,6 +60,15 @@ public class EmailTemplateService {
     private final TransactionTemplate transactions;
     private final Clock clock;
 
+    /**
+     * Previews and the check before a save, rendering at once on this replica. Each is held to
+     * RenderBudget's limits; this holds how many may use them together, so a few requests
+     * cannot take every thread or most of the heap between them (NOTIFY-1).
+     */
+    static final int CONCURRENT_RENDERS = 2;
+
+    private final java.util.concurrent.Semaphore rendering = new java.util.concurrent.Semaphore(CONCURRENT_RENDERS);
+
     public EmailTemplateService(
             EmailTemplateVersionRepository versions,
             EmailTemplateSources sources,
@@ -120,7 +129,8 @@ public class EmailTemplateService {
             Integer version,
             String updatedBy,
             Instant updatedAt,
-            String subject) {}
+            String subject,
+            int latestVersion) {}
 
     /** One version in a template's history, without its text. */
     public record VersionView(
@@ -143,11 +153,17 @@ public class EmailTemplateService {
     public record VersionDetail(
             VersionView version, String html, String text, boolean htmlEdited, boolean textEdited) {}
 
+    // Every read and write starts from the database, not this replica's snapshot: an edit
+    // saved through another replica is otherwise shown under its version number with the
+    // text from before it, and a save from that editor quietly puts the old text back.
+
     public List<TemplateView> list() {
+        sources.refresh();
         return List.of(EmailTemplate.values()).stream().map(this::view).toList();
     }
 
     public TemplateView get(EmailTemplate template) {
+        sources.refresh();
         return view(template);
     }
 
@@ -158,6 +174,7 @@ public class EmailTemplateService {
     }
 
     public VersionDetail version(EmailTemplate template, int number) {
+        sources.refresh();
         EmailTemplateVersion version = find(template, number);
         Integer newest = versions.findFirstByTemplateOrderByVersionDesc(template.id())
                 .map(EmailTemplateVersion::getVersion)
@@ -177,14 +194,26 @@ public class EmailTemplateService {
     // Changing it
     // -------------------------------------------------------------------------------------
 
+    /** As {@link #save(EmailTemplate, String, String, String, String, Integer)}, without checking the version. */
+    public TemplateView save(EmailTemplate template, String html, String text, String note, String actor) {
+        return save(template, html, text, note, actor, null);
+    }
+
     /**
      * Saves new text, once the sandbox has rendered it against every sample.
      *
      * @param text the plain-text half; null keeps what it says now, and the shared parts
      *     have none
+     * @param baseVersion the newest version when the editor was opened ({@code
+     *     latestVersion}, 0 for none); where another has been saved since, nothing is saved
+     *     and the answer is a conflict. Null not to check.
      * @throws TemplateRejectedException with what is wrong, and nothing saved
+     * @throws StaleVersionException where a version was saved after {@code baseVersion}
      */
-    public TemplateView save(EmailTemplate template, String html, String text, String note, String actor) {
+    public TemplateView save(
+            EmailTemplate template, String html, String text, String note, String actor, Integer baseVersion) {
+        sources.refresh();
+        requireLatest(template, baseVersion);
         Draft draft = draft(template, html, text);
         requireValid(draft);
         if (unchanged(draft)) {
@@ -192,13 +221,37 @@ public class EmailTemplateService {
             // reset, where there is an edit to take away, and nothing at all where there is not.
             return reset(template, actor);
         }
-        int number = write(template, Action.EDITED, draft, null, note, actor);
-        auditLog.record(AuditRecord.of(AuditRecord.Category.CONFIGURATION, "email-template.changed")
-                .target("email-template", template.id(), template.label())
-                .detail("version", number)
-                .detail("characters", length(draft)));
+        int number = write(template, Action.EDITED, draft, null, note, actor, baseVersion, written ->
+                AuditRecord.of(AuditRecord.Category.CONFIGURATION, "email-template.changed")
+                        .target("email-template", template.id(), template.label())
+                        .detail("version", written)
+                        .detail("characters", length(draft)));
         log.info("Email template {} saved as version {} by {}", template.id(), number, actor);
         return view(template);
+    }
+
+    /** Another version was saved after the one the editor was opened on. */
+    public static final class StaleVersionException extends RuntimeException {
+        public StaleVersionException(int newest, int base) {
+            super("Version " + newest + " was saved after version " + base + ", which this was edited from. "
+                    + "Nothing was saved: load the template again and make the change to what it says now.");
+        }
+    }
+
+    private void requireLatest(EmailTemplate template, Integer baseVersion) {
+        if (baseVersion == null) {
+            return;
+        }
+        int newest = newest(template);
+        if (newest != baseVersion) {
+            throw new StaleVersionException(newest, baseVersion);
+        }
+    }
+
+    private int newest(EmailTemplate template) {
+        return versions.findFirstByTemplateOrderByVersionDesc(template.id())
+                .map(EmailTemplateVersion::getVersion)
+                .orElse(0);
     }
 
     /**
@@ -207,6 +260,7 @@ public class EmailTemplateService {
      * @throws TemplateRejectedException where that text would not pass today
      */
     public TemplateView revert(EmailTemplate template, int number, String actor) {
+        sources.refresh();
         EmailTemplateVersion earlier = find(template, number);
         if (!earlier.isEdit()) {
             throw new IllegalArgumentException("Version " + number + " is a reset and holds no text of its own: "
@@ -219,11 +273,11 @@ public class EmailTemplateService {
             // What it put back is what the template now says without an edit anyway.
             return reset(template, actor);
         }
-        int written = write(template, Action.REVERTED, draft, number, "Version " + number + " put back", actor);
-        auditLog.record(AuditRecord.of(AuditRecord.Category.CONFIGURATION, "email-template.reverted")
-                .target("email-template", template.id(), template.label())
-                .detail("version", written)
-                .detail("from", number));
+        int written = write(template, Action.REVERTED, draft, number, "Version " + number + " put back", actor, null,
+                version -> AuditRecord.of(AuditRecord.Category.CONFIGURATION, "email-template.reverted")
+                        .target("email-template", template.id(), template.label())
+                        .detail("version", version)
+                        .detail("from", number));
         log.info("Email template {} reverted to version {} (now version {}) by {}", template.id(), number, written, actor);
         return view(template);
     }
@@ -233,18 +287,19 @@ public class EmailTemplateService {
      * written where there is no edit to take away.
      */
     public TemplateView reset(EmailTemplate template, String actor) {
+        sources.refresh();
         boolean edited = versions.findFirstByTemplateOrderByVersionDesc(template.id())
                 .map(EmailTemplateVersion::isEdit)
                 .orElse(false);
         if (!edited) {
             return view(template);
         }
-        int written = write(template, Action.RESET, null, null, null, actor);
         Source source = Source.of(sources.belowEdit(template, Part.HTML));
-        auditLog.record(AuditRecord.of(AuditRecord.Category.CONFIGURATION, "email-template.reset")
-                .target("email-template", template.id(), template.label())
-                .detail("version", written)
-                .detail("now-from", source.name()));
+        int written = write(template, Action.RESET, null, null, null, actor, null,
+                version -> AuditRecord.of(AuditRecord.Category.CONFIGURATION, "email-template.reset")
+                        .target("email-template", template.id(), template.label())
+                        .detail("version", version)
+                        .detail("now-from", source.name()));
         log.info("Email template {} reset to the {} one by {}", template.id(), source.label(), actor);
         return view(template);
     }
@@ -278,6 +333,7 @@ public class EmailTemplateService {
 
     /** Renders, in the sandbox, without saving or sending anything. */
     public Preview preview(EmailTemplate template, PreviewRequest request) {
+        sources.refresh();
         EmailTemplate message = messageFor(template, request.message());
         OwnerType type = message == EmailTemplate.EXPIRING_USER ? OwnerType.USER : OwnerType.SERVER;
         ExpiryDigest digest;
@@ -313,7 +369,9 @@ public class EmailTemplateService {
         }
         EmailRenderer.Message rendered;
         try {
-            rendered = renderer.preview(digest, draft);
+            rendered = whileRendering(() -> renderer.preview(digest, draft));
+        } catch (org.springframework.web.server.ResponseStatusException busy) {
+            throw busy;
         } catch (RuntimeException e) {
             throw new TemplateRejectedException(List.of(EmailRenderer.describe(e)));
         }
@@ -374,9 +432,22 @@ public class EmailTemplateService {
     // -------------------------------------------------------------------------------------
 
     private void requireValid(Draft draft) {
-        List<String> problems = renderer.validate(draft);
+        List<String> problems = whileRendering(() -> renderer.validate(draft));
         if (!problems.isEmpty()) {
             throw new TemplateRejectedException(problems);
+        }
+    }
+
+    private <T> T whileRendering(java.util.function.Supplier<T> render) {
+        if (!rendering.tryAcquire()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
+                    "Other email templates are being rendered just now; try again in a moment");
+        }
+        try {
+            return render.get();
+        } finally {
+            rendering.release();
         }
     }
 
@@ -411,22 +482,27 @@ public class EmailTemplateService {
     }
 
     /**
-     * Writes a version. A half that says word for word what it says without an edit is
+     * Writes a version, and its audit record in the same transaction: a change that cannot
+     * be audited is not made. A half that says word for word what it says without an edit is
      * stored as nothing, so it goes on following the template directory, or the jar - an
      * edit to the plain text alone does not freeze a copy of the HTML, and a later release's
      * HTML still arrives.
+     *
+     * @param baseVersion where given, the version that must still be the newest, checked
+     *     again in the transaction that writes the next
      */
-    private int write(EmailTemplate template, Action action, Draft draft, Integer revertedFrom, String note, String actor) {
+    private int write(EmailTemplate template, Action action, Draft draft, Integer revertedFrom, String note,
+            String actor, Integer baseVersion, java.util.function.IntFunction<AuditRecord> audit) {
         String html = draft == null ? null : own(template, Part.HTML, draft.html());
         String text = draft == null ? null : own(template, Part.TEXT, draft.text());
         String trimmedNote = note == null || note.isBlank() ? null
                 : note.strip().length() > MAX_NOTE ? note.strip().substring(0, MAX_NOTE) : note.strip();
         Integer number = transactions.execute(status -> {
-            int next = versions.findFirstByTemplateOrderByVersionDesc(template.id())
-                    .map(EmailTemplateVersion::getVersion)
-                    .orElse(0) + 1;
+            requireLatest(template, baseVersion);
+            int next = newest(template) + 1;
             versions.save(new EmailTemplateVersion(template, next, action, html, text,
                     revertedFrom, trimmedNote, actor, Instant.now(clock)));
+            auditLog.record(audit.apply(next));
             return next;
         });
         sources.refresh();
@@ -466,7 +542,8 @@ public class EmailTemplateService {
                 template.isMessage()
                         ? "\"" + properties.getEmail().getSubjectPrefix() + "\" and the round-up's headline, such as \""
                                 + properties.getEmail().getSubjectPrefix() + "2 of your credential(s) expiring soon\""
-                        : null);
+                        : null,
+                newest(template));
     }
 
     private static VersionView versionView(EmailTemplateVersion version, Integer newest) {

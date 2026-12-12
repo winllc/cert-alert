@@ -23,7 +23,7 @@
 # ---------------------------------------------------------------------------------------
 # 1. Build
 # ---------------------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9/openjdk-21:1.24@sha256:bd995811a45eb587f97a105796f8f43df466a4269411a2a1642f0f9799f885db AS build
+FROM registry.access.redhat.com/ubi9/openjdk-21:1.24@sha256:a82382ed4e50681fd21f55be3da408fbd0c4264c0495b59634384c6cf168bbd0 AS build
 
 # These images run as uid 185 and their home is not writable for a Gradle build; nothing
 # built here is shipped, so the build stage is root and the runtime stage is not.
@@ -71,7 +71,7 @@ RUN set -eu; \
 # ---------------------------------------------------------------------------------------
 # 2. Split into layers
 # ---------------------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9/openjdk-21:1.24@sha256:bd995811a45eb587f97a105796f8f43df466a4269411a2a1642f0f9799f885db AS extract
+FROM registry.access.redhat.com/ubi9/openjdk-21:1.24@sha256:a82382ed4e50681fd21f55be3da408fbd0c4264c0495b59634384c6cf168bbd0 AS extract
 
 USER root
 WORKDIR /extract
@@ -86,7 +86,7 @@ RUN java -Djarmode=tools -jar application.jar extract \
 # ---------------------------------------------------------------------------------------
 # 3. Runtime
 # ---------------------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24@sha256:856ee6542b8fdf09a065fd5439309fc3f3c821fb8efac48aa6191c93635dd907
+FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24@sha256:1b6aaa0c6a87d0edf75abdb4f57f52d49b3cd2a82bc23578323bec3c51aac1fe
 
 USER root
 
@@ -178,16 +178,24 @@ VOLUME /var/log/ens
 EXPOSE 8080 8443
 
 # MaxRAMPercentage rather than a fixed -Xmx: the JVM reads the container's limit, so the
-# heap follows whatever the orchestrator gives it.
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError" \
+# heap follows whatever the orchestrator gives it. G1 named, because below about 1.8 GB the
+# JVM picks SerialGC by itself, whose full collections stopped everything for up to 450 ms
+# under load where G1's longest pause was 69 ms (OPS-3). 65% rather than 75%, because G1 and
+# the rest of the process (metaspace, code, threads) took about 280 MB beyond a 1 GB heap.
+# A heap dump in /tmp on running out, before the JVM exits for a restart.
+ENV JAVA_OPTS="-XX:+UseG1GC -XX:MaxRAMPercentage=65.0 -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=128m -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp" \
     SERVER_PORT=8080
 
 # Docker and Compose honour this; Kubernetes ignores it and wants its own probes. Liveness
 # (/livez) rather than the aggregate health, which turns DOWN when the directory is
 # unreachable; and on the application's port even when MANAGEMENT_SERVER_PORT gives the
-# actuator one of its own. Open, so it can be reached before anyone signs in.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD curl -fsS "http://localhost:${SERVER_PORT}/livez" || exit 1
+# actuator one of its own. Open, so it can be reached before anyone signs in. HTTPS when
+# plain HTTP fails, since CERT_ALERT_TLS_ENABLED=true serves the same port over TLS (its
+# certificate need not be trusted for this). Ten minutes to start, as the Helm chart allows:
+# the first start's or an upgrade's migrations on a large database take a while.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --retries=3 \
+    CMD curl -fsS "http://localhost:${SERVER_PORT}/livez" \
+        || curl -fsSk "https://localhost:${SERVER_PORT}/livez" || exit 1
 
 # exec form, so the JVM is PID 1 and receives SIGTERM directly - which is what lets Spring
 # shut down gracefully and the changelog connector stop mid-poll rather than being killed.
@@ -202,4 +210,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
 # Without them `sh -c` takes those arguments as its own positional parameters and drops
 # them, so every such argument was accepted in silence and did nothing. The -- becomes the
 # shell's $0, leaving the real arguments as "$@".
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar \"$@\"", "--"]
+#
+# JAVA_OPTS is split at spaces into its flags, and nothing more: set -f stops the shell from
+# expanding a * or ? in it into file names. It holds JVM flags only - no secret, since the
+# command line is readable by anyone who can list the container's processes. The outbound
+# trust store's password goes in CERT_ALERT_CA_TRUSTSTORE_PASSWORD, which the application
+# reads itself.
+ENTRYPOINT ["sh", "-c", "set -f; exec java $JAVA_OPTS -jar /app/app.jar \"$@\"", "--"]

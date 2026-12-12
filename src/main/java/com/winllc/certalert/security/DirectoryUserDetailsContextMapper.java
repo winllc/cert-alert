@@ -41,11 +41,14 @@ public class DirectoryUserDetailsContextMapper implements UserDetailsContextMapp
             DirContextOperations ctx, String username, Collection<? extends GrantedAuthority> authorities) {
 
         String dn = ctx.getNameInNamespace();
+        // Read from the directory before the cache is, and outside its transaction (SEC-2).
+        Set<String> groups = resolver.directoryGroupsOf(dn);
         return resolver
                 .findByDn(dn)
-                .map(user -> (UserDetails) resolver.principalFor(user, DirectoryPrincipal.AuthenticationMethod.LDAP))
+                .map(user -> (UserDetails) resolver.principalFor(
+                        user, DirectoryPrincipal.AuthenticationMethod.LDAP, Set.of(), groups))
                 .orElseGet(() -> resolver.unknownPrincipal(
-                        username, dn, uidsOf(ctx), DirectoryPrincipal.AuthenticationMethod.LDAP));
+                        username, dn, uidsOf(ctx), DirectoryPrincipal.AuthenticationMethod.LDAP, Set.of(), groups));
     }
 
     /**

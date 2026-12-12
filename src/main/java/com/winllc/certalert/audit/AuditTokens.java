@@ -24,6 +24,9 @@ public class AuditTokens {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /** How finely a token's last use is kept: a pull loop writes once a minute, not per pull. */
+    private static final java.time.Duration LAST_USED_RESOLUTION = java.time.Duration.ofMinutes(1);
+
     private final AuditApiTokenRepository tokens;
     private final AuditLog audit;
     private final Clock clock;
@@ -75,7 +78,11 @@ public class AuditTokens {
         return tokens.findAllByOrderByCreatedAtDesc();
     }
 
-    /** The live token this bearer value is, recording that it was used. */
+    /**
+     * The live token this bearer value is, recording that it was used - at most once a minute,
+     * with an update of its own that never rewrites the revocation (AUD-3). The token returned
+     * is only read: changing it here would write the whole row back as it was read.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<AuditApiToken> authenticate(String bearer) {
         if (bearer == null || !bearer.startsWith(PREFIX) || bearer.length() > 200) {
@@ -84,7 +91,11 @@ public class AuditTokens {
         return tokens.findByTokenHash(AuditFormat.sha256Hex(bearer))
                 .filter(token -> !token.isRevoked())
                 .map(token -> {
-                    token.used(Instant.now(clock));
+                    Instant now = Instant.now(clock);
+                    Instant last = token.getLastUsedAt();
+                    if (last == null || last.plus(LAST_USED_RESOLUTION).isBefore(now)) {
+                        tokens.markUsed(token.getId(), now);
+                    }
                     return token;
                 });
     }

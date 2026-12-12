@@ -17,6 +17,8 @@ import com.winllc.certalert.audit.AuditStore;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.domain.PqcReadiness;
+import com.winllc.certalert.pqc.tls.KeyShares;
+import com.winllc.certalert.pqc.tls.PqTlsProbe;
 import com.winllc.certalert.repository.CachedCertificateRepository;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.service.DirectorySyncService;
@@ -25,9 +27,15 @@ import com.winllc.certalert.support.TestCertificates;
 import jakarta.persistence.EntityManager;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -36,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -79,6 +88,9 @@ class PqcModuleTest {
     private PqcClassificationService classification;
 
     @Autowired
+    private com.winllc.certalert.cluster.JobRuns jobRuns;
+
+    @Autowired
     private PqcPolicyService policies;
 
     @Autowired
@@ -86,6 +98,12 @@ class PqcModuleTest {
 
     @Autowired
     private AuditStore audit;
+
+    @Autowired
+    private com.winllc.certalert.export.ExportSlots exportSlots;
+
+    @Autowired
+    private com.winllc.certalert.export.ExportProperties exportProperties;
 
     @Autowired
     private PqcEndpointTestService endpointTests;
@@ -253,6 +271,93 @@ class PqcModuleTest {
         endpointResults.deleteAll();
     }
 
+    /**
+     * PQX-9: the outcomes are counted over every tested server's newest test, in the database.
+     * They were counted from the first thousand servers' tests read into memory, and a larger
+     * fleet was reported short, with nothing to say so.
+     */
+    @Test
+    void theEndpointOutcomesCountEveryTestedServer(@Autowired PqcReportService reports, @Autowired JdbcTemplate jdbc) {
+        long base = 900_000_000L;
+        int tested = 1_100;
+        Timestamp now = Timestamp.from(Instant.now());
+        Timestamp earlier = Timestamp.from(Instant.now().minus(Duration.ofDays(7)));
+        PqcEndpointTest.Outcome[] outcomes = PqcEndpointTest.Outcome.values();
+        List<Object[]> rows = new ArrayList<>();
+        List<Object[]> results = new ArrayList<>();
+        long id = base;
+        for (int i = 0; i < tested; i++) {
+            long serverId = base + i;
+            rows.add(new Object[] {serverId, "cn=fleet" + i + ",ou=scale", now, now});
+            results.add(new Object[] {++id, serverId, "fleet" + i + ".example.gov", now, outcomes[i % outcomes.length].name()});
+            if (i % 10 == 0) {
+                // An older test that came out otherwise: only the newest counts.
+                results.add(new Object[] {++id, serverId, "fleet" + i + ".example.gov", earlier, "FAIL"});
+            }
+        }
+        try {
+            jdbc.batchUpdate("insert into directory_server (id, dn, first_seen_at, last_synced_at) values (?, ?, ?, ?)", rows);
+            jdbc.batchUpdate("""
+                    insert into pqc_endpoint_test (id, server_id, host, port, tested_at, framework, outcome)
+                    values (?, ?, ?, 443, ?, 'nist-ir-8547', ?)
+                    """, results);
+            Map<String, Long> grouped = new HashMap<>();
+            jdbc.query("""
+                    select outcome, count(*) from pqc_endpoint_test t
+                    where t.tested_at = (select max(u.tested_at) from pqc_endpoint_test u where u.server_id = t.server_id)
+                    group by outcome
+                    """, row -> {
+                grouped.put(row.getString(1), row.getLong(2));
+            });
+
+            PqcReportService.EndpointSummary endpoints = reports.report().endpoints();
+            assertThat(endpoints.byOutcome()).containsAllEntriesOf(grouped);
+            assertThat(endpoints.byOutcome().values().stream().mapToLong(Long::longValue).sum()).isEqualTo(tested);
+            assertThat(endpoints.recent()).hasSize(20);
+        } finally {
+            // The tests go with their servers (ON DELETE CASCADE).
+            jdbc.update("delete from directory_server where id >= ?", base);
+        }
+    }
+
+    /**
+     * OUT-10: a test's checks come back whatever they say. An issuer named in 5,000 characters
+     * made the stored list longer than its column, it was cut mid-JSON, and every check of the
+     * test read back as none.
+     */
+    @Test
+    void anEndpointTestsChecksSurviveALongIssuerName(@Autowired PqcReportService reports) {
+        endpointResults.deleteAll();
+        PqcPolicy policy = policies.current();
+        PqcClassifier.Classification rsa2048 = PqcClassifier.classify(new PqcClassifier.Facts(
+                "1.2.840.113549.1.1.1", "RSA", 2048, "1.2.840.113549.1.1.11", "SHA256withRSA",
+                com.winllc.certalert.domain.CertificateUse.DUAL, Instant.now().plus(Duration.ofDays(365))), policy, policies.today());
+        String issuer = "CN=" + "i".repeat(5_000) + ",O=Example";
+        List<PqcEndpointEvaluator.ChainEntry> chain = List.of(
+                new PqcEndpointEvaluator.ChainEntry("CN=rsa01.example.gov", rsa2048),
+                new PqcEndpointEvaluator.ChainEntry(issuer, rsa2048));
+        // Classical throughout: TLS 1.3 and 1.2, every post-quantum group refused.
+        PqTlsProbe.Findings findings = new PqTlsProbe.Findings(true, KeyShares.X25519, "ServerHello with x25519",
+                policies.standards().testedGroups().stream()
+                        .map(group -> new PqTlsProbe.GroupResult(group, PqTlsProbe.GroupOutcome.REFUSED, "handshake_failure alert"))
+                        .toList(),
+                KeyShares.X25519, false, "ServerHello with x25519", KeyShares.X25519, true, "ServerHello, TLS 1.2");
+        List<PqcEndpointEvaluator.Check> judged =
+                PqcEndpointEvaluator.evaluate(findings, chain, null, policy, policies.today()).checks();
+        Long serverId = serverId("rsa01");
+        try {
+            endpointTests.recordCanned(serverId, "rsa01.example.gov", 443, findings, chain, "test");
+
+            List<PqcEndpointEvaluator.Check> checks = reports.server(serverId).endpointTests().getFirst().checks();
+            assertThat(checks).extracting(PqcEndpointEvaluator.Check::id)
+                    .containsExactlyElementsOf(judged.stream().map(PqcEndpointEvaluator.Check::id).toList());
+            assertThat(checks).filteredOn(check -> check.id().equals("certificate")).singleElement()
+                    .satisfies(check -> assertThat(check.explanation()).contains("Its issuer, CN=iii"));
+        } finally {
+            endpointResults.deleteAll();
+        }
+    }
+
     @Test
     void theEntitiesApiAnswersOneKindWithOnlyThatKind() throws Exception {
         mockMvc.perform(get("/api/v1/pqc/entities").param("type", "Server").with(user("reader").roles("USER")))
@@ -263,6 +368,42 @@ class PqcModuleTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.type == 'server')]").isNotEmpty())
                 .andExpect(jsonPath("$[?(@.type == 'organization')]").isNotEmpty());
+    }
+
+    /**
+     * PQX-5: the entities come a page at a time, and a full page names the next in a Link header;
+     * the entity export stops at the export cap and says so.
+     */
+    @Test
+    void theEntitiesComeAPageAtATime(@Autowired com.winllc.certalert.export.ExportProperties exports) throws Exception {
+        mockMvc.perform(get("/api/v1/pqc/entities").param("type", "server").param("size", "2")
+                        .with(user("reader").roles("USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].name").value("weak01"))
+                .andExpect(header().string("Link", org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("page=1"), org.hamcrest.Matchers.containsString("size=2"),
+                        org.hamcrest.Matchers.endsWith("; rel=\"next\""))));
+        mockMvc.perform(get("/api/v1/pqc/entities").param("type", "server").param("size", "2").param("page", "1")
+                        .with(user("reader").roles("USER")))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(header().doesNotExist("Link"));
+        mockMvc.perform(get("/api/v1/pqc/entities").param("type", "planet").with(user("reader").roles("USER")))
+                .andExpect(status().isBadRequest());
+
+        int before = exports.getMaxRows();
+        exports.setMaxRows(2);
+        try {
+            String csv = mockMvc.perform(post("/api/v1/pqc/export/entities").param("format", "csv")
+                            .with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("X-CertAlert-Truncated", "true"))
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(csv.lines().filter(line -> line.startsWith("server,"))).hasSize(2);
+            assertThat(csv.lines().filter(line -> line.startsWith("person,") || line.startsWith("organization,"))).isEmpty();
+        } finally {
+            exports.setMaxRows(before);
+        }
     }
 
     @Test
@@ -330,6 +471,51 @@ class PqcModuleTest {
         mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("aud").roles("USER", "AUDITOR")).with(csrf())
                         .contentType("application/json").content("{\"framework\":\"nist-ir-8547\"}"))
                 .andExpect(status().isForbidden());
+    }
+
+    /**
+     * The report and both post-quantum files share the inventory export's limit on how many
+     * are written at once: with every slot taken, each is refused with 429 and when to ask
+     * again, and none is audited.
+     */
+    @Test
+    void theReportAndItsFilesWaitForAFreeExportSlot() throws Exception {
+        long head = audit.headSeq();
+        org.springframework.test.web.servlet.ResultMatcher refused = result -> {
+            assertThat(result.getResponse().getStatus()).isEqualTo(429);
+            assertThat(result.getResponse().getHeader("Retry-After"))
+                    .isEqualTo(String.valueOf(com.winllc.certalert.export.ExportSlots.RETRY_AFTER_SECONDS));
+            assertThat(result.getResponse().getHeader("Content-Disposition")).isNull();
+        };
+        whileEverySlotIsTaken(exportProperties.getMaxConcurrent(), () -> {
+            mockMvc.perform(post("/api/v1/pqc/export/report").with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(refused);
+            mockMvc.perform(post("/api/v1/pqc/export/certificates").with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(refused);
+            mockMvc.perform(post("/api/v1/pqc/export/entities").with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(refused);
+        });
+        assertThat(audit.after(head, 100)).noneMatch(event -> event.action().equals("inventory.exported"));
+    }
+
+    /** Takes every export slot, one at a time on this thread, then does what it was given. */
+    private void whileEverySlotIsTaken(int left, MockMvcAction then) throws Exception {
+        if (left == 0) {
+            then.run();
+            return;
+        }
+        exportSlots.write(() -> {
+            try {
+                whileEverySlotIsTaken(left - 1, then);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface MockMvcAction {
+        void run() throws Exception;
     }
 
     /**
@@ -469,28 +655,52 @@ class PqcModuleTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"framework\":\"nowhere\"}"))
                 .andExpect(status().isBadRequest());
         try {
-            mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf())
+            String changed = mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"framework\":\"cnsa-2.0-web\",\"overrides\":{\"exclusive\":\"2032-12-31\"}}"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.policy.framework").value("cnsa-2.0-web"))
                     .andExpect(jsonPath("$.policy.milestones[?(@.id == 'exclusive')].date").value("2032-12-31"))
-                    .andExpect(jsonPath("$.reclassification.statusUrl").exists());
+                    .andExpect(jsonPath("$.reclassification.statusUrl").exists())
+                    .andReturn().getResponse().getContentAsString();
             assertThat(audit.search(new AuditQuery(null, null, null, "settings.changed", null, null, null, null, null, null), 0, 10).getContent())
                     .anySatisfy(event -> assertThat(event.getLine()).contains("cnsa-2.0-web"));
 
-            // The run started in the background; the walk is the same one, run here to be sure.
-            classification.reclassifyStale();
+            awaitWalk(changed);
             CachedCertificate rsa3072less = certificateOf(TestCertificates.sha256(rsa));
             assertThat(rsa3072less.getPqcReadiness()).isEqualTo(PqcReadiness.NON_COMPLIANT);
             CachedCertificate pq = certificateOf(TestCertificates.sha256(mlDsa));
             assertThat(pq.getPqcReadiness()).isEqualTo(PqcReadiness.HYBRID);
             assertThat(pq.getPqcMigrateBy()).isEqualTo(LocalDate.of(2032, 12, 31));
         } finally {
-            mockMvc.perform(delete("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf()))
-                    .andExpect(status().isOk());
-            classification.reclassifyStale();
+            awaitWalk(mockMvc.perform(delete("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf()))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString());
         }
         assertThat(certificateOf(TestCertificates.sha256(mlDsa)).getPqcReadiness()).isEqualTo(PqcReadiness.QUANTUM_SAFE);
+    }
+
+    /**
+     * Waits for the walk a change of policy started in the background, then walks once more
+     * under the walk's lock, as every caller outside a test does, to be sure. Walking without
+     * the lock while the background walk still ran would rewrite the day's counts alongside it,
+     * which the unique day-and-class key refuses; and a later test walking the same way would
+     * meet the same background walk.
+     */
+    private void awaitWalk(String response) throws InterruptedException {
+        String id = com.jayway.jsonpath.JsonPath.read(response, "$.reclassification.id");
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (!jobRuns.find(id).orElseThrow().finished()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("The walk the change of policy started did not finish");
+            }
+            Thread.sleep(20);
+        }
+        while (classification.reclassifyWhenFree().isEmpty()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("Another walk held the lock for thirty seconds");
+            }
+            Thread.sleep(20);
+        }
     }
 }

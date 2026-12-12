@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -173,28 +174,35 @@ public class CertificateInventory {
 
     private <T> Chunk<T> chunk(CertificateFilter filter, Instant now, boolean risks, boolean projects,
                                List<Sort.Order> orders, Object[] after, int size, Function<CachedCertificate, T> read) {
-        CriteriaBuilder builder = entityManager.getCriteriaBuilder();
-        CriteriaQuery<CachedCertificate> query = builder.createQuery(CachedCertificate.class);
-        Root<CachedCertificate> root = query.from(CachedCertificate.class);
-        Specification<CachedCertificate> specification = CertificateSpecifications.of(
-                filter == null ? CertificateFilter.NONE : filter, now, risks, projects, true);
-        List<Predicate> where = new ArrayList<>();
-        Predicate predicate = specification.toPredicate(root, query, builder);
-        if (predicate != null) {
-            where.add(predicate);
+        List<CachedCertificate> certificates;
+        if (after == null) {
+            certificates = select(filter, now, risks, projects, orders, null, size);
+        } else {
+            // The rows after the last one in two runs, each a single range of an index on the
+            // sort's columns that is read in order and stopped at the chunk's size: the rest of
+            // the values, then the rows with none, which come last whichever way the column is
+            // sorted. One predicate for both - "later, or null" - is a range of nothing: for
+            // every chunk PostgreSQL read the index from its start and threw away the rows
+            // before the last (or read and sorted all those after it), so the 400 chunks of a
+            // 200,000-row export each read up to the whole table.
+            Sort.Order lead = orders.getFirst();
+            List<Sort.Order> tail = orders.subList(1, orders.size());
+            Object[] tailAfter = Arrays.copyOfRange(after, 1, after.length);
+            Object value = after[0];
+            if (value != null) {
+                certificates = new ArrayList<>(select(filter, now, risks, projects, orders,
+                        (builder, root) -> laterValues(builder, root, lead, value, tail, tailAfter), size));
+                if (certificates.size() < size && !neverNull(lead)) {
+                    certificates.addAll(select(filter, now, risks, projects, orders,
+                            (builder, root) -> builder.isNull(root.get(lead.getProperty())), size - certificates.size()));
+                }
+            } else {
+                certificates = select(filter, now, risks, projects, orders, (builder, root) -> {
+                    Predicate none = builder.isNull(root.get(lead.getProperty()));
+                    return tail.isEmpty() ? none : builder.and(none, following(builder, root, tail, tailAfter));
+                }, size);
+            }
         }
-        if (after != null) {
-            where.add(following(builder, root, orders, after));
-        }
-        List<Order> orderBy = new ArrayList<>();
-        for (Sort.Order order : orders) {
-            orderBy.add(order.isAscending() ? builder.asc(root.get(order.getProperty())) : builder.desc(root.get(order.getProperty())));
-        }
-        query.select(root).where(where.toArray(Predicate[]::new)).orderBy(orderBy);
-        List<CachedCertificate> certificates = entityManager.createQuery(query)
-                .setHint("org.hibernate.readOnly", true)
-                .setMaxResults(size)
-                .getResultList();
         List<T> rows = new ArrayList<>(certificates.size());
         for (CachedCertificate certificate : certificates) {
             rows.add(read.apply(certificate));
@@ -206,6 +214,63 @@ public class CertificateInventory {
         }
         entityManager.clear(); // so a long export's memory stays flat
         return new Chunk<>(rows, last);
+    }
+
+    /** Where a chunk starts: a condition on the certificate, or none for the first chunk. */
+    @FunctionalInterface
+    private interface Bound {
+        Predicate on(CriteriaBuilder builder, Root<CachedCertificate> root);
+    }
+
+    /** Up to {@code size} matching certificates past {@code bound}, in the order given. */
+    private List<CachedCertificate> select(CertificateFilter filter, Instant now, boolean risks, boolean projects,
+                                           List<Sort.Order> orders, Bound bound, int size) {
+        CriteriaBuilder builder = entityManager.getCriteriaBuilder();
+        CriteriaQuery<CachedCertificate> query = builder.createQuery(CachedCertificate.class);
+        Root<CachedCertificate> root = query.from(CachedCertificate.class);
+        Specification<CachedCertificate> specification = CertificateSpecifications.of(
+                filter == null ? CertificateFilter.NONE : filter, now, risks, projects, true);
+        List<Predicate> where = new ArrayList<>();
+        Predicate predicate = specification.toPredicate(root, query, builder);
+        if (predicate != null) {
+            where.add(predicate);
+        }
+        if (bound != null) {
+            where.add(bound.on(builder, root));
+        }
+        List<Order> orderBy = new ArrayList<>();
+        for (Sort.Order order : orders) {
+            orderBy.add(order.isAscending() ? builder.asc(root.get(order.getProperty())) : builder.desc(root.get(order.getProperty())));
+        }
+        query.select(root).where(where.toArray(Predicate[]::new)).orderBy(orderBy);
+        return entityManager.createQuery(query)
+                .setHint("org.hibernate.readOnly", true)
+                .setMaxResults(size)
+                .getResultList();
+    }
+
+    /**
+     * The rows whose leading column holds a value after {@code value} - or that value, and
+     * the rest of the columns after {@code tailAfter} - but no null. Led by a bound on the
+     * leading column alone ({@code >=} ascending, {@code <=} descending), which an index on
+     * it, such as V49's on (not_after, id) for the default order, reads as one range.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Predicate laterValues(CriteriaBuilder builder, Root<CachedCertificate> root, Sort.Order lead,
+                                         Object value, List<Sort.Order> tail, Object[] tailAfter) {
+        Expression path = root.get(lead.getProperty());
+        Comparable v = (Comparable) value;
+        Predicate beyond = lead.isAscending() ? builder.greaterThan(path, v) : builder.lessThan(path, v);
+        if (tail.isEmpty()) {
+            return beyond;
+        }
+        Predicate from = lead.isAscending() ? builder.greaterThanOrEqualTo(path, v) : builder.lessThanOrEqualTo(path, v);
+        return builder.and(from, builder.or(beyond, builder.and(builder.equal(path, v), following(builder, root, tail, tailAfter))));
+    }
+
+    /** The id is never null: no run of nulls to read after its values, nor any to allow for. */
+    private static boolean neverNull(Sort.Order order) {
+        return order.getProperty().equals("id");
     }
 
     /**
@@ -227,7 +292,7 @@ public class CertificateInventory {
             if (value != null) {
                 Predicate beyond = order.isAscending() ? builder.greaterThan(path, value) : builder.lessThan(path, value);
                 List<Predicate> here = new ArrayList<>(equalSoFar);
-                here.add(builder.or(beyond, builder.isNull(path)));
+                here.add(neverNull(order) ? beyond : builder.or(beyond, builder.isNull(path)));
                 any.add(builder.and(here.toArray(Predicate[]::new)));
                 equalSoFar.add(builder.equal(path, value));
             } else {

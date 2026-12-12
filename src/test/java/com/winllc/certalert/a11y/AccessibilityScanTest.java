@@ -40,18 +40,23 @@ class AccessibilityScanTest {
 
     @Test
     void noPageHasASeriousOrCriticalViolation() throws Exception {
+        scan("http://localhost:" + port, "build/reports/a11y");
+    }
+
+    /** Runs a11y/scan.mjs against the application at base, and fails on anything it found. */
+    static void scan(String base, String reports) throws Exception {
         File scanner = new File("a11y");
         assertThat(new File(scanner, "node_modules/@axe-core/playwright"))
                 .as("the scan's packages: run npm ci --prefix a11y")
                 .exists();
-        Process scan = new ProcessBuilder(List.of(
-                        "node", "scan.mjs", "http://localhost:" + port, new File("build/reports/a11y").getAbsolutePath()))
+        Process scan = new ProcessBuilder(List.of("node", "scan.mjs", base, new File(reports).getAbsolutePath()))
                 .directory(scanner)
                 .inheritIO()
                 .start();
         assertThat(scan.waitFor(10, TimeUnit.MINUTES)).as("the scan finished").isTrue();
         assertThat(scan.exitValue())
-                .as("axe-core found serious or critical violations, or could not scan a page; see build/reports/a11y")
+                .as("axe-core found serious or critical violations, a page threw or asked for something that is not "
+                        + "there, or a page could not be scanned; see " + reports)
                 .isZero();
     }
 }

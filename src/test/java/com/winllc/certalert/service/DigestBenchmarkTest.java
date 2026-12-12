@@ -254,14 +254,14 @@ class DigestBenchmarkTest {
             List<Object[]> members = new ArrayList<>();
             for (int k = 0; k < PROJECTS; k++) {
                 long id = BASE_ID + k;
-                projects.add(new Object[] {id, "Benchmark project " + k, Timestamp.from(now)});
+                projects.add(new Object[] {id, "Benchmark project " + k, "benchmark project " + k, Timestamp.from(now)});
                 admins.add(new Object[] {id, BASE_ID + (k * 11 + 2) % PEOPLE});
                 admins.add(new Object[] {id, BASE_ID + (k * 13 + 5) % PEOPLE});
                 for (int s = 0; s < SERVERS / PROJECTS; s++) {
                     members.add(new Object[] {id, BASE_ID + k * (SERVERS / PROJECTS) + s});
                 }
             }
-            batch("insert into project (id, name, created_at) values (?, ?, ?)", projects);
+            batch("insert into project (id, name, name_key, created_at) values (?, ?, ?, ?)", projects);
             batch("insert into project_admin (project_id, user_id) values (?, ?)", admins);
             batch("insert into project_server (project_id, server_id) values (?, ?)", members);
         }

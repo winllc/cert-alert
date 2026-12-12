@@ -59,7 +59,8 @@ public class JobAudit {
     public <T> T run(String job, Supplier<T> work, Function<T, Map<String, ?>> counts) {
         Instant started = Instant.now(clock);
         // Started by somebody signed in - from the UI or the API - or by the scheduler.
-        boolean manual = AuditContext.currentActor().type() != AuditRecord.ActorType.SYSTEM;
+        AuditRecord.ActorType by = AuditContext.currentActor().type();
+        boolean manual = by == AuditRecord.ActorType.USER || by == AuditRecord.ActorType.SERVICE;
         T result;
         try {
             result = work.get();

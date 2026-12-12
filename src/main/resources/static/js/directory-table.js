@@ -57,15 +57,41 @@
         }
     });
 
+    /**
+     * Where the application is, with a trailing slash: '/', or '/ca/' when it is served under
+     * a context path (server.servlet.context-path). The layout renders it into every page.
+     */
+    var base = (function () {
+        var meta = document.querySelector('meta[name="cert-alert-base"]');
+        var value = (meta && meta.getAttribute('content')) || '/';
+        return value.charAt(value.length - 1) === '/' ? value : value + '/';
+    })();
+
+    /**
+     * A path of this application as the browser has to ask for it: '/api/v1/sync' is
+     * '/api/v1/sync' at the root and '/ca/api/v1/sync' under a context path of /ca.
+     *
+     * <p>Every URL a script builds goes through here (FE-9). The server's own links carry the
+     * context path already; a script that wrote '/api/v1/...' as it stands asked the root of
+     * the host, which under a context path is somebody else's - every table empty, every
+     * button answered 404, and a lapsed session sent to a sign-in page that is not there.
+     * Paths are written from the application's root, as the server maps them, and so are the
+     * ones the server hands back to be followed (a job's statusUrl, a notification's link).
+     */
+    function url(path) {
+        return base + String(path).replace(/^\/+/, '');
+    }
+
     /** Whether this copy is a demo, where a refusal means something else entirely. */
     var demo = document.querySelector('meta[name="cert-alert-demo"]') !== null;
 
     /**
      * A refusal, and what to do about it.
      *
-     * <p>Ordinarily a 401 or a 403 means the session lapsed while the page stayed open,
-     * and the place to go is the sign-in page: better than a table that silently stops
-     * updating. On a demo it means the demo refusing to be changed - there is no
+     * <p>A 401 means the session lapsed while the page stayed open, and the place to go is
+     * the sign-in page: better than a table that silently stops updating. A 403 may mean the
+     * same, or that this person may not do what they asked; only the first goes to sign in
+     * (FE-3), the second is said where they are. On a demo it means the demo refusing to be changed - there is no
      * sign-in page to go to, and bouncing somebody to one they cannot use is the worst
      * possible answer to a button they were invited to press. So it says what happened and
      * leaves them where they are.
@@ -80,8 +106,25 @@
             sayItIsADemo(xhr);
             return true;
         }
-        if (xhr.status === 401 || xhr.status === 403) {
-            window.location.href = '/login';
+        if (xhr.status === 401) {
+            window.location.href = url('/login');
+            return true;
+        }
+        if (xhr.status === 403) {
+            // A refusal of something this person may not do, or a session that lapsed (its
+            // CSRF token goes with it, so a change is refused before anyone is asked who it
+            // is). A cheap read tells the two apart: it is refused only in the second case.
+            $.ajax({url: url('/api/v1/notifications/unread-count'), type: 'GET', global: false})
+                .done(function () {
+                    sayItIsADemo(xhr, NOT_ALLOWED);
+                })
+                .fail(function (check) {
+                    if (check.status === 401 || check.status === 403) {
+                        window.location.href = url('/login');
+                    } else {
+                        sayItIsADemo(xhr, NOT_ALLOWED);
+                    }
+                });
             return true;
         }
         return false;
@@ -93,7 +136,7 @@
      * the run has finished, then resolves with what the job returned, or rejects with
      * something shaped like a failed request ({status, responseJSON.detail}), so callers
      * keep their .done and .fail handlers. A refusal of the request itself (401, 403, a
-     * license) rejects with the request as it was.
+     * license) rejects with the request as it was. start is where to POST, built with url().
      *
      * It stops asking after JOB_WAIT: a run left marked as running by a replica that died
      * would otherwise be asked after every five seconds for as long as the tab stayed open -
@@ -101,7 +144,7 @@
      */
     var JOB_WAIT = 2 * 60 * 60 * 1000;
 
-    function runJob(url) {
+    function runJob(start) {
         var deferred = $.Deferred();
         var delay = 1000;
         var giveUpAt = Date.now() + JOB_WAIT;
@@ -140,14 +183,15 @@
                 });
         }
 
-        $.ajax({url: url, type: 'POST'})
+        $.ajax({url: start, type: 'POST'})
             .done(function (run, textStatus, xhr) {
                 if (xhr.status !== 202 || !run || !run.statusUrl) {
                     // An endpoint that answered straight away.
                     deferred.resolve(run);
                     return;
                 }
-                ask(run.statusUrl);
+                // The server names the run from the application's root.
+                ask(url(run.statusUrl));
             })
             .fail(function (xhr) {
                 deferred.reject(xhr);
@@ -212,6 +256,7 @@
 
     var demoNoticeTimer = null;
     var DEMO_REFUSAL = 'This is a read-only demo \u2014 nothing here can be changed.';
+    var NOT_ALLOWED = 'You are not allowed to do that.';
 
     /**
      * One notice at a time, wherever on the page the button was.
@@ -220,7 +265,7 @@
      * configuration, and a copy of its wording here is a copy that goes stale; the literal
      * is only for a refusal that arrived without one.
      */
-    function sayItIsADemo(xhr) {
+    function sayItIsADemo(xhr, fallback) {
         var said = null;
         try {
             if (xhr && xhr.responseJSON) {
@@ -240,7 +285,7 @@
             notice.setAttribute('role', 'status');
             document.body.appendChild(notice);
         }
-        notice.textContent = said || DEMO_REFUSAL;
+        notice.textContent = said || fallback || DEMO_REFUSAL;
         notice.classList.add('is-shown');
         window.clearTimeout(demoNoticeTimer);
         demoNoticeTimer = window.setTimeout(function () {
@@ -258,6 +303,11 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    /** A cell's value as text when shown, and as itself for sorting and searching. */
+    function escapedForDisplay(value, type) {
+        return type === 'display' ? escapeHtml(value) : value;
     }
 
     function text(value, fallback) {
@@ -537,8 +587,16 @@
             // Null fields are left out of the JSON, so a directory entry without an
             // attribute arrives without the key at all. DataTables warns about a missing
             // key unless the column says what to show instead.
+            //
+            // A column with no renderer of its own is escaped: without one DataTables writes
+            // the value into the cell as HTML, and these values are directory attributes
+            // anybody who can edit an entry chose (FE-2).
             columns: config.columns.map(function (column) {
-                return $.extend({defaultContent: ''}, column);
+                var withDefaults = $.extend({defaultContent: ''}, column);
+                if (!withDefaults.render) {
+                    withDefaults.render = escapedForDisplay;
+                }
+                return withDefaults;
             }),
             ajax: {
                 url: buildUrl(config.endpoint, config.readFilters()),
@@ -582,12 +640,22 @@
         // A box marked data-filter is not a column search at all: its column is assembled
         // for display and is not something the database can be asked about, so the page
         // reads it into an extra filter instead. Those are wired by the page.
-        $table.find('tfoot input:not([data-filter])').on('input', debounce(function () {
-            var column = table.column($(this).closest('th').index() + ':visIdx');
-            if (column.search() !== this.value) {
-                column.search(this.value).draw();
-            }
-        }, 350));
+        //
+        // Delegated from the table's container, so a box in a column that was hidden when
+        // the table was built - DataTables detaches its cell until it is shown - works once
+        // it is shown; and timed per box, so typing in a second box does not cancel the
+        // first one's search (FE-6). The column is worked out when the search runs, since
+        // showing or hiding columns moves the boxes.
+        $(table.table().container()).on('input', 'tfoot input:not([data-filter])', function () {
+            var input = this;
+            window.clearTimeout(input.searchTimer);
+            input.searchTimer = window.setTimeout(function () {
+                var column = table.column($(input).closest('th').index() + ':visIdx');
+                if (column.search() !== input.value) {
+                    column.search(input.value).draw();
+                }
+            }, 350);
+        });
 
         function applyFilters() {
             var filters = config.readFilters();
@@ -667,13 +735,176 @@
         return table;
     }
 
+    /**
+     * Copies what a read-only field holds - a token or a secret shown once - and says on the
+     * button whether it did (FE-8).
+     *
+     * <p>The clipboard can refuse: a permissions policy, a page that is not focused, a
+     * connection that is not secure. Then the older way is tried, and when that fails too the
+     * button says so and the field is left selected to be copied by hand. It used to say
+     * "Copied" whatever happened, over a clipboard still holding something else, for a secret
+     * that is never shown again.
+     */
+    function copyField(field, button) {
+        var $button = $(button);
+        field.select();
+        function copied() {
+            $button.text('Copied');
+        }
+        function byHand() {
+            var done = false;
+            try {
+                field.select();
+                done = document.execCommand('copy');
+            } catch (ignored) {
+                done = false;
+            }
+            if (done) {
+                copied();
+            } else {
+                $button.text('Select and press Ctrl+C');
+            }
+        }
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(field.value).then(copied, byHand);
+        } else {
+            byHand();
+        }
+    }
+
+    /**
+     * Sends a change with its button disabled until the answer arrives, so a double click
+     * or a second Enter sends nothing more (FE-7). Returns the request, or null when one from
+     * this button is still on its way.
+     */
+    function whileSending($button, send) {
+        if ($button.prop('disabled') || $button.data('sending')) {
+            return null;
+        }
+        $button.prop('disabled', true).data('sending', true);
+        return send().always(function () {
+            $button.prop('disabled', false).data('sending', false);
+        });
+    }
+
+    var comboboxes = 0;
+
+    /**
+     * A text box with a list of suggestions under it that can be used from the keyboard as
+     * well as the mouse (FE-4): ArrowDown from the box into the list, ArrowUp and ArrowDown
+     * through it, Enter to pick, Escape to close; Tab moves into it too. The list closes when
+     * focus leaves the box and the list together, not when it leaves the box - which used to
+     * empty the list as Tab reached it. Marked up as an ARIA combobox.
+     *
+     * <p>Returns open(html) and close(); and search(url, params, done), which drops a
+     * response that arrives after a newer search was made (FE-5).
+     */
+    function combobox($input, $menu) {
+        if ($input.length === 0 || $menu.length === 0) {
+            // Not on this page, or not for this person (a picker only an editor is given).
+            var none = function () {};
+            return {open: none, close: none, search: function () { return $.Deferred().reject().promise(); }};
+        }
+        var id = $menu.attr('id') || ('combobox-' + (++comboboxes));
+        var $wrap = $input.closest('.contacts-search');
+        if ($wrap.length === 0) {
+            $wrap = $input.parent();
+        }
+        var latest = null;
+        $menu.attr({id: id, role: 'listbox'});
+        $input.attr({role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id});
+
+        function items() {
+            return $menu.find('.dropdown-item');
+        }
+
+        function open(html) {
+            $menu.html(html).addClass('show');
+            items().attr('role', 'option');
+            $input.attr('aria-expanded', 'true');
+        }
+
+        function close() {
+            $menu.removeClass('show').empty();
+            $input.attr('aria-expanded', 'false');
+        }
+
+        $input.on('keydown', function (event) {
+            if (event.key === 'ArrowDown' && $menu.hasClass('show')) {
+                event.preventDefault();
+                items().first().trigger('focus');
+            } else if (event.key === 'Escape' && $menu.hasClass('show')) {
+                event.preventDefault();
+                close();
+            }
+        });
+        // The keys in the list are taken on the window, in the capture phase. Bootstrap takes
+        // them for every .dropdown-menu in a capture listener on the document, looking for the
+        // menu's toggle button - which a suggestion list has none of, so it throws. A capture
+        // listener on the window runs before it, and keeps the keys this list handles from it.
+        window.addEventListener('keydown', function (event) {
+            var item = event.target.closest ? event.target.closest('.dropdown-item') : null;
+            if (!item || !$menu[0].contains(item)
+                || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Escape')) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            var $all = items();
+            var at = $all.index(item);
+            if (event.key === 'ArrowDown') {
+                $all.eq(Math.min(at + 1, $all.length - 1)).trigger('focus');
+            } else if (event.key === 'ArrowUp') {
+                (at <= 0 ? $input : $all.eq(at - 1)).trigger('focus');
+            } else {
+                close();
+                $input.trigger('focus');
+            }
+        }, true);
+        $wrap.on('focusout', function (event) {
+            if (event.relatedTarget && $wrap[0].contains(event.relatedTarget)) {
+                return;
+            }
+            // A click on a suggestion may not focus it (Safari), so give the click time to
+            // land before closing; close only if focus did not come back in meanwhile.
+            window.setTimeout(function () {
+                if (!$wrap[0].contains(document.activeElement)) {
+                    close();
+                }
+            }, 150);
+        });
+
+        function search(url, params, done) {
+            if (latest) {
+                latest.abort();
+            }
+            var request = latest = $.getJSON(url, params);
+            request.done(function (rows) {
+                if (request === latest) {
+                    done(rows);
+                }
+            }).fail(function () {
+                if (request === latest) {
+                    close();
+                }
+            });
+            return request;
+        }
+
+        return {open: open, close: close, search: search};
+    }
+
     window.CertAlert = {
+        combobox: combobox,
+        whileSending: whileSending,
+        copyField: copyField,
         initTable: initTable,
         describeFilters: describeFilters,
         reload: reload,
         refreshAll: refreshAll,
         loadStats: loadStats,
         escapeHtml: escapeHtml,
+        url: url,
         handleUnauthorized: handleUnauthorized,
         runJob: runJob,
         JOB_WAIT: JOB_WAIT,

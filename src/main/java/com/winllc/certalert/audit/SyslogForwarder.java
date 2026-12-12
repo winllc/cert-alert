@@ -8,6 +8,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -57,9 +58,12 @@ public class SyslogForwarder implements AuditForwarder {
     private final String hostname;
     private final String appName;
 
-    private Socket socket;
+    // Volatile: close() reads them without the monitor, while a send may hold it.
+    private volatile Socket socket;
     /** The TCP socket under {@link #socket} (the same one without tls). */
-    private Socket raw;
+    private volatile Socket raw;
+    /** Set by {@link #close}: the connection was closed on purpose, not lost. */
+    private volatile boolean closeRequested;
     private long lastUsed;
     /** The batch last written on the current connection, and one written on a connection that then broke. */
     private List<StoredEvent> lastBatch = List.of();
@@ -102,6 +106,34 @@ public class SyslogForwarder implements AuditForwarder {
                 + printable(hostname, 255) + " " + printable(appName, 48) + " - " + msgId + " - " + event.line();
     }
 
+    /**
+     * The most one UDP message carries. A datagram over about 64 KB cannot be sent at all, so
+     * an event that long failed on every retry and held the cursor - and with it retention -
+     * where it was (AUD-1); and many receivers drop anything over a few KB anyway.
+     */
+    static final int MAX_DATAGRAM_BYTES = 8 * 1024;
+
+    /**
+     * One event as a datagram: the message, or where that is too long, the same header and a
+     * stub saying which event it was and that it was cut. The whole line stays in the store,
+     * and the TCP and TLS outputs, and the pull API, carry it in full.
+     */
+    byte[] datagram(StoredEvent event) {
+        byte[] bytes = message(event).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length <= MAX_DATAGRAM_BYTES) {
+            return bytes;
+        }
+        int severity = AuditRecord.Severity.of(event.severity()).syslog();
+        String msgId = event.action() == null || event.action().isBlank() ? "-" : printable(event.action(), 32);
+        String line = event.line();
+        String hash = line.length() > 66 ? AuditFormat.hashOf(line) : "";
+        String stub = "{\"seq\":" + event.seq() + ",\"action\":\"" + msgId + "\",\"hash\":\"" + hash
+                + "\",\"truncated\":true,\"bytes\":" + line.getBytes(StandardCharsets.UTF_8).length + "}";
+        return ("<" + (facility * 8 + severity) + ">1 " + AuditFormat.time(event.time()) + " "
+                + printable(hostname, 255) + " " + printable(appName, 48) + " - " + msgId + " - " + stub)
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
     @Override
     public synchronized void send(List<StoredEvent> events) throws IOException {
         if (events.isEmpty()) {
@@ -111,7 +143,7 @@ public class SyslogForwarder implements AuditForwarder {
             try (DatagramSocket datagrams = new DatagramSocket()) {
                 InetAddress address = InetAddress.getByName(host);
                 for (StoredEvent event : events) {
-                    byte[] bytes = message(event).getBytes(StandardCharsets.UTF_8);
+                    byte[] bytes = datagram(event);
                     datagrams.send(new DatagramPacket(bytes, bytes.length, address, port));
                 }
             }
@@ -194,11 +226,16 @@ public class SyslogForwarder implements AuditForwarder {
     }
 
     private Socket connection() throws IOException {
+        if (closeRequested) {
+            // Closed while nothing was being sent: start afresh, with nothing to resend.
+            closeRequested = false;
+            disconnect();
+        }
         if (socket != null) {
             if (!socket.isConnected() || socket.isClosed() || peerClosed(socket)) {
                 broken();
             } else if (System.nanoTime() - lastUsed > TimeUnit.MILLISECONDS.toNanos(IDLE_RECONNECT_MILLIS)) {
-                close();
+                disconnect();
                 lastBatch = List.of();
             } else {
                 return socket;
@@ -206,6 +243,12 @@ public class SyslogForwarder implements AuditForwarder {
         }
         Socket plain = new Socket();
         raw = plain;
+        if (closeRequested) {
+            // close() ran after the check above and may have missed this socket: it sets the flag
+            // before it reads raw, and this reads the flag after setting raw, so one of the two sees it.
+            disconnect();
+            throw new SocketException("the syslog output was closed");
+        }
         plain.connect(new InetSocketAddress(host, port), TIMEOUT_MILLIS);
         plain.setSoTimeout(TIMEOUT_MILLIS);
         plain.setKeepAlive(true);
@@ -229,15 +272,30 @@ public class SyslogForwarder implements AuditForwarder {
             resend = lastBatch;
         }
         lastBatch = List.of();
-        close();
+        disconnect();
     }
 
-    @Override
-    public synchronized void close() {
-        closeQuietly(socket);
+    /** Closes the connection and forgets it. Under the monitor, by the thread sending. */
+    private void disconnect() {
         closeQuietly(raw);
+        closeQuietly(socket);
         socket = null;
         raw = null;
+    }
+
+    /**
+     * Closes the connection now, without waiting for a send in progress: not synchronized, so a
+     * shutdown is not held up for the write timeout behind a send blocked on a collector that
+     * stopped reading (AUD-16). Closing the TCP socket under the send fails its write or connect
+     * at once, and the send then fails as for a lost connection. The plain socket is closed
+     * before the TLS one, whose close would otherwise wait for the blocked writer's lock to send
+     * its close_notify. A send after this connects afresh.
+     */
+    @Override
+    public void close() {
+        closeRequested = true;
+        closeQuietly(raw);
+        closeQuietly(socket);
     }
 
     private static void closeQuietly(Socket s) {

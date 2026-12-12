@@ -99,7 +99,7 @@ public final class ApiEndpoints {
             get("/api/v1/servers/*/audit", ApiScope.ADMIN),
             get("/api/v1/admin/audit/events", ApiScope.ADMIN),
             get("/api/v1/admin/audit/events/*", ApiScope.ADMIN),
-            get("/api/v1/admin/audit/export", ApiScope.ADMIN),
+            post("/api/v1/admin/audit/export", ApiScope.ADMIN),
             post("/api/v1/admin/audit/verify", ApiScope.ADMIN),
             get("/api/v1/admin/audit/delivery", ApiScope.ADMIN),
             get("/api/v1/admin/server-attributes", ApiScope.ADMIN),

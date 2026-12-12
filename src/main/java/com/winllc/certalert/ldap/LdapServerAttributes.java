@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ldap.core.ContextMapper;
 import org.springframework.ldap.core.DirContextOperations;
 import org.springframework.ldap.core.LdapTemplate;
+import org.springframework.ldap.support.LdapUtils;
 import org.springframework.stereotype.Component;
 
 /**
@@ -61,8 +62,10 @@ public class LdapServerAttributes {
         }
         SearchControls controls = OneEntry.controls(attributes.toArray(String[]::new));
 
+        // An LdapName, not the String: as a String the DN is parsed as a JNDI composite name,
+        // where "/" separates components and "\\" escapes - so cn=HTTP/web01,... was never found (SYNC-1).
         List<Map<String, List<String>>> found = template.search(
-                dn, "(objectClass=*)", controls, (ContextMapper<Map<String, List<String>>>) ctx -> {
+                LdapUtils.newLdapName(dn), "(objectClass=*)", controls, (ContextMapper<Map<String, List<String>>>) ctx -> {
                     try {
                         Attributes source = ((DirContextOperations) ctx).getAttributes();
                         Map<String, List<String>> held = new LinkedHashMap<>();
@@ -91,7 +94,7 @@ public class LdapServerAttributes {
     public void replace(String dn, String attribute, List<String> values) {
         BasicAttribute replacement = new BasicAttribute(attribute);
         values.forEach(replacement::add);
-        template.modifyAttributes(dn, new ModificationItem[] {
+        template.modifyAttributes(LdapUtils.newLdapName(dn), new ModificationItem[] {
             new ModificationItem(DirContext.REPLACE_ATTRIBUTE, replacement)
         });
         log.info("Set {} on {} to {}", attribute, dn, values.isEmpty() ? "nothing" : values);
@@ -102,7 +105,7 @@ public class LdapServerAttributes {
         SearchControls controls = OneEntry.controls(mapper.serverAttributes());
 
         List<LdapServerEntry> found = template.search(
-                dn, properties.getServer().getSearchFilter(), controls, (ContextMapper<LdapServerEntry>) ctx -> {
+                LdapUtils.newLdapName(dn), properties.getServer().getSearchFilter(), controls, (ContextMapper<LdapServerEntry>) ctx -> {
                     try {
                         return mapper.toServer((DirContextOperations) ctx);
                     } catch (NamingException e) {

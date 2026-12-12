@@ -1121,6 +1121,10 @@
         "json"
       ]
     },
+    "tmpSizeLimit": {
+      "type": "string",
+      "pattern": "^([0-9]+(Ki|Mi|Gi|Ti)?)?$"
+    },
     "javaOpts": {
       "type": "string"
     },
@@ -1251,6 +1255,10 @@
             },
             "keep": {
               "type": "integer"
+            },
+            "maxTotal": {
+              "type": "string",
+              "pattern": "^[0-9]+(B|KB|MB|GB|TB)$"
             },
             "persistence": {
               "type": "object",

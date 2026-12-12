@@ -32,16 +32,19 @@ public class PqcApiController {
     private final PqcPolicyService policies;
     private final PqcEndpointTestService endpointTests;
     private final ServerAccessPolicy accessPolicy;
+    private final com.winllc.certalert.api.ApiProperties api;
 
     public PqcApiController(
             PqcReportService reports,
             PqcPolicyService policies,
             PqcEndpointTestService endpointTests,
-            ServerAccessPolicy accessPolicy) {
+            ServerAccessPolicy accessPolicy,
+            com.winllc.certalert.api.ApiProperties api) {
         this.reports = reports;
         this.policies = policies;
         this.endpointTests = endpointTests;
         this.accessPolicy = accessPolicy;
+        this.api = api;
     }
 
     @RequiresFeature("risky-names")
@@ -57,15 +60,40 @@ public class PqcApiController {
     }
 
     /**
-     * Every server, person, project, organisation and sub-organisation with certificates, by
-     * class, worst first within each kind.
+     * The servers, people, projects, organisations and sub-organisations with certificates, by
+     * class, worst first within each kind, a page at a time (PQX-5): the {@code page}th
+     * {@code size} of the kind asked for, or of each kind where none is. {@code size} is at most
+     * {@code cert-alert.api.max-page-size}. Where a kind may have more, a {@code Link} header
+     * names the next page ({@code rel="next"}).
      *
-     * @param type server, person, project, organization or sub-organization; all of them if absent
+     * @param type server, person, project, organization or sub-organization; every kind if absent
      */
     @RequiresFeature("risky-names")
     @GetMapping("/pqc/entities")
-    public List<PqcReportService.EntityRow> entities(@RequestParam(required = false) String type) {
-        return reports.allEntities(type == null || type.isBlank() ? null : type.trim().toLowerCase(Locale.ROOT));
+    public List<PqcReportService.EntityRow> entities(
+            @RequestParam(required = false) String type,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "100") int size,
+            jakarta.servlet.http.HttpServletResponse response) {
+        int bounded = Math.clamp(size, 1, Math.max(1, api.getMaxPageSize()));
+        List<String> kinds = type == null || type.isBlank()
+                ? PqcReportService.KINDS
+                : List.of(type.trim().toLowerCase(Locale.ROOT));
+        List<PqcReportService.EntityRow> rows = new java.util.ArrayList<>();
+        boolean more = false;
+        for (String kind : kinds) {
+            List<PqcReportService.EntityRow> some = reports.entities(kind, page, bounded);
+            more = more || some.size() == bounded;
+            rows.addAll(some);
+        }
+        if (more) {
+            String next = org.springframework.web.servlet.support.ServletUriComponentsBuilder.fromCurrentRequest()
+                    .replaceQueryParam("page", Math.max(page, 0) + 1)
+                    .replaceQueryParam("size", bounded)
+                    .build().toUriString();
+            response.setHeader("Link", "<" + next + ">; rel=\"next\"");
+        }
+        return rows;
     }
 
     @RequiresFeature("risky-names")

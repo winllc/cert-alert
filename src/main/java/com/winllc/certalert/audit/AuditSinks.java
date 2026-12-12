@@ -7,7 +7,10 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.Appender;
 import ch.qos.logback.core.ConsoleAppender;
 import ch.qos.logback.core.rolling.RollingFileAppender;
+import ch.qos.logback.core.recovery.ResilientFileOutputStream;
 import ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy;
+import ch.qos.logback.core.status.Status;
+import ch.qos.logback.core.status.StatusListener;
 import ch.qos.logback.core.util.FileSize;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -48,6 +51,23 @@ public class AuditSinks {
     private final OutputStatus stdout = new OutputStatus("stdout");
     private final OutputStatus file = new OutputStatus("file");
 
+    /**
+     * Why the file is not being written, while it is not; null once a line is written again.
+     * Logback's file stream catches a write's IOException (a full or vanished volume) and
+     * drops the lines that follow until it has reopened the file, telling only its status
+     * manager, so this listens there. Reopening succeeds on a full volume too, so only a line
+     * that is then written clears it.
+     */
+    private volatile String fileFailure;
+
+    /** Logback's view: between a failed write and its "Recovered", lines are dropped. */
+    private volatile boolean fileStreamInError;
+
+    /** Failed writes so far, to see whether one line's write failed. */
+    private volatile long fileStreamErrors;
+
+    private volatile StatusListener fileListener;
+
     public AuditSinks(EnsAuditProperties properties, Clock clock) {
         this.properties = properties;
         this.clock = clock;
@@ -64,6 +84,12 @@ public class AuditSinks {
         logger.setLevel(ch.qos.logback.classic.Level.INFO);
         detach(logger, STDOUT_APPENDER);
         detach(logger, FILE_APPENDER);
+        if (fileListener != null) {
+            context.getStatusManager().remove(fileListener);
+            fileListener = null;
+        }
+        fileFailure = null;
+        fileStreamInError = false;
 
         stdout.enabled = properties.isStdout();
         if (stdout.enabled) {
@@ -95,10 +121,15 @@ public class AuditSinks {
                 policy.setFileNamePattern(rotatedPattern(target.toString()));
                 policy.setMaxFileSize(FileSize.valueOf("100MB"));
                 policy.setMaxHistory(Math.max(1, properties.getFileKeep()));
+                // keep counts days; this caps what they add up to, so a busy day of 100 MB
+                // segments cannot fill the volume.
+                policy.setTotalSizeCap(new FileSize(properties.getFileMaxTotal().toBytes()));
                 policy.start();
 
                 rolling.setRollingPolicy(policy);
                 rolling.setEncoder(encoder(context));
+                fileListener = failuresOf(target);
+                context.getStatusManager().add(fileListener);
                 rolling.start();
                 logger.addAppender(rolling);
             } catch (Exception e) {
@@ -109,6 +140,7 @@ public class AuditSinks {
         log.info("Audit output stdout: {}", stdout.enabled ? "enabled (logger ens.audit)" : "disabled");
         log.info("Audit output file: {}", file.enabled
                 ? "enabled, " + path + ", rotated daily or at 100 MB, keeping " + properties.getFileKeep()
+                        + " days and at most " + properties.getFileMaxTotal()
                 : "disabled");
     }
 
@@ -117,10 +149,55 @@ public class AuditSinks {
         if (LoggerFactory.getILoggerFactory() instanceof LoggerContext context) {
             Logger logger = context.getLogger(LOGGER);
             detach(logger, FILE_APPENDER);
+            if (fileListener != null) {
+                context.getStatusManager().remove(fileListener);
+                fileListener = null;
+            }
         }
     }
 
-    /** Writes committed lines, in seq order. */
+    /** Why the audit file is not being written, while it is not (a full volume); else null. */
+    String fileFailure() {
+        return fileFailure;
+    }
+
+    /**
+     * Follows the file stream's own reports: an error when a write or a reopening fails, and
+     * "Recovered ..." once a write succeeds again. Only the audit file's stream, by its path,
+     * since the status manager is the whole logging system's.
+     */
+    private StatusListener failuresOf(Path target) {
+        java.io.File expected = target.toFile();
+        return new StatusListener() {
+            @Override
+            public void addStatusEvent(Status status) {
+                if (!(status.getOrigin() instanceof ResilientFileOutputStream stream)
+                        || !expected.equals(stream.getFile())) {
+                    return;
+                }
+                if (status.getLevel() == Status.ERROR) {
+                    Throwable cause = status.getThrowable();
+                    fileFailure = "Could not write " + expected + (cause != null && cause.getMessage() != null
+                            ? ": " + cause.getMessage() : "");
+                    fileStreamInError = true;
+                    fileStreamErrors++;
+                } else if (status.getMessage() != null && status.getMessage().startsWith("Recovered")) {
+                    fileStreamInError = false;
+                }
+            }
+
+            @Override
+            public boolean isResetResistant() {
+                return true;
+            }
+        };
+    }
+
+    /**
+     * Writes one transaction's committed lines, in seq order. Each transaction writes its own
+     * after its commit, on its own thread, so the lines of two committing at once can come out
+     * in either order: a reader of stdout or the file orders by {@code seq}, not by position.
+     */
     void emit(List<String> lines, long lastSeq) {
         if (lines.isEmpty() || (!stdout.enabled && !file.enabled)) {
             return;
@@ -128,14 +205,36 @@ public class AuditSinks {
         Instant now = Instant.now(clock);
         try {
             org.slf4j.Logger audit = LoggerFactory.getLogger(LOGGER);
+            boolean watched = fileListener != null;
+            int dropped = 0;
+            boolean lastWritten = true;
             for (String line : lines) {
+                // A line reaches the file only if the stream was not already dropping lines
+                // and its own write did not fail.
+                boolean clean = !fileStreamInError;
+                long errors = fileStreamErrors;
                 audit.info(line);
+                lastWritten = !watched || (clean && fileStreamErrors == errors);
+                if (!lastWritten) {
+                    dropped++;
+                }
+            }
+            if (lastWritten) {
+                fileFailure = null;
             }
             if (stdout.enabled) {
                 stdout.delivered(lastSeq, now);
             }
             if (file.enabled) {
-                file.delivered(lastSeq, now);
+                if (dropped == 0) {
+                    file.delivered(lastSeq, now);
+                } else {
+                    String failure = fileFailure != null ? fileFailure : "Could not write " + properties.getFile();
+                    // The lines are in the database, and the forwarders deliver from there.
+                    file.failed(failure, now);
+                    log.error("{}; {} audit line(s) were not written to it, the database holds them",
+                            failure, dropped);
+                }
             }
         } catch (RuntimeException e) {
             stdout.failed(e.toString(), now);

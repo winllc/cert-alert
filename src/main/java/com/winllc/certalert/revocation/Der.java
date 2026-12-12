@@ -25,6 +25,19 @@ final class Der {
 
     private static final int TAG_MASK = 0x1F;
 
+    /**
+     * How many length octets are read: three say up to 16 MB, which no extension of a
+     * certificate comes near. Four would let a length near 2^31 through.
+     */
+    private static final int MAX_LENGTH_OCTETS = 3;
+
+    /**
+     * How deep {@link #collectContext} walks. A CRLDistributionPoints puts its URIs about
+     * six levels down; anything much deeper is not a certificate extension, and walking it
+     * one stack frame per level is how a crafted value overflows the stack.
+     */
+    static final int MAX_DEPTH = 16;
+
     private Der() {}
 
     /** One tag-length-value. */
@@ -65,7 +78,7 @@ final class Der {
             } else {
                 int octets = first & 0x7F;
                 // Indefinite length, or a length longer than anything in a certificate.
-                if (octets == 0 || octets > 4 || at + octets > der.length) {
+                if (octets == 0 || octets > MAX_LENGTH_OCTETS || octets > der.length - at) {
                     return values;
                 }
                 length = 0;
@@ -73,7 +86,8 @@ final class Der {
                     length = (length << 8) | (der[at++] & 0xFF);
                 }
             }
-            if (length < 0 || at + length > der.length) {
+            // Compared by subtraction: at + length overflows int for a length near 2^31.
+            if (length < 0 || length > der.length - at) {
                 return values;
             }
             byte[] value = new byte[length];
@@ -105,17 +119,23 @@ final class Der {
      * <p>Which is how the URIs are found: a GeneralName's uniformResourceIdentifier is
      * {@code [6]}, and it sits at the bottom of two or three layers of optional structure
      * that differ between a CRLDistributionPoints and an AuthorityInfoAccess.
+     *
+     * <p>No deeper than {@link #MAX_DEPTH}: what lies below that is left unread.
      */
     static List<byte[]> collectContext(List<Tlv> values, int number) {
         List<byte[]> found = new ArrayList<>();
+        collectContext(values, number, 0, found);
+        return found;
+    }
+
+    private static void collectContext(List<Tlv> values, int number, int depth, List<byte[]> found) {
         for (Tlv value : values) {
             if (value.isContext(number) && !value.isConstructed()) {
                 found.add(value.value());
             }
-            if (value.isConstructed()) {
-                found.addAll(collectContext(value.children(), number));
+            if (value.isConstructed() && depth < MAX_DEPTH) {
+                collectContext(value.children(), number, depth + 1, found);
             }
         }
-        return found;
     }
 }

@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -15,10 +16,16 @@ import com.winllc.certalert.repository.ProjectRepository;
 import com.winllc.certalert.service.ProjectService;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.context.ActiveProfiles;
@@ -75,6 +82,52 @@ class ProjectAdminApiTest {
         aliceId = users.save(alice).getId();
 
         projectId = projectService.create("Payroll migration", "Moving payroll", "root").getId();
+    }
+
+    @Test
+    void namesDifferingOnlyInCaseMakeOneProjectEvenAtOnce() throws Exception {
+        // WEB-7: every request passed the check before any had saved, and the case-sensitive
+        // constraint let them all in - or, for the same spelling, answered 500.
+        List<String> names = List.of("Ops", "OPS", "ops", "oPs", "Ops", "OpS");
+        ExecutorService pool = Executors.newFixedThreadPool(names.size());
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<Integer>> answers = names.stream().map(name -> pool.submit(() -> {
+                go.await();
+                return mockMvc.perform(post("/api/v1/projects").with(admin()).with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + name + "\"}"))
+                        .andReturn().getResponse().getStatus();
+            })).toList();
+            go.countDown();
+            List<Integer> statuses = new java.util.ArrayList<>();
+            for (Future<Integer> answer : answers) {
+                statuses.add(answer.get(60, TimeUnit.SECONDS));
+            }
+            assertThat(statuses).as("one made, the rest already there").containsOnlyOnce(201)
+                    .allMatch(status -> status == 201 || status == 409);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(projects.findAll()).filteredOn(project -> project.getName().equalsIgnoreCase("ops")).hasSize(1);
+
+        // Renaming another project to it is refused the same way.
+        mockMvc.perform(put("/api/v1/projects/" + projectId).with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"oPS\"}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void aRenameAnswersWithWhoIsInTheProject() throws Exception {
+        // WEB-12: it answered with no members, administrators or servers, whatever it held.
+        projectService.addMember(projectId, aliceId);
+        projectService.addAdmin(projectId, aliceId);
+        mockMvc.perform(put("/api/v1/projects/" + projectId).with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Payroll move\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Payroll move"))
+                .andExpect(jsonPath("$.members").value(1))
+                .andExpect(jsonPath("$.admins").value(1))
+                .andExpect(jsonPath("$.servers").value(0));
     }
 
     @Test

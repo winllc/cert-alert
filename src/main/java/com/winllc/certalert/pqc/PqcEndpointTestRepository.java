@@ -29,6 +29,14 @@ public interface PqcEndpointTestRepository extends JpaRepository<PqcEndpointTest
             """)
     List<PqcEndpointTest> findLatestPerServer(Pageable pageable);
 
+    /** How each tested server's newest test came out, counted over every one of them. */
+    @Query("""
+            select t.outcome as outcome, count(t) as total from PqcEndpointTest t
+            where t.testedAt = (select max(u.testedAt) from PqcEndpointTest u where u.server = t.server)
+            group by t.outcome
+            """)
+    List<OutcomeCount> countLatestPerServerByOutcome();
+
     /** Every test, newest first, server attached. */
     @Query(value = "select t from PqcEndpointTest t join fetch t.server order by t.testedAt desc, t.id desc",
             countQuery = "select count(t) from PqcEndpointTest t")
@@ -37,4 +45,10 @@ public interface PqcEndpointTestRepository extends JpaRepository<PqcEndpointTest
     @Modifying
     @Query("delete from PqcEndpointTest t where t.server.id = :serverId and t.testedAt < :before")
     int deleteForServerBefore(@Param("serverId") Long serverId, @Param("before") Instant before);
+
+    interface OutcomeCount {
+        PqcEndpointTest.Outcome getOutcome();
+
+        long getTotal();
+    }
 }

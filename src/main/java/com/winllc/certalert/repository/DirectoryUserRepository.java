@@ -126,4 +126,9 @@ public interface DirectoryUserRepository extends DataTablesRepository<DirectoryU
     @Modifying
     @Query("delete from DirectoryUser u where u.dn = :dn")
     int deleteByDn(@Param("dn") String dn);
+
+    /** The entry at this name, named well enough to audit its removal. */
+    @Query("select u.id as id, u.dn as dn, coalesce(u.displayName, u.commonName, u.uid) as name from DirectoryUser u "
+            + "where u.dn = :dn")
+    List<PrunableEntry> findPrunableByDn(@Param("dn") String dn);
 }

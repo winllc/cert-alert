@@ -63,8 +63,16 @@ public class CertificateRefreshService {
             while (true) {
                 // Between pages: a run whose lock was lost stops rather than overlap another.
                 JobLocks.ensureHeld();
-                CertificateRefreshPageProcessor.RefreshPage page =
-                        pageProcessor.refreshPage(horizon, cursor, now, PAGE_SIZE);
+                CertificateRefreshPageProcessor.RefreshPage page;
+                try {
+                    page = pageProcessor.refreshPage(horizon, cursor, now, PAGE_SIZE);
+                } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {
+                    // A sweep or the changelog wrote one of the page's owners between its read
+                    // and its commit (DB-5). The page rolled back whole and its alerts go out
+                    // only on commit, so it is asked again once rather than ending the run.
+                    log.info("An owner changed under the refresh; trying the page after id {} again", cursor);
+                    page = pageProcessor.refreshPage(horizon, cursor, now, PAGE_SIZE);
+                }
                 if (page.examined() == 0) {
                     break;
                 }

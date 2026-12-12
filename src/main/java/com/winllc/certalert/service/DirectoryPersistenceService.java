@@ -472,8 +472,9 @@ public class DirectoryPersistenceService {
             }
 
             CertificateStatus previous = certificate.getStatus();
-            CertificateStatus current = evaluator.evaluate(certificate.getNotAfter(), now);
-            certificate.updateStatus(current, now);
+            Instant at = certificate.evaluationInstant(now);
+            CertificateStatus current = evaluator.evaluate(certificate.getNotAfter(), at);
+            certificate.updateStatus(current, at);
 
             if (!isNew && current != previous) {
                 changes.add(new Change(
@@ -523,8 +524,9 @@ public class DirectoryPersistenceService {
             try {
                 CachedCertificate certificate = certificateParser.parse(der, now);
                 parsed.putIfAbsent(certificate.getSha256Fingerprint(), certificate);
-            } catch (CertificateParseException e) {
-                // One unreadable attribute value should not cost us the rest of the entry.
+            } catch (RuntimeException e) {
+                // One unreadable attribute value should not cost us the rest of the entry, nor
+                // the rest of the sweep: whatever the parser throws stays with this value.
                 log.warn("Skipping unreadable certificate on entry '{}': {}", dn, e.getMessage());
             }
         }

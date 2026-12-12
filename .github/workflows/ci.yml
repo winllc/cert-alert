@@ -37,6 +37,14 @@ jobs:
       - name: Build and test
         run: ./gradlew build --no-daemon
 
+      - name: The jar carries no dev profile or sample directory
+        run: |
+          jar=$(ls build/libs/*.jar | grep -v -- '-plain.jar$')
+          if unzip -l "$jar" | grep -E 'application-dev\.yml|dev-directory\.ldif'; then
+            echo "::error::$jar carries the dev profile or its sample directory" >&2
+            exit 1
+          fi
+
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -55,7 +63,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17.11-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+        # deploy/postgres/Dockerfile's pin: what the bundle and the chart ship.
+        image: docker.io/library/postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
         env:
           POSTGRES_DB: certalert
           POSTGRES_USER: certalert
@@ -72,6 +81,9 @@ jobs:
       SPRING_DATASOURCE_USERNAME: certalert
       SPRING_DATASOURCE_PASSWORD: certalert
       SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      # PostgresMigrationTest runs only when this is set: the PostgreSQL-only migrations
+      # (CREATE INDEX CONCURRENTLY, V42 and V43) are checked nowhere else.
+      CERT_ALERT_TEST_POSTGRES_URL: jdbc:postgresql://localhost:5432/certalert?user=certalert&password=certalert
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -87,6 +99,12 @@ jobs:
 
       - name: Test on PostgreSQL
         run: ./gradlew test --no-daemon
+
+      - name: Check the PostgreSQL-only migrations were tested, not skipped
+        run: |
+          report=build/test-results/test/TEST-com.winllc.certalert.config.PostgresMigrationTest.xml
+          test -f "$report" || { echo "PostgresMigrationTest did not run"; exit 1; }
+          grep -q 'skipped="0"' "$report" || { echo "PostgresMigrationTest was skipped"; exit 1; }
 
       - name: Upload test report
         if: failure()
@@ -146,6 +164,9 @@ jobs:
       CHART: deploy/helm/cert-alert
       KUBECONFORM_VERSION: v0.6.7
       KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
+      # datreeio/CRDs-catalog, main on 2026-12-12. Move it on deliberately, when a newer
+      # Prometheus Operator schema is wanted.
+      CRDS_CATALOG_COMMIT: d2e317b7e8745be8edec578f8fab731be1a4a345
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -209,6 +230,49 @@ jobs:
           fi
           echo "$out" | grep -q 'x509.source=header needs x509.trustedProxies'
 
+      - name: One audit file claim is refused above one replica
+        run: |
+          # Every pod would write and roll the same file, and a ReadWriteOnce claim cannot
+          # be mounted on a second node at all.
+          if out=$(helm template cert-alert "$CHART" -f "$CHART/ci/ha-sso-values.yaml" \
+              --set audit.file.enabled=true --set audit.file.persistence.enabled=true 2>&1); then
+            echo "::error::two replicas rendered with one audit file claim"
+            exit 1
+          fi
+          echo "$out" | grep -q 'audit.file.persistence.enabled: the claim is shared by every pod'
+          helm template cert-alert "$CHART" -f "$CHART/ci/default-values.yaml" \
+            | grep -q 'ENS_AUDIT_FILE_MAX_TOTAL: "800MB"'
+
+      - name: The embedded database's password is given, or generated only with cluster access
+        run: |
+          # helm template cannot keep a generated password: it would be new at every render.
+          if out=$(helm template cert-alert "$CHART" -f "$CHART/ci/embedded-db-values.yaml" \
+              --set database.password= 2>&1); then
+            echo "::error::the embedded database rendered with a password generated at render time"
+            exit 1
+          fi
+          echo "$out" | grep -q 'database.password or database.existingSecret'
+          helm template cert-alert "$CHART" -f "$CHART/ci/embedded-db-values.yaml" \
+            --set database.password= --set database.existingSecret=db-credentials >/dev/null
+
+      - name: No password on the java command line
+        run: |
+          out=$(helm template cert-alert "$CHART" -f "$CHART/ci/default-values.yaml" \
+            --set caTruststore.existingSecret=private-ca --set caTruststore.password='a b*c')
+          # The trust store is given in JAVA_OPTS; its password only as an environment variable.
+          echo "$out" | grep -q 'Djavax.net.ssl.trustStore=/etc/cert-alert/ca/ca-truststore.p12'
+          echo "$out" | grep -q 'name: CERT_ALERT_CA_TRUSTSTORE_PASSWORD'
+          if echo "$out" | grep -q 'trustStorePassword'; then
+            echo "::error::a trust store password is on the java command line"
+            exit 1
+          fi
+          # The image's entrypoint splits JAVA_OPTS at spaces and expands nothing in it.
+          cd "$(mktemp -d)" && touch -- -Dglob=matched
+          JAVA_OPTS='-Da=1 -Dglob=*' sh -c 'set -f; exec printf "%s\n" $JAVA_OPTS "$@"' -- --x \
+            > split.txt
+          printf '%s\n' '-Da=1' '-Dglob=*' '--x' | diff - split.txt
+          grep -q 'set -f; exec java $JAVA_OPTS' "$GITHUB_WORKSPACE/Dockerfile"
+
       - name: Render and validate
         run: |
           for values in "$CHART"/ci/*.yaml; do
@@ -217,11 +281,12 @@ jobs:
             # renders one, so only it may skip missing schemas.
             extra=()
             case "$values" in *openshift*) extra=(-ignore-missing-schemas) ;; esac
-            # ServiceMonitor (Prometheus Operator) is validated against the CRDs catalog.
+            # ServiceMonitor (Prometheus Operator) is validated against the CRDs catalog, at a fixed
+            # commit (CRDS_CATALOG_COMMIT) so the schema cannot change under the check unseen.
             helm template cert-alert "$CHART" -f "$values" \
               | kubeconform -strict -summary -kubernetes-version 1.29.0 \
                   -schema-location default \
-                  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+                  -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$CRDS_CATALOG_COMMIT/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
                   "${extra[@]}"
             echo "::endgroup::"
           done
@@ -283,7 +348,10 @@ jobs:
     # provenance attached as attestations.
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: build
+    # Nothing is published, and so nothing released, from a pipeline any of the checks failed:
+    # the PostgreSQL suite, the accessibility gate, the chart and the customer bundle as well
+    # as the build.
+    needs: [build, test-postgres, a11y, helm, release-bundle]
 
     # For the release job, which signs and uploads what this one built.
     outputs:
@@ -384,6 +452,18 @@ jobs:
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
+      - name: No expired .trivyignore entries
+        run: |
+          # An entry past its exp: date stops being ignored; say which, and that it needs
+          # looking at again, rather than leave it to the scan below to fail on its CVE.
+          today=$(date -u +%F)
+          expired=$(grep -oE '^[^#]*exp:[0-9]{4}-[0-9]{2}-[0-9]{2}' .trivyignore \
+            | awk -v t="$today" '{ d = substr($0, index($0, "exp:") + 4) } d < t' || true)
+          if [ -n "$expired" ]; then
+            printf '::error::.trivyignore entries past their date - re-assess each:\n%s\n' "$expired"
+            exit 1
+          fi
+
       - name: Scan the image for HIGH and CRITICAL vulnerabilities
         run: |
           # Fails the build on any HIGH or CRITICAL finding that has a fix available, in the
@@ -393,6 +473,21 @@ jobs:
             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             --ignorefile .trivyignore \
             cert-alert:ci
+
+      - name: Scan the PostgreSQL image the bundle and the chart ship
+        run: |
+          # deploy/postgres/Dockerfile's pin, by digest. Its operating-system packages gate the
+          # build as the product image's do. Its programs (gosu, which the image's entrypoint
+          # uses to drop root) are built upstream; what is found there is reported here, for a
+          # newer image to fix, and does not stop a release that cannot change it.
+          pin=$(awk '$1 == "FROM" { print $2; exit }' deploy/postgres/Dockerfile)
+          ref=${pin%@*}                   # repository:tag
+          image="${ref%:*}@${pin#*@}"   # repository@sha256:...
+          trivy image --no-progress --scanners vuln --pkg-types os \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
+          trivy image --no-progress --scanners vuln --pkg-types library \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 "$image" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Sign in to the registry
         if: github.event_name == 'push'

@@ -94,7 +94,7 @@ class CertificateCleanupTest {
     /** Every person this class makes, so each case starts from an empty directory. */
     private static final List<String> UIDS =
             List.of("lapsed", "recent", "compromised", "both", "untouched", "audited", "vanished",
-                    "unverified", "unanswered", "torn");
+                    "unverified", "unanswered", "torn", "slash/ed");
 
     /**
      * A fresh directory each time, because the subject of every case is what the directory
@@ -157,6 +157,24 @@ class CertificateCleanupTest {
 
         // Perfectly valid by its dates, and published by a directory that should not be
         // publishing it - which is the case this feature exists for.
+        assertThat(result.removed()).isEqualTo(1);
+        assertThat(published(dn)).containsExactly(TestCertificates.sha256(fine));
+    }
+
+    /**
+     * SYNC-1: an entry whose name has a "/" in it. Read and modified by a String DN, it was
+     * split at the slash and never found, so its certificates were never cleaned up.
+     */
+    @Test
+    void aRevokedCertificateOnAnEntryWithASlashInItsNameGoesToo() {
+        byte[] revoked = TestCertificates.der("revoked", NOW.minus(Duration.ofDays(10)), NOW.plus(Duration.ofDays(355)));
+        byte[] fine = TestCertificates.der("fine", NOW.minus(Duration.ofDays(10)), NOW.plus(Duration.ofDays(355)));
+        String dn = add("slash/ed", revoked, fine);
+        syncService.syncUsers();
+        markRevoked(TestCertificates.sha256(revoked), NOW.minus(Duration.ofDays(30)));
+
+        CertificateCleanupService.Result result = cleanupService.run();
+
         assertThat(result.removed()).isEqualTo(1);
         assertThat(published(dn)).containsExactly(TestCertificates.sha256(fine));
     }

@@ -14,12 +14,21 @@
         $('#project-detail-message').text(text || '');
     }
 
+    var changing = false;
+
     function change(url, method) {
+        // One change at a time: the page reloads with it, and a second press meanwhile
+        // would only be refused or repeated (FE-7).
+        if (changing) {
+            return;
+        }
+        changing = true;
         $.ajax({url: url, type: method})
             .done(function () {
                 window.location.reload();
             })
             .fail(function (xhr) {
+                changing = false;
                 if (CertAlert.handleUnauthorized(xhr)) {
                     return;
                 }
@@ -34,7 +43,7 @@
             var $button = $(this);
             var userId = $button.data('user-id');
             var isAdmin = String($button.data('admin')) === 'true';
-            change('/api/v1/projects/' + projectId + '/admins/' + userId, isAdmin ? 'DELETE' : 'POST');
+            change(CertAlert.url('/api/v1/projects/') + projectId + '/admins/' + userId, isAdmin ? 'DELETE' : 'POST');
         });
     }
 
@@ -42,51 +51,47 @@
      * @param search  endpoint that takes ?q= and returns rows
      * @param label   what to show for a row
      * @param idOf    the row's id
-     * @param path    where to POST to add it
+     * @param kind    what it adds to the project, 'users' or 'servers': where to POST to add it
      */
-    function picker($input, $suggestions, projectId, search, label, subtitle, idOf, path) {
-        var timer = null;
-
-        function close() {
-            $suggestions.removeClass('show').empty();
+    function picker($input, $suggestions, projectId, search, label, subtitle, idOf, kind) {
+        if ($input.length === 0) {
+            return;
         }
+        var timer = null;
+        var combo = CertAlert.combobox($input, $suggestions);
 
         $input.on('input', function () {
             var term = $input.val().trim();
             message('');
             window.clearTimeout(timer);
             if (term.length < 2) {
-                close();
+                combo.close();
                 return;
             }
             timer = window.setTimeout(function () {
-                $.getJSON(search, {q: term})
-                    .done(function (rows) {
-                        if (rows.length === 0) {
-                            close();
-                            return;
-                        }
-                        $suggestions.html(rows.map(function (row) {
-                            var extra = subtitle(row);
-                            return '<button type="button" class="dropdown-item project-suggestion"'
-                                + ' data-id="' + CertAlert.escapeHtml(idOf(row)) + '">'
-                                + CertAlert.escapeHtml(label(row))
-                                + (extra ? '<span class="text-secondary d-block small">'
-                                    + CertAlert.escapeHtml(extra) + '</span>' : '')
-                                + '</button>';
-                        }).join('')).addClass('show');
-
-                        $suggestions.find('.project-suggestion').on('click', function () {
-                            close();
-                            change('/api/v1/projects/' + projectId + path + $(this).data('id'), 'POST');
-                        });
-                    })
-                    .fail(close);
+                combo.search(search, {q: term}, function (rows) {
+                    if (rows.length === 0) {
+                        combo.close();
+                        return;
+                    }
+                    combo.open(rows.map(function (row) {
+                        var extra = subtitle(row);
+                        return '<button type="button" class="dropdown-item project-suggestion"'
+                            + ' data-id="' + CertAlert.escapeHtml(idOf(row)) + '">'
+                            + CertAlert.escapeHtml(label(row))
+                            + (extra ? '<span class="text-secondary d-block small">'
+                                + CertAlert.escapeHtml(extra) + '</span>' : '')
+                            + '</button>';
+                    }).join(''));
+                });
             }, SEARCH_DELAY);
         });
 
-        $input.on('blur', function () {
-            window.setTimeout(close, 150);
+        // Enter on a suggestion clicks it, like the mouse does.
+        $suggestions.on('click', '.project-suggestion', function () {
+            var id = $(this).data('id');
+            combo.close();
+            change(CertAlert.url('/api/v1/projects/') + projectId + '/' + kind + '/' + id, 'POST');
         });
     }
 
@@ -98,27 +103,27 @@
         var projectId = page.dataset.projectId;
 
         $('.project-remove-user').on('click', function () {
-            change('/api/v1/projects/' + projectId + '/users/' + $(this).data('user-id'), 'DELETE');
+            change(CertAlert.url('/api/v1/projects/') + projectId + '/users/' + $(this).data('user-id'), 'DELETE');
         });
         $('.project-remove-server').on('click', function () {
-            change('/api/v1/projects/' + projectId + '/servers/' + $(this).data('server-id'), 'DELETE');
+            change(CertAlert.url('/api/v1/projects/') + projectId + '/servers/' + $(this).data('server-id'), 'DELETE');
         });
         bindAdminToggles(projectId);
 
         picker(
             $('#project-user-input'), $('#project-user-suggestions'), projectId,
-            '/api/v1/users/search',
+            CertAlert.url('/api/v1/users/search'),
             function (user) { return user.displayName || user.uid || user.email; },
             function (user) { return [user.email, user.dutyOrganization].filter(Boolean).join(' · '); },
             function (user) { return user.id; },
-            '/users/');
+            'users');
 
         picker(
             $('#project-server-input'), $('#project-server-suggestions'), projectId,
-            '/api/v1/servers/search',
+            CertAlert.url('/api/v1/servers/search'),
             function (server) { return server.commonName; },
             function (server) { return [server.serverUrl, server.dutyOrganization].filter(Boolean).join(' · '); },
             function (server) { return server.id; },
-            '/servers/');
+            'servers');
     });
 })(window, jQuery);

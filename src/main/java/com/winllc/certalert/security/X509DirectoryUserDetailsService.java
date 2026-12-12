@@ -64,6 +64,7 @@ public class X509DirectoryUserDetailsService
     private final SecurityProperties properties;
     private final ClientCertificateChecks checks;
     private final CertificateMapping mapping;
+    private final SignInStanding standing;
     private final Clock clock;
     private final TransactionTemplate readOnly;
 
@@ -73,6 +74,7 @@ public class X509DirectoryUserDetailsService
             SecurityProperties properties,
             ClientCertificateChecks checks,
             CertificateMapping mapping,
+            SignInStanding standing,
             Clock clock,
             PlatformTransactionManager transactions) {
         this.certificateRepository = certificateRepository;
@@ -80,6 +82,7 @@ public class X509DirectoryUserDetailsService
         this.properties = properties;
         this.checks = checks;
         this.mapping = mapping;
+        this.standing = standing;
         this.clock = clock;
         this.readOnly = new TransactionTemplate(transactions);
         this.readOnly.setReadOnly(true);
@@ -91,18 +94,38 @@ public class X509DirectoryUserDetailsService
         // Before the transaction, not in it: a revocation check can wait on the network, and
         // nothing it does needs a database connection held for it.
         checks.check(certificate, chainOf(token, certificate));
-        return readOnly.execute(status -> matchedPerson(certificate));
-    }
-
-    private UserDetails matchedPerson(X509Certificate certificate) {
         // For the log only, on one line: whoever made the certificate chose its subject.
         String subject = LogSafe.oneLine(certificate.getSubjectX500Principal().getName());
 
+        // The database alone, in a transaction of its own: who this certificate is.
+        DirectoryUser user = readOnly.execute(status -> matchedEntry(certificate, subject));
+        if (user == null) {
+            // ENS_X509_USER_FILTER: a search of the directory, so outside that transaction.
+            user = mapping.find(certificate)
+                    .orElseThrow(() -> new UsernameNotFoundException("ENS_X509_USER_FILTER found nobody for this certificate"));
+            log.debug("Client certificate '{}' mapped to directory entry '{}' by ENS_X509_USER_FILTER",
+                    subject, user.getDn());
+        }
+        // The directory, with no transaction open: a directory slow to answer holds this
+        // request, not a pooled database connection with it (SEC-2). Whether they still stand
+        // in it - the cache keeps a deleted entry, and knows nothing of a locked one (SEC-1) -
+        // and the groups that may grant them a role.
+        standing.check(user.getDn());
+        Set<String> groups = resolver.directoryGroupsOf(user.getDn());
+        return resolver.principalFor(user, DirectoryPrincipal.AuthenticationMethod.X509, Set.of(), groups);
+    }
+
+    /**
+     * The cached entry this certificate is: the one publishing it, or - where that is allowed -
+     * the one its names match. Null where {@code ENS_X509_USER_FILTER} is to find it, which
+     * searches the directory and so is not done here.
+     */
+    private DirectoryUser matchedEntry(X509Certificate certificate, String subject) {
         Optional<DirectoryUser> byFingerprint = byPublishedCertificate(certificate, subject);
         if (byFingerprint.isPresent()) {
             log.debug("Client certificate '{}' matched a certificate published by '{}'",
                     subject, byFingerprint.get().getDn());
-            return resolver.principalFor(byFingerprint.get(), DirectoryPrincipal.AuthenticationMethod.X509);
+            return byFingerprint.get();
         }
 
         if (properties.getX509().isRequireKnownCertificate()) {
@@ -111,13 +134,7 @@ public class X509DirectoryUserDetailsService
         }
 
         if (mapping.isConfigured()) {
-            return mapping.find(certificate)
-                    .map(user -> {
-                        log.debug("Client certificate '{}' mapped to directory entry '{}' by ENS_X509_USER_FILTER",
-                                subject, user.getDn());
-                        return (UserDetails) resolver.principalFor(user, DirectoryPrincipal.AuthenticationMethod.X509);
-                    })
-                    .orElseThrow(() -> new UsernameNotFoundException("ENS_X509_USER_FILTER found nobody for this certificate"));
+            return null;
         }
 
         Set<String> identifiers = X509Identifiers.of(certificate);
@@ -125,8 +142,7 @@ public class X509DirectoryUserDetailsService
                 .findByDirectoryIdentifier(identifiers)
                 .map(user -> {
                     log.debug("Client certificate '{}' matched directory entry '{}' by name", subject, user.getDn());
-                    return (UserDetails)
-                            resolver.principalFor(user, DirectoryPrincipal.AuthenticationMethod.X509);
+                    return user;
                 })
                 .orElseThrow(() -> {
                     log.warn("Rejecting client certificate '{}': no directory entry matches {}", subject,

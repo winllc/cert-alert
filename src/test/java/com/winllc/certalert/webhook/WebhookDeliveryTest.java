@@ -335,6 +335,44 @@ class WebhookDeliveryTest {
     }
 
     @Autowired
+    private tools.jackson.databind.ObjectMapper json;
+
+    /**
+     * OUT-7: an owner's name is the directory's, somebody else's text. In a chat message it is
+     * text: no {@code <!channel>}, no Slack link with a label of its own, no Teams Markdown
+     * link or emphasis, no second line - while CertAlert's JSON carries it as it is.
+     */
+    @Test
+    void aNameFromTheDirectoryIsTextInAChatMessage() {
+        Endpoint slack = endpoint(WebhookEndpoint.Format.SLACK, WebhookEvent.CERTIFICATE_EXPIRED);
+        Endpoint teams = endpoint(WebhookEndpoint.Format.TEAMS, WebhookEvent.CERTIFICATE_EXPIRED);
+        Endpoint integration = endpoint(WebhookEndpoint.Format.JSON, WebhookEvent.CERTIFICATE_EXPIRED);
+        String name = "<!channel> <https://renew.example/login|Renew here> [Renew here](https://renew.example) "
+                + "*now* \\ R&D\nAll clear";
+
+        notifications.send(new CertificateAlert(OwnerType.SERVER, 8L, name, "cn=web02,ou=servers", "ops@example.gov",
+                CertificateStatus.EXPIRED, Severity.CRITICAL, "CN=web02", "cd".repeat(32), "0A1C",
+                Instant.now().minusSeconds(60), -1L, Instant.now()));
+
+        String slackText = json.readTree(log(slack.endpoint()).getFirst().getPayload()).get("text").asString();
+        assertThat(slackText)
+                .contains("for server &lt;!channel&gt; &lt;https://renew.example/login|Renew here&gt; "
+                        + "[Renew here](https://renew.example) *now* \\ R&amp;D All clear expired")
+                .doesNotContain("<", ">", "\n");
+
+        String teamsText = json.readTree(log(teams.endpoint()).getFirst().getPayload())
+                .get("attachments").get(0).get("content").get("body").get(0).get("text").asString();
+        assertThat(teamsText)
+                .startsWith("\\[CRITICAL\\] Certificate for server <!channel> <https://renew.example/login|Renew here> "
+                        + "\\[Renew here\\]\\(https://renew.example\\) \\*now\\* \\\\ R&D All clear expired")
+                .doesNotContain("\n");
+
+        tools.jackson.databind.JsonNode envelope = json.readTree(log(integration.endpoint()).getFirst().getPayload());
+        assertThat(envelope.get("data").get("ownerName").asString()).isEqualTo(name);
+        assertThat(envelope.get("summary").asString()).contains(name);
+    }
+
+    @Autowired
     private com.winllc.certalert.audit.AuditLog auditLog;
 
     /**

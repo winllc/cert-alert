@@ -94,9 +94,36 @@ public final class AuditRecord {
     }
 
     public record Actor(ActorType type, String id, String name, List<String> roles) {
+
+        /** As long as an actor id or name may be: the columns they are stored in. */
+        static final int MAX_ACTOR_CHARS = 320;
+
         public Actor {
             Objects.requireNonNull(type);
             roles = roles == null ? List.of() : List.copyOf(roles);
+            // The id of a failed sign-in is whatever was typed as a username, unauthenticated:
+            // held to its column and stripped of control characters before it reaches the
+            // stored line, a forwarder or the database (AUD-1).
+            id = cleaned(id);
+            name = cleaned(name);
+        }
+
+        private static String cleaned(String value) {
+            if (value == null) {
+                return null;
+            }
+            StringBuilder kept = new StringBuilder(Math.min(value.length(), MAX_ACTOR_CHARS));
+            for (int i = 0; i < value.length() && kept.length() < MAX_ACTOR_CHARS; i++) {
+                char c = value.charAt(i);
+                if (!Character.isISOControl(c)) {
+                    kept.append(c);
+                }
+            }
+            // A surrogate pair cut in half is not text either.
+            if (!kept.isEmpty() && Character.isHighSurrogate(kept.charAt(kept.length() - 1))) {
+                kept.setLength(kept.length() - 1);
+            }
+            return kept.toString();
         }
 
         public static Actor system(String id) {

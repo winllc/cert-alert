@@ -191,6 +191,7 @@ data:
   ENS_AUDIT_STDOUT: {{ $v.audit.stdout | quote }}
   ENS_AUDIT_FILE: {{ ternary "/var/log/ens/certalert/audit.jsonl" "" $v.audit.file.enabled | quote }}
   ENS_AUDIT_FILE_KEEP: {{ $v.audit.file.keep | toString | quote }}
+  ENS_AUDIT_FILE_MAX_TOTAL: {{ $v.audit.file.maxTotal | toString | quote }}
   ENS_AUDIT_RETENTION_DAYS: {{ $v.audit.retentionDays | toString | quote }}
   ENS_AUDIT_SPLUNK_URL: {{ $v.audit.splunk.url | quote }}
   ENS_AUDIT_SPLUNK_INDEX: {{ $v.audit.splunk.index | quote }}

@@ -5,6 +5,7 @@ import com.winllc.certalert.audit.AuditLog;
 import com.winllc.certalert.audit.AuditRecord;
 import com.winllc.certalert.domain.AllowedBaseDn;
 import com.winllc.certalert.repository.AllowedBaseDnRepository;
+import com.winllc.certalert.repository.LikePatterns;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.TypedQuery;
@@ -56,10 +57,19 @@ public class AllowedBaseDnService {
     @PersistenceContext
     private EntityManager entityManager;
 
-    public AllowedBaseDnService(AllowedBaseDnRepository repository, AuditLog auditLog, Clock clock) {
+    private final com.winllc.certalert.api.ApiProperties api;
+
+    /** The last counts, the list they were counted against, and when (System.nanoTime). */
+    private record KeptOutside(Outside outside, List<String> bases, long at) {}
+
+    private volatile KeptOutside keptOutside;
+
+    public AllowedBaseDnService(AllowedBaseDnRepository repository, AuditLog auditLog, Clock clock,
+            com.winllc.certalert.api.ApiProperties api) {
         this.repository = repository;
         this.auditLog = auditLog;
         this.clock = clock;
+        this.api = api;
     }
 
     @Transactional(readOnly = true)
@@ -223,11 +233,27 @@ public class AllowedBaseDnService {
      * or ends with a comma and a base. That agrees with the component-by-component match the
      * notifications use for every DN spelled the usual way; one escaped unusually can be
      * counted on the wrong side, so the page offers this as an indication rather than the rule.
+     *
+     * <p>Both counts read every cached entry, and anybody opening the notifications page asks
+     * for them, so they are kept for {@code cert-alert.api.table-total-kept-for} (a minute)
+     * against the list they were counted for (NOTIFY-11): a change to the list is counted again
+     * at once; a sync shows up within the minute.
      */
     @Transactional(readOnly = true)
     public Outside outside() {
         List<String> bases = repository.findAllNormalised();
-        return new Outside(countOutside("DirectoryServer", bases), countOutside("DirectoryUser", bases));
+        java.time.Duration keptFor = api.getTableTotalKeptFor();
+        boolean keeping = keptFor != null && keptFor.isPositive();
+        long now = System.nanoTime();
+        KeptOutside kept = keptOutside;
+        if (keeping && kept != null && kept.bases().equals(bases) && now - kept.at() < keptFor.toNanos()) {
+            return kept.outside();
+        }
+        Outside fresh = new Outside(countOutside("DirectoryServer", bases), countOutside("DirectoryUser", bases));
+        if (keeping) {
+            keptOutside = new KeptOutside(fresh, List.copyOf(bases), now);
+        }
+        return fresh;
     }
 
     /**
@@ -247,19 +273,15 @@ public class AllowedBaseDnService {
                 inside.append(" or ");
             }
             inside.append(spelled).append(" = :base").append(i)
-                    .append(" or ").append(spelled).append(" like :under").append(i).append(" escape '!'");
+                    .append(" or ").append(spelled).append(" like :under").append(i)
+                    .append(" escape '").append(LikePatterns.ESCAPE).append('\'');
         }
         TypedQuery<Long> query = entityManager.createQuery(
                 "select count(e) from " + entity + " e where not (" + inside + ")", Long.class);
         for (int i = 0; i < bases.size(); i++) {
             query.setParameter("base" + i, bases.get(i));
-            query.setParameter("under" + i, "%," + escapeLike(bases.get(i)));
+            query.setParameter("under" + i, "%," + LikePatterns.literal(bases.get(i)));
         }
         return Optional.ofNullable(query.getSingleResult()).orElse(0L);
-    }
-
-    /** A base DN as text a LIKE pattern matches literally, escaped with {@code !}. */
-    private static String escapeLike(String text) {
-        return text.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 }

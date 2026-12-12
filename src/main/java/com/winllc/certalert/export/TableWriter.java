@@ -12,7 +12,8 @@ import java.util.List;
  * {@code -}, {@code @}, a tab or a carriage return - is written with a leading apostrophe,
  * in both formats: a certificate's subject, an owner's name and a contact's address are all
  * somebody else's text, and opening an export must not run it. Numbers and dates are typed
- * cells and written as they are.
+ * cells and written as they are. CSV has a separator problem of its own as well, which
+ * {@link CsvTableWriter#text} deals with.
  */
 public interface TableWriter extends AutoCloseable {
 

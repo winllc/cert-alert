@@ -10,7 +10,7 @@ import org.springframework.data.domain.PageRequest;
  * that far by turning pages - the export is for that - so such a page is refused as a bad
  * request.
  */
-final class PageLimits {
+public final class PageLimits {
 
     /** The furthest row a page may start at: a thousand pages of ten, or a hundred of a hundred. */
     static final int DEEPEST_ROW = 10_000;
@@ -31,5 +31,21 @@ final class PageLimits {
                     + " records; use the export to read further");
         }
         return PageRequest.of(first, bounded);
+    }
+
+    /**
+     * A page of an API that is meant to be read to the end - the inventory, the audit search -
+     * so it is not held to {@link #DEEPEST_ROW}: a negative page is the first, and a page whose
+     * first row would not fit an offset is refused as a bad request rather than failing in
+     * the data layer as a 500 (WEB-10).
+     *
+     * @throws IllegalArgumentException for a page past {@code Integer.MAX_VALUE} rows
+     */
+    public static int readable(int page, int size) {
+        int first = Math.max(page, 0);
+        if ((long) first * Math.max(size, 1) > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("That page starts further in than any listing goes");
+        }
+        return first;
     }
 }

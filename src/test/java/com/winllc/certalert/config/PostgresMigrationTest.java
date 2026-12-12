@@ -42,7 +42,18 @@ class PostgresMigrationTest {
                     String.class, schema);
             assertThat(valid).contains("idx_user_identifier_user", "idx_server_poc_server",
                     "idx_notification_address", "idx_notification_kind",
-                    "idx_directory_user_lower_dn", "idx_directory_server_lower_dn");
+                    "idx_directory_user_lower_dn", "idx_directory_server_lower_dn",
+                    "idx_cached_certificate_lower_key_algorithm", "idx_cached_certificate_lower_hash_algorithm",
+                    "idx_cached_certificate_lower_pqc_key",
+                    // V49: the refresh's walk over the certificates that are not expired (SYNC-13).
+                    "idx_cached_certificate_open_id",
+                    // V49: an export's chunks in the default order, expiry then id (DB-7).
+                    "idx_cached_certificate_not_after_id");
+            // V48: an endpoint test's checks have room to be kept whole (OUT-10).
+            assertThat(jdbc.queryForObject(
+                    "SELECT data_type || '(' || character_maximum_length || ')' FROM information_schema.columns "
+                            + "WHERE table_schema = ? AND table_name = 'pqc_endpoint_test' AND column_name = 'checks'",
+                    String.class, schema)).isEqualTo("character varying(100000)");
         } finally {
             jdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }

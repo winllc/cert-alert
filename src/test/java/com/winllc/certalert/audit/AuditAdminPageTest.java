@@ -46,6 +46,8 @@ class AuditAdminPageTest {
 
     private MockMvc mockMvc;
     private String run;
+    /** A text search reads only a window of the trail: these search from today. */
+    private final String today = Instant.now().toString().substring(0, 10);
 
     @BeforeEach
     void setUp() {
@@ -89,7 +91,7 @@ class AuditAdminPageTest {
 
     @Test
     void filtersAndPagesNewestFirst() throws Exception {
-        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("action", "test.paging")
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", today).param("action", "test.paging")
                         .param("size", "10").param("page", "0"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(30))
@@ -99,7 +101,7 @@ class AuditAdminPageTest {
                 .andExpect(jsonPath("$.content[9].targetName").value("Project 20"))
                 .andExpect(jsonPath("$.content[0].category").value("data"))
                 .andExpect(jsonPath("$.content[0].severity").value("info"));
-        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("action", "test.paging")
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", today).param("action", "test.paging")
                         .param("size", "10").param("page", "2"))
                 .andExpect(jsonPath("$.content[9].targetName").value("Project 0"))
                 .andExpect(jsonPath("$.last").value(true));
@@ -107,19 +109,74 @@ class AuditAdminPageTest {
         // Actor and target contain, source address, category, outcome, severity.
         mockMvc.perform(get(EVENTS).with(admin()).param("actor", "even-" + run))
                 .andExpect(jsonPath("$.totalElements").value(15));
-        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("target", "p2"))
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", today).param("target", "p2"))
                 .andExpect(jsonPath("$.totalElements").value(11));
-        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("sourceIp", "10.9.8.1"))
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", today).param("sourceIp", "10.9.8.1"))
                 .andExpect(jsonPath("$.totalElements").value(10));
-        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("category", "authentication")
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", today).param("category", "authentication")
                         .param("outcome", "failure").param("severity", "warning"))
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].actorId").value("mallory-" + run));
-        String today = Instant.now().toString().substring(0, 10);
         mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", today).param("to", today))
                 .andExpect(jsonPath("$.totalElements").value(31));
-        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("to", "2000-01-01"))
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", "1999-12-01").param("to", "2000-01-01"))
                 .andExpect(jsonPath("$.totalElements").value(0));
+    }
+
+    /**
+     * AUD-6: the next page is read below the seq the last one ended on, rather than by skipping
+     * the rows ahead of it, and comes out the same as the offset page; the last says so.
+     */
+    @Test
+    void theNextPageIsReadBelowTheLastSeqShown() throws Exception {
+        List<Long> seqs = new java.util.ArrayList<>();
+        Long before = null;
+        for (int page = 0; page < 3; page++) {
+            var request = get(EVENTS).with(admin()).param("action", "test.paging").param("actor", run)
+                    .param("size", "10").param("page", String.valueOf(page));
+            if (before != null) {
+                request.param("before", String.valueOf(before));
+            }
+            String body = mockMvc.perform(request)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.page").value(page))
+                    .andExpect(jsonPath("$.content.length()").value(10))
+                    .andExpect(jsonPath("$.content[0].targetName").value("Project " + (29 - page * 10)))
+                    .andExpect(jsonPath("$.totalElements").value(30))
+                    .andExpect(jsonPath("$.last").value(page == 2))
+                    .andReturn().getResponse().getContentAsString();
+            List<Number> pageSeqs = com.jayway.jsonpath.JsonPath.read(body, "$.content[*].seq");
+            pageSeqs.forEach(seq -> seqs.add(seq.longValue()));
+            before = seqs.getLast();
+        }
+        assertThat(seqs).hasSize(30).doesNotHaveDuplicates().isSortedAccordingTo(java.util.Comparator.reverseOrder());
+    }
+
+    /**
+     * AUD-6: a text search reads every event in its window, so it needs one - a From date, no
+     * more than 92 days before To (or today) - for the log and the export alike.
+     */
+    @Test
+    void aTextSearchNeedsAWindow() throws Exception {
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("needs a From date")));
+        String longAgo = java.time.LocalDate.parse(today).minusDays(93).toString();
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", longAgo))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("at most 92 days")));
+        String quarterAgo = java.time.LocalDate.parse(today).minusDays(92).toString();
+        mockMvc.perform(get(EVENTS).with(admin()).param("q", run).param("from", quarterAgo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(31));
+        long head = store.headSeq();
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).with(admin()).param("q", run))
+                .andExpect(status().isBadRequest());
+        assertThat(store.after(head, 10)).extracting(StoredEvent::action).doesNotContain("audit.exported");
+        // Only the text search needs one.
+        mockMvc.perform(get(EVENTS).with(admin()).param("actor", "odd-" + run))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(15));
     }
 
     @Test
@@ -136,8 +193,8 @@ class AuditAdminPageTest {
 
     @Test
     void theCurrentFilterExportsAsCsv() throws Exception {
-        String csv = mockMvc.perform(get("/api/v1/admin/audit/export").with(admin())
-                        .param("format", "csv").param("q", run).param("action", "test.paging"))
+        String csv = mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).with(admin())
+                        .param("format", "csv").param("q", run).param("from", today).param("action", "test.paging"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")))
                 .andExpect(content().contentTypeCompatibleWith("text/csv"))
@@ -147,12 +204,37 @@ class AuditAdminPageTest {
         assertThat(rows.getFirst()).isEqualTo(String.join(",", AuditAdminController.CSV_COLUMNS));
         assertThat(rows.get(1)).contains(",data,test.paging,success,info,user,odd-" + run + ",", ",10.9.8.2,project,p29,Project 29,");
 
-        String ndjson = mockMvc.perform(get("/api/v1/admin/audit/export").with(admin())
-                        .param("format", "ndjson").param("q", run))
+        String ndjson = mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).with(admin())
+                        .param("format", "ndjson").param("q", run).param("from", today))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         // The thirty-one, and the CSV export just now, whose filter names this run.
         assertThat(ndjson.split("\n")).hasSize(32).allSatisfy(line -> assertThat(line).startsWith("{\"schema\":\"ens-audit/1\""));
+    }
+
+    /**
+     * WEB-11: an export writes to the trail, so it is a POST that needs the CSRF token. As a
+     * GET, any page an administrator or auditor visited could run one in their name.
+     */
+    @Test
+    void anExportIsAPostThatNeedsTheCsrfToken() throws Exception {
+        long head = store.headSeq();
+        mockMvc.perform(get("/api/v1/admin/audit/export").with(admin()).param("q", run).param("from", today))
+                .andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(admin()).param("q", run).param("from", today))
+                .andExpect(status().isForbidden());
+        assertThat(store.after(head, 10)).extracting(StoredEvent::action).doesNotContain("audit.exported");
+
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(admin()).with(csrf()).param("q", run).param("from", today))
+                .andExpect(status().isOk());
+        assertThat(store.after(head, 10)).extracting(StoredEvent::action).containsOnlyOnce("audit.exported");
+
+        // An auditor reads the trail, so may take it away as a file: the POST changes nothing.
+        mockMvc.perform(post("/api/v1/admin/audit/export")
+                        .with(SecurityMockMvcRequestPostProcessors.user("auditor").roles("USER", "AUDITOR"))
+                        .with(csrf())
+                        .param("q", run).param("from", today))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -207,7 +289,7 @@ class AuditAdminPageTest {
     void nonAdministratorsAreRefused() throws Exception {
         mockMvc.perform(get("/admin/audit").with(reader())).andExpect(status().isForbidden());
         mockMvc.perform(get(EVENTS).with(reader())).andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/v1/admin/audit/export").with(reader())).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).with(reader())).andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/admin/audit/verify").with(reader()).with(csrf())).andExpect(status().isForbidden());
         mockMvc.perform(get("/api/v1/admin/audit/tokens").with(reader())).andExpect(status().isForbidden());
         mockMvc.perform(get("/admin/audit").with(anonymous())).andExpect(status().is3xxRedirection());

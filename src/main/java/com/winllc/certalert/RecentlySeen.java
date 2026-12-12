@@ -45,4 +45,9 @@ public final class RecentlySeen<K, V> {
     public synchronized int size() {
         return entries.size();
     }
+
+    /** Forgets every key. */
+    public synchronized void clear() {
+        entries.clear();
+    }
 }

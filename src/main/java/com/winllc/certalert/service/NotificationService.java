@@ -42,6 +42,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -264,22 +265,32 @@ public class NotificationService {
             return prepared.result();
         }
         int emailed;
+        int deferred = 0;
         List<NotificationMailer.Failure> unsent = new ArrayList<>();
         if (prepared.rehearsing()) {
             emailed = prepared.built();
         } else {
             MailOutbox.Delivery delivery = outbox.deliver(prepared.queued());
-            emailed = delivery.deferred() ? prepared.queued().size() : delivery.sent();
+            // Left to the background - another replica is sending, or this run was part of
+            // a transaction that has not committed - nothing has gone yet. Counted as queued,
+            // not emailed: "3 emailed" read as done, and the note said nothing.
+            if (delivery.deferred()) {
+                deferred = prepared.queued().size();
+                emailed = 0;
+            } else {
+                emailed = delivery.sent();
+            }
             for (MailOutbox.Delivery.Failure failure : delivery.failures()) {
                 unsent.add(new NotificationMailer.Failure(
                         String.join(", ", failure.to()), "not sent yet, queued to try again: " + failure.reason()));
             }
         }
         log.info("Expiry digest{}: {} certificate(s) expiring in the next {} day(s), {} already replaced, "
-                        + "{} person(s) told, {} message(s) emailed{}",
+                        + "{} person(s) told, {} message(s) emailed{}{}",
                 prepared.rehearsing() ? " (dry run)" : "", prepared.expiring(), prepared.leadDays(),
                 prepared.superseded(), prepared.told(), emailed,
-                unsent.isEmpty() ? "" : ", " + unsent.size() + " queued to try again");
+                unsent.isEmpty() ? "" : ", " + unsent.size() + " queued to try again",
+                deferred == 0 ? "" : ", " + queuedForLater(deferred));
         if (prepared.overCap() > 0) {
             // Every run, not once per process: a cap that binds today binds tomorrow too.
             log.warn("Expiry digest{}: stopped at the {} message cap for one run; {} message(s) were not {} "
@@ -295,8 +306,9 @@ public class NotificationService {
         }
         List<NotificationMailer.Failure> failures = new ArrayList<>(prepared.failures());
         failures.addAll(unsent);
-        String note = emailed > 0 && failures.isEmpty()
-                ? sentences(capped(prepared.overCap()), outside(prepared.outside()))
+        String note = (emailed > 0 || deferred > 0) && failures.isEmpty()
+                ? sentences(deferred == 0 ? null : queuedForLater(deferred), capped(prepared.overCap()),
+                        outside(prepared.outside()))
                 : whyNothingWasBuilt(
                         prepared.expiring(),
                         prepared.superseded(),
@@ -320,7 +332,19 @@ public class NotificationService {
                 failures,
                 built.size() > DRY_RUN_PREVIEW_LIMIT ? built.subList(0, DRY_RUN_PREVIEW_LIMIT) : built,
                 prepared.overCap(),
-                prepared.outside());
+                prepared.outside(),
+                deferred);
+    }
+
+    /**
+     * What the run says about messages it queued and left to be sent by somebody else: the
+     * replica already sending, or the commit of the transaction it was called inside.
+     */
+    private static String queuedForLater(int deferred) {
+        return deferred + " message(s) queued; "
+                + (TransactionSynchronizationManager.isActualTransactionActive()
+                        ? "they are sent once the transaction this run is part of commits"
+                        : "another replica is sending, and they go with its pass");
     }
 
     /**
@@ -488,11 +512,14 @@ public class NotificationService {
         int limit = Math.clamp(digestSettings.getScanLimit(), 1, Integer.MAX_VALUE - 1);
         int pageSize = Math.clamp(digestSettings.getPageSize(), 1, limit + 1);
         Scan upcoming = readUpcoming(now, horizon, limit, pageSize);
-        Instant lookBackFloor = lookBackFloor(now, digestSettings.getExpiredLookBack());
+        Instant lookBackFloor = DigestSelection.lookBackFloor(now, digestSettings.getExpiredLookBack());
         Scan lapsed = digestSettings.isIncludeExpired()
                 ? readLapsed(lookBackFloor, now, limit, pageSize)
                 : Scan.NONE;
-        warnIfCutShort(upcoming, lapsed, limit, leadDays, digestSettings.getExpiredLookBack());
+        // A rehearsal - asked for on the page, or every run of a deployment set to email.dry-run
+        // - is not a run of the round-up, and the counter is there to be alerted on.
+        warnIfCutShort(upcoming, lapsed, limit, leadDays, digestSettings.getExpiredLookBack(),
+                dryRun || properties.getEmail().isDryRun());
         boolean complete = !upcoming.truncated() && !lapsed.truncated();
         int replacedInQuery = (int) Math.min(Integer.MAX_VALUE,
                 certificates.countReplacedExpiringBetween(now, horizon, CertificateStatus.EXPIRED));
@@ -531,7 +558,7 @@ public class NotificationService {
             }
             DirectoryEntry owner = certificate.getUser() != null ? certificate.getUser() : certificate.getServer();
             if (owner != null
-                    && !dependedOn.computeIfAbsent(owner, this::stillDependedOn)
+                    && !dependedOn.computeIfAbsent(owner, DigestSelection::stillDependedOn)
                             .contains(certificate.getId())) {
                 superseded++;
                 continue;
@@ -808,39 +835,33 @@ public class NotificationService {
     /**
      * Says which read stopped at its limit, if either did, and what was left out by it - the
      * certificates furthest from expiring, or the longest expired.
+     *
+     * @param rehearsing a dry run says so in the log just the same - finding the limit is what
+     *     a rehearsal is for - but is not counted in {@code ens_certalert_digest_truncated_total},
+     *     which says how real runs went: a button pressed on the page would otherwise set off
+     *     an alert about mail nobody was going to send
      */
-    private void warnIfCutShort(Scan upcoming, Scan lapsed, int limit, int leadDays, Duration lookBack) {
+    private void warnIfCutShort(
+            Scan upcoming, Scan lapsed, int limit, int leadDays, Duration lookBack, boolean rehearsing) {
         EnsMetrics counting = metrics.getIfAvailable();
-        if (counting != null && (upcoming.truncated() || lapsed.truncated())) {
+        if (!rehearsing && counting != null && (upcoming.truncated() || lapsed.truncated())) {
             counting.digestTruncated();
         }
+        String which = rehearsing ? " (dry run)" : "";
         if (upcoming.truncated()) {
-            log.warn("Expiry digest: more than {} certificate(s) expire in the next {} day(s); this round-up "
+            log.warn("Expiry digest{}: more than {} certificate(s) expire in the next {} day(s); this round-up "
                             + "reports the {} soonest and the rest wait for a later run. Raise "
                             + "cert-alert.notifications.digest.scan-limit to report them all",
-                    limit, leadDays, limit);
+                    which, limit, leadDays, limit);
         }
         if (lapsed.truncated()) {
-            log.warn("Expiry digest: more than {} expired certificate(s) are still published by entries holding "
+            log.warn("Expiry digest{}: more than {} expired certificate(s) are still published by entries holding "
                             + "nothing current (looking back {}); this round-up reports the {} most recently expired "
                             + "and leaves out older ones. Raise cert-alert.notifications.digest.scan-limit to report "
                             + "them all, shorten cert-alert.notifications.digest.expired-look-back, or clear what "
                             + "has been finished with out of the directory",
-                    limit, lookBack == null || lookBack.isZero() || lookBack.isNegative()
+                    which, limit, lookBack == null || lookBack.isZero() || lookBack.isNegative()
                             ? "without limit" : lookBack.toDays() + " day(s)", limit);
-        }
-    }
-
-    /** Where the look-back for expired certificates starts; the epoch for none, or one too long to subtract. */
-    private static Instant lookBackFloor(Instant now, Duration lookBack) {
-        if (lookBack == null || lookBack.isNegative() || lookBack.isZero()) {
-            return Instant.EPOCH;
-        }
-        try {
-            Instant floor = now.minus(lookBack);
-            return floor.isBefore(Instant.EPOCH) ? Instant.EPOCH : floor;
-        } catch (java.time.DateTimeException | ArithmeticException e) {
-            return Instant.EPOCH;
         }
     }
 
@@ -903,41 +924,6 @@ public class NotificationService {
     }
 
     /**
-     * The certificates an entry is still relying on, by id.
-     *
-     * <p>Two things have to be true of a certificate before anybody is written to about it,
-     * and they answer different questions.
-     *
-     * <p>{@link DirectoryEntry#standingCertificates()} says what the entry's own state is
-     * based on. It is what the tables show, so a server reading VALID because it publishes
-     * a good certificate does not also generate mail about the one beside it; the page and
-     * the message agree, which they would not if this asked a question of its own.
-     *
-     * <p>{@link Renewals} says whether a certificate has been <em>replaced</em> - the same
-     * subject, published again and still live. That is what stops the round-up going on
-     * about a certificate somebody has already dealt with, which is how a round-up teaches
-     * people to ignore it. Note that it is not "the newest one wins": an entry holding two
-     * certificates for different names holds both because it needs both.
-     *
-     * <p>A person is asked the second question alone. They hold a pair, and the roll-up
-     * passing over an expired half because the other half is current does not mean anybody
-     * renewed it: half a pair lapsed and not replaced is the case most worth telling.
-     */
-    private Set<Long> stillDependedOn(DirectoryEntry entry) {
-        List<CachedCertificate> held = entry.getCertificates();
-        Set<Long> ids = new HashSet<>();
-        for (CachedCertificate certificate : entry instanceof DirectoryUser ? held : entry.standingCertificates()) {
-            if (certificate.getId() == null) {
-                continue;
-            }
-            if (!Renewals.replaced(certificate, held)) {
-                ids.add(certificate.getId());
-            }
-        }
-        return ids;
-    }
-
-    /**
      * Every certificate of the credential this alert is about, by fingerprint.
      *
      * <p>Just the one for a server: its certificate signs and is encrypted to, so it is a
@@ -974,6 +960,15 @@ public class NotificationService {
      * never comes, so "read" never removed it and the table only grew. Those go once they are
      * older than {@code after} and than {@code repeat-after}, so the record that a recipient
      * was told goes only once it would no longer stop them being told again.
+     *
+     * <p>The same holds for one that has been read: reading it does not make it any less the
+     * record that stops the next sweep raising the same alert. With {@code after} set below
+     * {@code repeat-after}, removing it at {@code after} had that sweep tell them again.
+     *
+     * <p>Round-ups are left alone. Each person has one, kept up to date by the round-up
+     * itself, which removes it when everything it named has been dealt with. One unchanged
+     * for longer than {@code after} is still true; removed here, the next run wrote it again
+     * as unread, which is the one thing an unchanged round-up must not do.
      */
     @Transactional
     public int trim() {
@@ -982,13 +977,14 @@ public class NotificationService {
             return 0;
         }
         Instant now = Instant.now(clock);
-        int read = notifications.deleteReadBefore(now.minus(retention.getAfter()));
-        Duration unreadable = retention.getAfter().compareTo(properties.getRepeatAfter()) >= 0
+        Duration kept = retention.getAfter().compareTo(properties.getRepeatAfter()) >= 0
                 ? retention.getAfter()
                 : properties.getRepeatAfter();
+        Instant cutoff = now.minus(kept);
+        int read = notifications.deleteReadBefore(cutoff, NotificationKind.EXPIRY_DIGEST);
         int unread = entityManager.createQuery(
                         "delete from Notification n where n.recipientUserId is null and n.createdAt < :cutoff")
-                .setParameter("cutoff", now.minus(unreadable))
+                .setParameter("cutoff", cutoff)
                 .executeUpdate();
         if (read + unread > 0) {
             log.info("Removed {} read notification(s), and {} addressed to nobody who can sign in", read, unread);
@@ -1016,6 +1012,9 @@ public class NotificationService {
      *     on the page
      * @param outsideAllowedDns directory entries with something to report that nobody was
      *     told about, because they are outside the allowed base DNs
+     * @param deferred messages queued but not sent by this run, and not counted in
+     *     {@code emailsSent}: another replica was sending, so they go with its pass - or the
+     *     run was called inside a transaction, and they go once it commits
      */
     public record DigestResult(
             int certificates,
@@ -1027,11 +1026,12 @@ public class NotificationService {
             List<NotificationMailer.Failure> failures,
             List<NotificationMailer.Rendered> messages,
             int notMailed,
-            int outsideAllowedDns) {
+            int outsideAllowedDns,
+            int deferred) {
 
         /** A run with nothing to do, which is still a run of one kind or the other. */
         static DigestResult nothing(boolean dryRun, boolean emailEnabled, String note) {
-            return new DigestResult(0, 0, 0, dryRun, emailEnabled, note, List.of(), List.of(), 0, 0);
+            return new DigestResult(0, 0, 0, dryRun, emailEnabled, note, List.of(), List.of(), 0, 0, 0);
         }
 
         /**
@@ -1053,7 +1053,7 @@ public class NotificationService {
             return kept.size() == messages.size()
                     ? this
                     : new DigestResult(certificates, peopleTold, emailsSent, dryRun, emailEnabled, note, failures,
-                            List.copyOf(kept), notMailed, outsideAllowedDns);
+                            List.copyOf(kept), notMailed, outsideAllowedDns, deferred);
         }
 
         private static int length(String text) {

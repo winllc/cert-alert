@@ -116,8 +116,10 @@ public class EmailRenderer {
         Context context = context(digest);
         EmailTemplate message = EmailTemplate.forOwner(digest.getOwnerType());
         return new Message(
-                RenderBudget.process(drafting, message.name(Part.HTML), context),
-                message.hasText() ? RenderBudget.process(drafting, message.name(Part.TEXT), context) : null);
+                RenderBudget.process(drafting, message.name(Part.HTML), context, RenderBudget.INTERACTIVE),
+                message.hasText()
+                        ? RenderBudget.process(drafting, message.name(Part.TEXT), context, RenderBudget.INTERACTIVE)
+                        : null);
     }
 
     /**
@@ -147,7 +149,8 @@ public class EmailRenderer {
                 }
                 for (ExpiryDigest sample : DigestPreviews.samples(type, now)) {
                     try {
-                        RenderBudget.process(drafting, message.name(part), context(sample), Writer.nullWriter());
+                        RenderBudget.process(
+                                drafting, message.name(part), context(sample), Writer.nullWriter(), RenderBudget.INTERACTIVE);
                     } catch (RuntimeException e) {
                         problems.add("Rendering " + message.name(part) + " against the sample "
                                 + (sample.getRecipientName() == null ? "without a name" : "with a name")
@@ -235,6 +238,10 @@ public class EmailRenderer {
             if (named == null) {
                 return null;
             }
+            // The generation before the text, not after: an edit landing between the two then
+            // costs one needless reload, where the other way round it cached the old text under
+            // the new generation, to be served until the next edit.
+            long loaded = generation == null ? 0 : generation.getAsLong();
             String text = content.apply(named);
             if (text == null) {
                 return null;
@@ -246,7 +253,7 @@ public class EmailRenderer {
             }
             ICacheEntryValidity validity = generation == null
                     ? NonCacheableCacheEntryValidity.INSTANCE
-                    : new Generation(generation, generation.getAsLong());
+                    : new Generation(generation, loaded);
             return new TemplateResolution(
                     new Source(template, text),
                     true,

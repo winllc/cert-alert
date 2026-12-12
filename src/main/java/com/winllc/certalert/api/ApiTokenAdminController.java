@@ -2,6 +2,7 @@ package com.winllc.certalert.api;
 
 import com.winllc.certalert.audit.AuditContext;
 import com.winllc.certalert.security.SignedInDirectoryUser;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -32,12 +33,19 @@ public class ApiTokenAdminController {
     public static final String PATH = "/api/v1/admin/api-tokens";
 
     private final ApiTokens tokens;
+    private final Clock clock;
 
-    public ApiTokenAdminController(ApiTokens tokens) {
+    public ApiTokenAdminController(ApiTokens tokens, Clock clock) {
         this.tokens = tokens;
+        this.clock = clock;
     }
 
-    /** A token as the page lists it: never its hash, never the token. */
+    /**
+     * A token as the page lists it: never its hash, never the token.
+     *
+     * @param state what a use of it would meet now - active, expired, out-ranked or revoked
+     *     ({@link ApiTokens#stateOf}) - so a token authentication refuses is not listed as active
+     */
     public record TokenRow(
             Long id,
             String name,
@@ -52,9 +60,7 @@ public class ApiTokenAdminController {
             String revokedBy,
             String state) {
 
-        static TokenRow of(ApiToken token) {
-            Instant now = Instant.now();
-            String state = token.isRevoked() ? "revoked" : token.isExpired(now) ? "expired" : "active";
+        static TokenRow of(ApiToken token, String state) {
             return new TokenRow(token.getId(), token.getName(), token.getPrefix(),
                     token.getScopes().stream().map(ApiScope::id).toList(), token.getCreatedBy(), token.getCreatedAt(),
                     token.getExpiresAt(), token.getLastUsedAt(), token.getLastUsedFrom(), token.getRevokedAt(),
@@ -77,7 +83,7 @@ public class ApiTokenAdminController {
     @GetMapping(PATH)
     public List<TokenRow> list(Authentication authentication) {
         requireReader(authentication);
-        return tokens.list().stream().map(TokenRow::of).toList();
+        return tokens.list().stream().map(this::row).toList();
     }
 
     @GetMapping(PATH + "/scopes")
@@ -95,13 +101,18 @@ public class ApiTokenAdminController {
         ApiTokens.Created created = tokens.create(request.name(), scopes, request.expiresAt(), authentication);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
-                .body(new CreatedToken(TokenRow.of(created.token()), created.secret()));
+                .body(new CreatedToken(row(created.token()), created.secret()));
     }
 
     @DeleteMapping(PATH + "/{id}")
     public TokenRow revoke(@PathVariable Long id, Authentication authentication) {
         requireAdministrator(authentication);
-        return TokenRow.of(tokens.revoke(id, AuditContext.actorOf(authentication).id()));
+        return row(tokens.revoke(id, AuditContext.actorOf(authentication).id()));
+    }
+
+    /** As of the application's clock, the one authentication reads. */
+    private TokenRow row(ApiToken token) {
+        return TokenRow.of(token, tokens.stateOf(token, Instant.now(clock)));
     }
 
     private static void requireAdministrator(Authentication authentication) {

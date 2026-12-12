@@ -17,7 +17,7 @@
         $status.html('<span class="text-secondary">Testing… this takes a few seconds.</span>');
 
         $.ajax({
-            url: '/api/v1/servers/' + id + '/pqc-test' + (port ? '?port=' + port : ''),
+            url: CertAlert.url('/api/v1/servers/') + id + '/pqc-test' + (port ? '?port=' + port : ''),
             method: 'POST'
         }).done(function (result) {
             $status.text('Done: ' + (result.summary || result.outcomeLabel) + '. Reloading…');

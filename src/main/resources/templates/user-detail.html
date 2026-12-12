@@ -161,7 +161,7 @@
     </main>
 </div>
 
-<div th:replace="~{fragments/layout :: scripts}"></div>
+<div th:replace="~{fragments/layout :: scripts(dataTables=true)}"></div>
 <script th:src="@{/js/user-addresses.js}"></script>
 <script th:src="@{/js/audit-table.js}"></script>
 <div th:replace="~{fragments/layout :: classificationBanner('bottom')}"></div>

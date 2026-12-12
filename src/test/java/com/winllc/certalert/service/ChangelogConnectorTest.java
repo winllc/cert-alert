@@ -3,6 +3,8 @@ package com.winllc.certalert.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.winllc.certalert.domain.AuditAction;
+import com.winllc.certalert.domain.AuditEvent;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.ChangelogCursor;
 import com.winllc.certalert.domain.DirectoryUser;
@@ -61,6 +63,9 @@ class ChangelogConnectorTest {
 
     @Autowired
     private ChangelogCursorRepository cursorRepository;
+
+    @Autowired
+    private com.winllc.certalert.repository.AuditEventRepository auditEvents;
 
     @BeforeAll
     static void startDirectory() {
@@ -239,6 +244,83 @@ class ChangelogConnectorTest {
         // cases, so a sweep picks up whatever the other ones left behind.
         assertThat(userRepository.findByDn(dn)).isEmpty();
         assertThat(userRepository.findByDn(newDn)).isPresent();
+    }
+
+    /**
+     * SYNC-1: a DN read back as a String is parsed as a JNDI composite name, where "/" splits
+     * it. Every change to such an entry read nothing, and the entry was deleted from the cache
+     * - with its certificates and hand-entered contacts.
+     */
+    @Test
+    void anEntryWhoseNameHasASlashSurvivesAChange() {
+        String unit = "ou=R&D/Eng," + EmbeddedDirectory.PEOPLE_DN;
+        directory.add(new com.unboundid.ldap.sdk.Entry(unit,
+                new com.unboundid.ldap.sdk.Attribute("objectClass", "top", "organizationalUnit"),
+                new com.unboundid.ldap.sdk.Attribute("ou", "R&D/Eng")));
+        String person = directory.addUserUnder(unit, "slashed", "Slash Person", "slash.person@example.gov",
+                TestCertificates.expiringIn("slashed", Duration.ofDays(200)));
+        String server = directory.addServer("HTTP/web01", "https://web01.example.gov",
+                new String[] {"alice@example.gov"}, TestCertificates.expiringIn("web01", Duration.ofDays(200)));
+
+        connector.pollOnce();
+        Long personId = userRepository.findByDn(person).orElseThrow().getId();
+        Long serverId = serverRepository.findByDn(server).orElseThrow().getId();
+
+        directory.modify(person, "displayName", "Slash Person Renamed");
+        directory.modify(server, "description", "changed");
+        connector.pollOnce();
+
+        assertThat(userRepository.findByDn(person)).as("the person with a / in its name").isPresent()
+                .get().satisfies(user -> {
+                    assertThat(user.getId()).as("the same row, not deleted and re-added").isEqualTo(personId);
+                    assertThat(user.getDisplayName()).isEqualTo("Slash Person Renamed");
+                });
+        assertThat(serverRepository.findByDn(server)).as("the server with a / in its name").isPresent()
+                .get().satisfies(row -> assertThat(row.getId()).isEqualTo(serverId));
+        assertThat(removalsOf(person)).isEmpty();
+        assertThat(removalsOf(server)).isEmpty();
+    }
+
+    /** SYNC-9: the new name of a modrdn is found when the old RDN has an escaped comma. */
+    @Test
+    void aRenameOfANameWithAnEscapedCommaIsFollowed() {
+        String dn = directory.addUser("smith\\, john", "John Smith", "john.smith@example.gov");
+        connector.pollOnce();
+        assertThat(userRepository.findByDn(dn)).isPresent();
+
+        directory.rename(dn, "uid=smith\\, jane");
+        connector.pollOnce();
+
+        assertThat(userRepository.findByDn(dn)).isEmpty();
+        assertThat(userRepository.findByDn("uid=smith\\, jane," + EmbeddedDirectory.PEOPLE_DN))
+                .as("the entry under its new name").isPresent();
+    }
+
+    /** SYNC-7: a deletion the changelog makes leaves a record, one per row, by the changelog. */
+    @Test
+    void aDeletionOrRenameIsRecordedForEachRowThatGoes() {
+        String leaver = directory.addUser("recordedleaver", "Recorded Leaver", "recorded.leaver@example.gov");
+        String mover = directory.addUser("recordedmover", "Recorded Mover", "recorded.mover@example.gov");
+        connector.pollOnce();
+
+        directory.delete(leaver);
+        directory.rename(mover, "uid=recordedmoved");
+        connector.pollOnce();
+
+        assertThat(removalsOf(leaver)).singleElement().satisfies(event -> {
+            assertThat(event.getActor()).isEqualTo(AuditActors.CHANGELOG);
+            assertThat(event.getSubjectName()).isEqualTo("Recorded Leaver");
+            assertThat(event.getSummary()).contains("deleted");
+        });
+        assertThat(removalsOf(mover)).singleElement().satisfies(event ->
+                assertThat(event.getSummary()).contains("renamed to uid=recordedmoved"));
+    }
+
+    private List<AuditEvent> removalsOf(String dn) {
+        return auditEvents.findAll().stream()
+                .filter(event -> event.getAction() == AuditAction.ENTRY_REMOVED)
+                .filter(event -> dn.equalsIgnoreCase(event.getSubjectDn()))
+                .toList();
     }
 
     @Test

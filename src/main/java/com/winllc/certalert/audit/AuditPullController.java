@@ -13,9 +13,17 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>Newline-delimited JSON by default - one stored line per event, ascending seq, exactly
  * as the chain holds it - or, with {@code Accept: application/json},
- * {@code {"events":[...],"next":<seq>}}, where {@code next} is the {@code after} to ask with
- * next time. Authenticated by an audit API token ({@link AuditApiSecurityConfig}). Not itself
- * audited: the token's last use is recorded instead.
+ * {@code {"events":[...],"next":<seq>,"prunedThrough":<seq>}}, where {@code next} is the
+ * {@code after} to ask with next time. NDJSON carries the two numbers in the
+ * {@code X-Audit-Next} and {@code X-Audit-Pruned-Through} headers. Authenticated by an audit API
+ * token ({@link AuditApiSecurityConfig}). Not itself audited: the token's last use is recorded
+ * instead.
+ *
+ * <p>Retention waits for the forwarding outputs, not for readers of this API, so a reader that
+ * falls behind can find the events it was due deleted. Seq has no gaps, so a first event
+ * numbered above {@code after + 1} shows that already; {@code prunedThrough}, the last seq
+ * retention has deleted, says it outright: where it is above {@code after}, the events up to it
+ * that were not returned are gone.
  */
 @RestController
 public class AuditPullController {
@@ -39,6 +47,8 @@ public class AuditPullController {
         int bounded = Math.clamp(limit, 1, MAX_LIMIT);
         List<StoredEvent> events = store.after(Math.max(0, after), bounded);
         long next = events.isEmpty() ? Math.max(0, after) : events.getLast().seq();
+        // Read after the events: a prune that made a gap in them has moved this past it already.
+        long prunedThrough = store.chainState().prunedThroughSeq();
         boolean json = accept != null && accept.contains("application/json") && !accept.contains("ndjson");
         if (json) {
             StringBuilder body = new StringBuilder("{\"events\":[");
@@ -48,7 +58,9 @@ public class AuditPullController {
                 }
                 body.append(events.get(i).line());
             }
-            body.append("],\"next\":").append(next).append('}');
+            body.append("],\"next\":").append(next)
+                    .append(",\"prunedThrough\":").append(prunedThrough)
+                    .append('}');
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body.toString());
         }
         StringBuilder body = new StringBuilder();
@@ -58,6 +70,7 @@ public class AuditPullController {
         return ResponseEntity.ok()
                 .contentType(NDJSON)
                 .header("X-Audit-Next", Long.toString(next))
+                .header("X-Audit-Pruned-Through", Long.toString(prunedThrough))
                 .body(body.toString());
     }
 }

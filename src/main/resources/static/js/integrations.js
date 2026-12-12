@@ -8,8 +8,8 @@
 (function (window, $) {
     'use strict';
 
-    var TOKENS = '/api/v1/admin/api-tokens';
-    var WEBHOOKS = '/api/v1/admin/webhooks';
+    var TOKENS = CertAlert.url('/api/v1/admin/api-tokens');
+    var WEBHOOKS = CertAlert.url('/api/v1/admin/webhooks');
     var readOnly = !document.getElementById('api-token-form');
 
     function esc(value) {
@@ -33,17 +33,6 @@
         }
     }
 
-    function copy(input, button) {
-        var field = document.getElementById(input);
-        field.select();
-        if (navigator.clipboard) {
-            navigator.clipboard.writeText(field.value);
-        } else {
-            document.execCommand('copy');
-        }
-        $(button).text('Copied');
-    }
-
     // --- API tokens -------------------------------------------------------------------
 
     function loadScopes() {
@@ -61,7 +50,10 @@
     function loadTokens() {
         $.getJSON(TOKENS).done(function (tokens) {
             $('#api-tokens tbody').html(tokens.length ? tokens.map(function (token) {
-                var badge = {active: 'bg-green-lt', expired: 'bg-yellow-lt', revoked: 'bg-secondary-lt'}[token.state];
+                // Out-ranked: its creator's roles no longer allow any of its scopes, which it
+                // never gets back - refused like an expired one.
+                var badge = {active: 'bg-green-lt', expired: 'bg-yellow-lt', 'out-ranked': 'bg-orange-lt',
+                    revoked: 'bg-secondary-lt'}[token.state] || 'bg-secondary-lt';
                 var revoke = token.state !== 'active' || readOnly ? ''
                     : '<button type="button" class="btn btn-sm btn-outline-danger api-token-revoke" data-id="'
                         + esc(token.id) + '" aria-label="Revoke token ' + esc(token.name) + '">Revoke</button>';
@@ -106,12 +98,17 @@
                     actions += ' <button type="button" class="btn btn-sm webhook-test" data-id="' + esc(endpoint.id) + '">Send a test</button>'
                         + ' <button type="button" class="btn btn-sm webhook-toggle" data-id="' + esc(endpoint.id) + '">'
                         + (endpoint.enabled ? 'Disable' : 'Enable') + '</button>'
+                        + (endpoint.urlReadable ? '' : ' <button type="button" class="btn btn-sm webhook-reenter" data-id="'
+                            + esc(endpoint.id) + '">Enter the URL again</button>')
                         + ' <button type="button" class="btn btn-sm webhook-rotate" data-id="' + esc(endpoint.id) + '">New secret</button>'
                         + ' <button type="button" class="btn btn-sm btn-outline-danger webhook-delete" data-id="' + esc(endpoint.id)
                         + '" aria-label="Delete webhook ' + esc(endpoint.name) + '">Delete</button>';
                 }
                 return '<tr data-endpoint="' + esc(JSON.stringify(endpoint)) + '"><td>' + esc(endpoint.name) + '</td>'
-                    + '<td class="mono small text-break">' + esc(endpoint.url) + '</td>'
+                    + (endpoint.urlReadable
+                        ? '<td class="mono small text-break">' + esc(endpoint.url) + '</td>'
+                        // Encrypted with a key that has since been changed or taken away.
+                        : '<td class="small text-danger">Cannot be decrypted with the current key: enter the URL again</td>')
                     + '<td>' + esc(endpoint.format) + '</td>'
                     + '<td>' + endpoint.events.map(function (e) {
                         return '<span class="badge bg-blue-lt me-1 mono">' + esc(e) + '</span>';
@@ -127,10 +124,17 @@
         });
     }
 
+    var deliveriesRequest = null;
+
     function loadDeliveries(id, name) {
         $('#webhook-deliveries-title').text('Deliveries to ' + name);
         $('#webhook-deliveries-card').removeClass('d-none');
-        $.getJSON(WEBHOOKS + '/' + encodeURIComponent(id) + '/deliveries').done(function (rows) {
+        // The webhook last asked about: an answer about another arrived too late (FE-5).
+        var request = deliveriesRequest = $.getJSON(WEBHOOKS + '/' + encodeURIComponent(id) + '/deliveries');
+        request.done(function (rows) {
+            if (request !== deliveriesRequest) {
+                return;
+            }
             $('#webhook-deliveries tbody').html(rows.length ? rows.map(function (row) {
                 var badge = {DELIVERED: 'bg-green-lt', PENDING: 'bg-yellow-lt', SENDING: 'bg-blue-lt', FAILED: 'bg-red-lt'}[row.state];
                 return '<tr><td>' + when(row.createdAt) + '</td><td class="mono">' + esc(row.eventType) + '</td>'
@@ -156,17 +160,24 @@
             event.preventDefault();
             $('#api-token-message').text('');
             var expires = $('#api-token-expires').val();
-            $.ajax({
-                url: TOKENS,
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({
-                    name: $('#api-token-name').val(),
-                    scopes: checked('#api-token-scopes'),
-                    // The end of the day chosen, in UTC.
-                    expiresAt: expires ? expires + 'T23:59:59Z' : null
-                })
-            }).done(function (created) {
+            // One per press, however quickly it is pressed again (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: TOKENS,
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({
+                        name: $('#api-token-name').val(),
+                        scopes: checked('#api-token-scopes'),
+                        // The end of the day chosen, in UTC.
+                        expiresAt: expires ? expires + 'T23:59:59Z' : null
+                    })
+                });
+            });
+            if (!sent) {
+                return;
+            }
+            sent.done(function (created) {
                 $('#api-token-secret').val(created.secret);
                 $('#api-token-created').removeClass('d-none');
                 $('#api-token-copy').text('Copy');
@@ -178,7 +189,7 @@
             });
         });
         $('#api-token-copy').on('click', function () {
-            copy('api-token-secret', this);
+            CertAlert.copyField(document.getElementById('api-token-secret'), this);
         });
         $('#api-tokens').on('click', '.api-token-revoke', function () {
             if (!window.confirm('Revoke this token? Anything using it stops working at once.')) {
@@ -194,17 +205,24 @@
         $('#webhook-form').on('submit', function (event) {
             event.preventDefault();
             $('#webhook-message').text('');
-            $.ajax({
-                url: WEBHOOKS,
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({
-                    name: $('#webhook-name').val(),
-                    url: $('#webhook-url').val(),
-                    format: $('#webhook-format').val(),
-                    events: checked('#webhook-events')
-                })
-            }).done(function (created) {
+            // One per press, however quickly it is pressed again (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: WEBHOOKS,
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({
+                        name: $('#webhook-name').val(),
+                        url: $('#webhook-url').val(),
+                        format: $('#webhook-format').val(),
+                        events: checked('#webhook-events')
+                    })
+                });
+            });
+            if (!sent) {
+                return;
+            }
+            sent.done(function (created) {
                 $('#webhook-secret').val(created.secret);
                 $('#webhook-created').removeClass('d-none');
                 $('#webhook-copy').text('Copy');
@@ -216,7 +234,7 @@
             });
         });
         $('#webhook-copy').on('click', function () {
-            copy('webhook-secret', this);
+            CertAlert.copyField(document.getElementById('webhook-secret'), this);
         });
         $('#webhooks').on('click', '.webhook-log', function () {
             loadDeliveries(this.getAttribute('data-id'), this.getAttribute('data-name'));
@@ -238,6 +256,23 @@
                 data: JSON.stringify({
                     name: endpoint.name, url: endpoint.url, format: endpoint.format,
                     events: endpoint.events, enabled: !endpoint.enabled
+                })
+            }).done(loadWebhooks).fail(function (xhr) {
+                say('#webhook-message', xhr);
+            });
+        }).on('click', '.webhook-reenter', function () {
+            var endpoint = JSON.parse($(this).closest('tr').attr('data-endpoint'));
+            var url = window.prompt('The URL for ' + endpoint.name + ', as the receiver gave it:');
+            if (!url) {
+                return;
+            }
+            $.ajax({
+                url: WEBHOOKS + '/' + encodeURIComponent(endpoint.id),
+                method: 'PUT',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    name: endpoint.name, url: url, format: endpoint.format,
+                    events: endpoint.events, enabled: endpoint.enabled
                 })
             }).done(loadWebhooks).fail(function (xhr) {
                 say('#webhook-message', xhr);

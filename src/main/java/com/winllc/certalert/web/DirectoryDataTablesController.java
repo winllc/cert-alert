@@ -54,6 +54,7 @@ public class DirectoryDataTablesController {
     private final Licensing licensing;
     private final ApiProperties apiProperties;
     private final Clock clock;
+    private final DataTablesDraws draws;
 
     public DirectoryDataTablesController(
             DirectoryUserRepository userRepository,
@@ -61,16 +62,20 @@ public class DirectoryDataTablesController {
             ServerContactRepository contactRepository,
             Licensing licensing,
             ApiProperties apiProperties,
-            Clock clock) {
+            Clock clock,
+            DataTablesDraws draws) {
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
         this.contactRepository = contactRepository;
         this.licensing = licensing;
         this.apiProperties = apiProperties;
         this.clock = clock;
+        this.draws = draws;
     }
 
     @PostMapping("/users")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, timeoutString = "${cert-alert.api.table-query-timeout-seconds:30}")
     public DataTablesOutput<DirectoryUserRow> users(
             @Valid @RequestBody DataTablesInput input,
             @RequestParam(required = false) List<CertificateStatus> certificateStatus,
@@ -93,10 +98,12 @@ public class DirectoryDataTablesController {
         filter = filter.and(DirectorySpecifications.namedAsPointOfContactBy(poc));
         filter = filter.and(riskFilter(risk));
         filter = filter.and(DirectorySpecifications.inProject(projectFilter(projectId), "members"));
-        return DataTablesRequests.checked(userRepository.findAll(input, filter, null, DirectoryUserRow::from));
+        return draws.draw("users", userRepository, userRepository::count, input, filter, DirectoryUserRow::from);
     }
 
     @PostMapping("/servers")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, timeoutString = "${cert-alert.api.table-query-timeout-seconds:30}")
     public DataTablesOutput<DirectoryServerRow> servers(
             @Valid @RequestBody DataTablesInput input,
             @RequestParam(required = false) List<CertificateStatus> certificateStatus,
@@ -121,7 +128,7 @@ public class DirectoryDataTablesController {
         filter = filter.and(DirectorySpecifications.inProject(projectFilter(projectId), "servers"));
 
         return withContactCounts(
-                DataTablesRequests.checked(serverRepository.findAll(input, filter, null, DirectoryServerRow::from)));
+                draws.draw("servers", serverRepository, serverRepository::count, input, filter, DirectoryServerRow::from));
     }
 
     /**
@@ -201,9 +208,11 @@ public class DirectoryDataTablesController {
     }
 
     private <T extends DirectoryEntry> Specification<T> latestExpiryFilter(LocalDate from, LocalDate to) {
+        LocalDate first = com.winllc.certalert.inventory.FilterBounds.date(from);
+        LocalDate last = com.winllc.certalert.inventory.FilterBounds.date(to);
         return DirectorySpecifications.latestExpiryBetween(
-                from == null ? null : from.atStartOfDay(ZoneOffset.UTC).toInstant(),
-                to == null ? null : to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
+                first == null ? null : first.atStartOfDay(ZoneOffset.UTC).toInstant(),
+                last == null ? null : last.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
     }
 
     private <T extends DirectoryEntry> Specification<T> certificateFilter(
@@ -224,7 +233,8 @@ public class DirectoryDataTablesController {
             parts.add(DirectorySpecifications.withoutExpired());
         }
         if (expiringWithinDays != null && expiringWithinDays > 0) {
-            parts.add(DirectorySpecifications.expiringWithinDays(expiringWithinDays, Instant.now(clock)));
+            parts.add(DirectorySpecifications.expiringWithinDays(
+                    com.winllc.certalert.inventory.FilterBounds.days(expiringWithinDays), Instant.now(clock)));
         }
         if (hasCertificates != null) {
             parts.add(DirectorySpecifications.hasCertificates(hasCertificates));

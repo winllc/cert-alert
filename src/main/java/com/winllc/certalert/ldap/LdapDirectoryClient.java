@@ -7,6 +7,7 @@ import javax.naming.directory.DirContext;
 import javax.naming.directory.SearchControls;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ldap.control.PagedResultsCookie;
 import org.springframework.ldap.control.PagedResultsDirContextProcessor;
 import org.springframework.ldap.core.ContextMapper;
 import org.springframework.ldap.core.ContextSource;
@@ -119,20 +120,69 @@ public class LdapDirectoryClient {
         try {
             LdapTemplate operations = template(single);
             PagedResultsDirContextProcessor processor = new PagedResultsDirContextProcessor(properties.getPageSize());
+            // The first entry of each page, kept to tell a search that moves on from one that
+            // is being handed the same page again.
+            String[] firstOfPage = new String[1];
+            ContextMapper<Void> recording = ctx -> {
+                if (firstOfPage[0] == null) {
+                    firstOfPage[0] = ((DirContextOperations) ctx).getNameInNamespace();
+                }
+                return mapper.mapFromContext(ctx);
+            };
             int total = 0;
             int page = 0;
+            PagedResultsCookie cookie = null;
+            String firstOfLastPage = null;
             do {
+                firstOfPage[0] = null;
                 // The returned list holds one null per entry; the consumer already has the
                 // data, so nothing accumulates here beyond the page's own row count.
-                total += operations.search(base, filter, controls, mapper, processor).size();
+                total += operations.search(base, filter, controls, recording, processor).size();
                 if (++page % 20 == 0) {
                     log.info("Directory search in progress: {} entries read from '{}'", total, base);
                 }
+                if (processor.hasMore()) {
+                    cookie = nextCookie(processor, cookie, base);
+                    if (firstOfPage[0] != null && firstOfPage[0].equals(firstOfLastPage)) {
+                        throw new DirectoryReadException("The directory answered a paged search of '" + base
+                                + "' with the same page twice, so the search would read it for ever", null);
+                    }
+                }
+                firstOfLastPage = firstOfPage[0];
             } while (processor.hasMore());
             return total;
         } finally {
             single.destroy();
         }
+    }
+
+    /**
+     * The cookie the next page will be asked for with, after checking that the directory sent
+     * one.
+     *
+     * <p>The processor only learns that a search is finished from a response control with an
+     * empty cookie. Where no response control comes back at all - some proxies and virtual
+     * directories strip it - it still says there is more, and the next request goes out with
+     * the cookie it already had, or with none, which starts the search again from the first
+     * page. The sweep would read the same entries for ever, so it fails instead, and the
+     * directory's operator can turn {@code paged} off or fix the proxy.
+     *
+     * <p>An unchanged cookie is not a fault in itself: 389 Directory Server, for one, keeps a
+     * search's position on the connection and hands back the same cookie for every page. A
+     * server that is really stuck shows it by sending the same page again, which
+     * {@link #searchPaged} checks.
+     */
+    private static PagedResultsCookie nextCookie(
+            PagedResultsDirContextProcessor processor, PagedResultsCookie previous, String base) {
+        // The processor replaces its cookie object only when a response control arrives, so
+        // the same object as last time means this page came back without one.
+        PagedResultsCookie current = processor.getCookie();
+        byte[] value = current == null || current == previous ? null : current.getCookie();
+        if (value == null || value.length == 0) {
+            throw new DirectoryReadException("The directory answered a paged search of '" + base
+                    + "' without a paged results response control, so the search cannot move past this page", null);
+        }
+        return current;
     }
 
     /**

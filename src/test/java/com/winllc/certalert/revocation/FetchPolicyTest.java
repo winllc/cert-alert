@@ -51,6 +51,35 @@ class FetchPolicyTest {
                 .hasMessageContaining("loopback");
     }
 
+    /**
+     * Private networks are refused when somebody has said so (OUT-5), unless named - and by
+     * default not, because an internal authority's responder is often on one.
+     */
+    @Test
+    void privateNetworksAreRefusedWhereThatIsConfigured() {
+        FetchPolicy blocking = FetchPolicy.of(List.of(), true);
+
+        assertRefused(blocking, "http://10.1.2.3/ca.crl");
+        assertRefused(blocking, "http://172.16.0.9/ca.crl");
+        assertRefused(blocking, "http://192.168.1.1:8080/ocsp");
+        assertRefused(blocking, "http://100.64.0.1/ca.crl");
+        assertRefused(blocking, "http://[fd12:3456::1]/ca.crl");
+        // The same address carried in NAT64's prefix.
+        assertRefused(blocking, "http://[64:ff9b::a01:203]/ca.crl");
+        assertThatThrownBy(() -> blocking.check(URI.create("http://10.1.2.3/ca.crl")))
+                .hasMessageContaining("private address");
+        // A public address is not affected.
+        assertAllowed(blocking, "http://8.8.8.8/ca.crl");
+
+        // Named, or configured here, it is somebody's decision.
+        assertAllowed(FetchPolicy.of(List.of("10.20.0.0/16"), true), "http://10.20.1.2/ca.crl");
+        assertAllowed(FetchPolicy.of(List.of(), true, "http://10.30.0.5/ocsp"), "http://10.30.0.5/ocsp");
+
+        // And off, the default, as before.
+        assertAllowed(open, "http://10.1.2.3/ca.crl");
+        assertAllowed(open, "http://192.168.1.1/ocsp");
+    }
+
     @Test
     void anIpv4RangeAllowsNoIpv6Address() {
         FetchPolicy policy = FetchPolicy.of(List.of("10.0.0.0/8", "127.0.0.0/8"));

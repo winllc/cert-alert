@@ -42,11 +42,32 @@ if grep -nE "^#?[[:space:]]*[A-Z][A-Z0-9_]*=([\"']).*\1[[:space:]]*\$" "$BUNDLE/
     fail "env.template quotes the values above; podman-compose 1.0.x would pass the quotes on"
 fi
 
+# One PostgreSQL image, pinned by digest: deploy/postgres/Dockerfile names it (Dependabot keeps
+# it current), release-bundle.sh ships it, and everything else that runs PostgreSQL for this
+# product names the same tag and digest - so a bump in one place cannot leave the others behind.
+echo "one PostgreSQL image"
+POSTGRES_PIN=$(awk '$1 == "FROM" { print $2; exit }' "$REPO_ROOT/deploy/postgres/Dockerfile")
+[[ "$POSTGRES_PIN" =~ ^docker\.io/library/postgres:([^@]+)@(sha256:[0-9a-f]{64})$ ]] \
+    || fail "deploy/postgres/Dockerfile does not pin docker.io/library/postgres:<tag>@sha256:<digest>: $POSTGRES_PIN"
+pg_tag=${BASH_REMATCH[1]}
+pg_digest=${BASH_REMATCH[2]}
+values="$REPO_ROOT/deploy/helm/cert-alert/values.yaml"
+for want in "tag: $pg_tag" "digest: $pg_digest"; do
+    grep -A4 '^    image:$' "$values" | grep -qxF "      $want" \
+        || fail "the chart's database.embedded.image does not have $want (deploy/postgres/Dockerfile)"
+done
+grep -qF "\"defaultTag\" \"$pg_tag\"" "$REPO_ROOT/deploy/helm/cert-alert/templates/_helpers.tpl" \
+    || fail "the chart's _helpers.tpl does not default to $pg_tag (deploy/postgres/Dockerfile)"
+for f in docker-compose.yml .github/workflows/ci.yml; do
+    grep -qF "image: $POSTGRES_PIN" "$REPO_ROOT/$f" \
+        || fail "$f does not run $POSTGRES_PIN (deploy/postgres/Dockerfile)"
+done
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/check-release-bundle.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 # As release-bundle.sh stages it, with stand-in image names.
 sed -e 's|@CERT_ALERT_IMAGE@|ghcr.io/winllc/cert-alert:0.0.0-check|' \
-    -e 's|@POSTGRES_IMAGE@|docker.io/library/postgres:17.11-alpine|' \
+    -e "s|@POSTGRES_IMAGE@|${POSTGRES_PIN%@*}|" \
     "$BUNDLE/docker-compose.yml" > "$WORK/docker-compose.yml"
 cp "$BUNDLE/docker-compose.no-ports.yml" "$WORK/"
 mkdir -p "$WORK/tls" "$WORK/email-templates"
@@ -146,5 +167,17 @@ for tool in docker "${PODMAN_COMPOSE[@]/#/podman:}"; do
     sed -i -e 's/^CERT_ALERT_BIND_ADDRESS=.*/CERT_ALERT_BIND_ADDRESS=127.0.0.1/' \
         -e 's/^# CERT_ALERT_PORT=.*/CERT_ALERT_PORT=9443/' "$WORK/.env"
     check "$tool" "127.0.0.1:9443"
+    if [ "$tool" = docker ]; then
+        # A memory limit for the heap to be sized from, and longer to stop than Spring's
+        # 30-second graceful shutdown.
+        (cd "$WORK" && docker compose config --format json) | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["services"]["cert-alert"]
+assert s.get("mem_limit") in (2147483648, "2147483648", "2g"), "mem_limit %r" % s.get("mem_limit")
+assert s.get("stop_grace_period") == "45s", "stop_grace_period %r" % s.get("stop_grace_period")
+assert s["healthcheck"]["start_period"] == "10m0s", "start_period %r" % s["healthcheck"]["start_period"]
+' || fail "docker: the cert-alert service lacks its memory limit, stop grace period or start period"
+        echo "  docker: mem_limit 2g, stop_grace_period 45s, start_period 600s"
+    fi
 done
 echo "ok"

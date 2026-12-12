@@ -71,10 +71,11 @@ public class ChangelogCursorStore {
         });
     }
 
+    /** Records a gap or a reset recovered from, and the position to follow on from. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordGap(Long cursorId, long firstAvailable) {
+    public void recordGap(Long cursorId, long position) {
         repository.findById(cursorId).ifPresent(cursor -> {
-            cursor.recordGap(firstAvailable);
+            cursor.recordGap(position);
             repository.save(cursor);
         });
     }

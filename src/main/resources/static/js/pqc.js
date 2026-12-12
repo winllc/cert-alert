@@ -81,6 +81,11 @@
         if ($table.length === 0) {
             return null;
         }
+        // Every column says how it is shown, so nothing reaches a cell as markup (FE-2).
+        function escaped(value, type) {
+            return type === 'display' ? escapeHtml(value) : value;
+        }
+
         var table = $table.DataTable({
             serverSide: true,
             processing: true,
@@ -94,7 +99,7 @@
                     if (type !== 'display') {
                         return value;
                     }
-                    var href = row.holderType === 'server' ? '/servers/' + row.holderId : '/users/' + row.holderId;
+                    var href = row.holderType === 'server' ? CertAlert.url('/servers/') + row.holderId : CertAlert.url('/users/') + row.holderId;
                     return row.holderId ? '<a href="' + href + '">' + escapeHtml(value) + '</a>' : escapeHtml(value);
                 }},
                 {data: 'subjectDn', name: 'subjectDn', searchable: true, defaultContent: '', render: function (value, type) {
@@ -105,9 +110,9 @@
                         ? '<span class="' + escapeHtml(row.readinessStyle) + '">' + escapeHtml(row.readinessLabel) + '</span>'
                         : value;
                 }},
-                {data: 'pqcKey', name: 'pqcKey', searchable: true, defaultContent: '', className: 'mono small'},
-                {data: 'pqcSignature', name: 'pqcSignature', searchable: true, defaultContent: '', className: 'mono small'},
-                {data: 'pqcMigrateBy', name: 'pqcMigrateBy', searchable: false, defaultContent: '', className: 'text-nowrap'},
+                {data: 'pqcKey', name: 'pqcKey', searchable: true, defaultContent: '', className: 'mono small', render: escaped},
+                {data: 'pqcSignature', name: 'pqcSignature', searchable: true, defaultContent: '', className: 'mono small', render: escaped},
+                {data: 'pqcMigrateBy', name: 'pqcMigrateBy', searchable: false, defaultContent: '', className: 'text-nowrap', render: escaped},
                 {data: 'notAfter', name: 'notAfter', searchable: false, defaultContent: '', className: 'text-nowrap', render: function (value, type) {
                     return type === 'display' && value ? escapeHtml(String(value).substring(0, 10)) : value;
                 }},
@@ -116,7 +121,7 @@
                 }}
             ],
             ajax: {
-                url: '/api/v1/datatables/pqc/certificates?' + query(readFilters()),
+                url: CertAlert.url('/api/v1/datatables/pqc/certificates?') + query(readFilters()),
                 type: 'POST',
                 headers: csrfHeaders(),
                 contentType: 'application/json',
@@ -156,7 +161,7 @@
             });
         });
         if (table) {
-            table.ajax.url('/api/v1/datatables/pqc/certificates?' + query(filters)).load();
+            table.ajax.url(CertAlert.url('/api/v1/datatables/pqc/certificates?') + query(filters)).load();
         }
     }
 
@@ -178,7 +183,7 @@
             // has been classified so far.
             var giveUpAt = Date.now() + (window.CertAlert.JOB_WAIT || 2 * 60 * 60 * 1000);
             (function ask(delay) {
-                $.getJSON(run.statusUrl).done(function (state) {
+                $.getJSON(CertAlert.url(run.statusUrl)).done(function (state) {
                     if (!state.finished && Date.now() < giveUpAt) {
                         window.setTimeout(function () { ask(Math.min(delay * 1.5, 5000)); }, delay);
                         return;
@@ -214,7 +219,7 @@
             }
             $status.text('Saving…');
             $.ajax({
-                url: '/api/v1/admin/pqc/policy',
+                url: CertAlert.url('/api/v1/admin/pqc/policy'),
                 method: 'PUT',
                 contentType: 'application/json',
                 data: JSON.stringify({framework: framework, overrides: overrides})
@@ -225,7 +230,7 @@
 
         $('#pqc-policy-reset').on('click', function () {
             $status.text('Resetting…');
-            $.ajax({url: '/api/v1/admin/pqc/policy', method: 'DELETE'})
+            $.ajax({url: CertAlert.url('/api/v1/admin/pqc/policy'), method: 'DELETE'})
                 .done(function (response) {
                     wait(response.reclassification);
                 }).fail(failed);

@@ -118,13 +118,13 @@ registry part gets the mirror prefixed.
 {{- end }}
 
 {{- define "cert-alert.dbImage" -}}
-{{- include "cert-alert.image" (dict "image" .Values.database.embedded.image "root" . "defaultTag" "17.11-alpine") }}
+{{- include "cert-alert.image" (dict "image" .Values.database.embedded.image "root" . "defaultTag" "17.12-alpine") }}
 {{- end }}
 
 {{/* pg_dump's image for the pre-upgrade backup: its own, or the embedded database's. */}}
 {{- define "cert-alert.backupImage" -}}
 {{- if .Values.upgradeBackup.image.repository -}}
-{{- include "cert-alert.image" (dict "image" .Values.upgradeBackup.image "root" . "defaultTag" "17.11-alpine") }}
+{{- include "cert-alert.image" (dict "image" .Values.upgradeBackup.image "root" . "defaultTag" "17.12-alpine") }}
 {{- else -}}
 {{- include "cert-alert.dbImage" . }}
 {{- end -}}
@@ -193,7 +193,13 @@ not set at all. Takes (dict "root" $ "inline" <value> "existing" <secret name>
 {{- end -}}
 {{- end }}
 
-{{/* The database password for the chart's Secret: given, kept from the last release, or new. */}}
+{{/*
+The database password for the chart's Secret: given, kept from the last release, or new - but
+new only when this render can see the cluster (OPS-11). Under helm template and Argo CD lookup
+answers nothing, so a password generated there was a different one at every render: the
+embedded PostgreSQL kept the one it was initialised with, and checksum/secret rolled the pods
+at every sync. There, one has to be given.
+*/}}
 {{- define "cert-alert.db.password" -}}
 {{- if .Values.database.password -}}
 {{- .Values.database.password -}}
@@ -201,8 +207,10 @@ not set at all. Takes (dict "root" $ "inline" <value> "existing" <secret name>
 {{- $existing := lookup "v1" "Secret" .Release.Namespace (include "cert-alert.secretName" .) -}}
 {{- if and $existing $existing.data (hasKey $existing.data "db-password") -}}
 {{- index $existing.data "db-password" | b64dec -}}
-{{- else -}}
+{{- else if include "cert-alert.clusterVisible" . -}}
 {{- randAlphaNum 32 -}}
+{{- else -}}
+{{- fail "database.password or database.existingSecret: without access to the cluster (helm template, --dry-run=client, Argo CD) the embedded database's password cannot be generated and kept, so give one" -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -312,14 +320,15 @@ true
 {{- end -}}
 {{- end }}
 
-{{/* JAVA_OPTS, with the outbound trust store's options when one is given. */}}
+{{/*
+JAVA_OPTS, with the outbound trust store and its type when one is given. Never its password:
+the command line can be read by anyone who can list the pod's processes. That goes in
+CERT_ALERT_CA_TRUSTSTORE_PASSWORD, which the application reads itself.
+*/}}
 {{- define "cert-alert.javaOpts" -}}
 {{- $opts := .Values.javaOpts -}}
 {{- if .Values.caTruststore.existingSecret -}}
 {{- $opts = printf "%s -Djavax.net.ssl.trustStore=/etc/cert-alert/ca/%s -Djavax.net.ssl.trustStoreType=%s" $opts .Values.caTruststore.key .Values.caTruststore.type -}}
-{{- if or .Values.caTruststore.password .Values.caTruststore.passwordExistingSecret -}}
-{{- $opts = printf "%s -Djavax.net.ssl.trustStorePassword=$(CA_TRUSTSTORE_PASSWORD)" $opts -}}
-{{- end -}}
 {{- end -}}
 {{- trim $opts -}}
 {{- end }}
@@ -345,6 +354,9 @@ true
 {{- end -}}
 {{- if eq (lower (toString .Values.session.store)) "memory" -}}
 {{- fail "replicaCount above 1 needs sessions in the database: leave session.store empty (jdbc)." -}}
+{{- end -}}
+{{- if and .Values.audit.file.enabled .Values.audit.file.persistence.enabled -}}
+{{- fail "replicaCount above 1 with audit.file.persistence.enabled: the claim is shared by every pod, which would all write and roll the same audit file (and a ReadWriteOnce claim cannot be mounted on two nodes at all). Turn audit.file.persistence off, so each pod writes to its own emptyDir for a forwarder to tail, or use the stdout output; the database holds the whole trail either way." -}}
 {{- end -}}
 {{- end -}}
 {{- if and (or .Values.sso.oidc.enabled .Values.sso.saml.enabled) (not (regexMatch "^https?://[^/{}?#]+(/[^{}?#]*)?$" (toString .Values.sso.publicUrl))) -}}

@@ -145,8 +145,20 @@ public class DirectoryStanding {
     private final DirectoryPrincipalResolver resolver;
     private final com.winllc.certalert.ldap.LdapProperties ldap;
     private final Clock clock;
-    private final Map<String, Remembered> remembered = new ConcurrentHashMap<>();
+    /** Least recently used forgotten first, rather than all of them at once when full. */
+    private final com.winllc.certalert.RecentlySeen<String, Remembered> remembered =
+            new com.winllc.certalert.RecentlySeen<>(MAX_REMEMBERED);
     private final Map<String, java.util.concurrent.CompletableFuture<Standing>> reading = new ConcurrentHashMap<>();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DirectoryStanding(
+            SignInDirectory directory,
+            SecurityProperties properties,
+            DirectoryPrincipalResolver resolver,
+            com.winllc.certalert.ldap.LdapProperties ldap,
+            Clock clock) {
+        this(directory.contextSource(), properties, resolver, ldap, clock);
+    }
 
     public DirectoryStanding(
             BaseLdapPathContextSource contextSource,
@@ -190,10 +202,8 @@ public class DirectoryStanding {
                 until = Instant.now(clock).plus(UNREACHABLE_REMEMBERED);
             }
             if (until != null) {
-                if (remembered.size() > MAX_REMEMBERED) {
-                    remembered.clear();
-                }
-                remembered.put(key, new Remembered(standing, until));
+                Remembered keep = new Remembered(standing, until);
+                remembered.compute(key, (ignored, previous) -> keep);
             }
             mine.complete(standing);
             return standing;

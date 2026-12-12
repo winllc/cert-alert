@@ -12,6 +12,7 @@
     var ACTION_BADGE = {
         ENTRY_DISCOVERED: 'bg-secondary-lt',
         ENTRY_PRUNED: 'bg-red-lt',
+        ENTRY_REMOVED: 'bg-red-lt',
         CERTIFICATE_CACHED: 'bg-green-lt',
         CERTIFICATE_REMOVED: 'bg-orange-lt',
         CERTIFICATE_STATUS_CHANGED: 'bg-yellow-lt',
@@ -49,7 +50,7 @@
 
         CertAlert.initTable({
             selector: '#audit-table',
-            endpoint: '/api/v1/datatables/audit',
+            endpoint: CertAlert.url('/api/v1/datatables/audit'),
             readFilters: readFilters,
             filterInputs: [kind],
             // Newest first: the recent end is the one being looked at.

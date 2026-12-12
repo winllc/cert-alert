@@ -221,7 +221,9 @@ public final class DirectorySpecifications {
         Join<DirectoryServer, String> contacts = server.join("serverPocs");
         return builder.exists(subquery
                 .select(builder.literal(1))
-                .where(builder.equal(server, root), builder.lower(contacts).in(values)));
+                // Stored lowercased (DirectoryServer.setServerPocs), and compared as stored so
+                // idx_server_poc_value can answer it (DB-6); lower() on the column could not.
+                .where(builder.equal(server, root), contacts.in(values)));
     }
 
     /** The same over the contacts managed here: by address, by the person linked, or both. */
@@ -237,7 +239,8 @@ public final class DirectorySpecifications {
 
         List<Predicate> matches = new java.util.ArrayList<>();
         if (!values.isEmpty()) {
-            matches.add(builder.lower(contact.get("email")).in(values));
+            // Stored lowercased (ServerContact.normalise): compared as stored, for its index.
+            matches.add(contact.get("email").in(values));
         }
         if (userId != null) {
             matches.add(builder.equal(contact.get("user").get("id"), userId));

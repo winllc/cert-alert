@@ -48,6 +48,10 @@ import java.util.stream.Collectors;
             @Index(name = "idx_cached_certificate_key", columnList = "key_algorithm, key_size"),
             @Index(name = "idx_cached_certificate_pqc_readiness", columnList = "pqc_readiness")
         })
+// Each writer's UPDATE carries the columns it changed and no others (DB-2): the sweep, the
+// refresh, the revocation run, the post-quantum walk and the cleanup each own a few, and run
+// under different locks. Written whole, whichever committed second put back the other's.
+@org.hibernate.annotations.DynamicUpdate
 public class CachedCertificate {
 
     @Id
@@ -270,14 +274,17 @@ public class CachedCertificate {
             String subjectAlternativeNames,
             Instant cachedAt) {
         this.sha256Fingerprint = sha256Fingerprint;
-        this.serialNumber = serialNumber;
-        this.subjectDn = subjectDn;
-        this.issuerDn = issuerDn;
+        // Whatever a certificate says, clipped to the column it goes in: anybody who may
+        // publish their own certificate decides how long these are, and one that did not
+        // fit failed the batch of entries it was swept with.
+        this.serialNumber = fit(serialNumber, 100);
+        this.subjectDn = fit(subjectDn, 1000);
+        this.issuerDn = fit(issuerDn, 1000);
         this.notBefore = notBefore;
         this.notAfter = notAfter;
-        this.signatureAlgorithm = signatureAlgorithm;
-        this.hashAlgorithm = hashAlgorithm;
-        this.keyAlgorithm = keyAlgorithm;
+        this.signatureAlgorithm = fit(signatureAlgorithm, 100);
+        this.hashAlgorithm = fit(hashAlgorithm, 32);
+        this.keyAlgorithm = fit(keyAlgorithm, 50);
         this.keySize = keySize;
         this.subjectAlternativeNames = subjectAlternativeNames;
         this.cachedAt = cachedAt;
@@ -293,13 +300,32 @@ public class CachedCertificate {
         this.user = null;
     }
 
-    /** Refreshes the cached validity state; the status is stored so searches can index it. */
+    /**
+     * Refreshes the cached validity state; the status is stored so searches can index it.
+     *
+     * <p>{@code cachedAt} is when the status was last set, and is written only when it changes
+     * (DB-2): stamped on every evaluation, every sweep rewrote every certificate it looked at.
+     * It is also how far a status has got - see {@link #evaluationInstant}.
+     */
     public void updateStatus(CertificateStatus status, Instant evaluatedAt) {
-        this.status = status;
-        this.cachedAt = evaluatedAt;
+        if (status != this.status) {
+            this.status = status;
+            this.cachedAt = evaluatedAt;
+        }
         if (!status.isAlertable()) {
             this.lastAlertSeverity = null;
         }
+    }
+
+    /**
+     * The instant to judge this certificate's status at: {@code now}, or when its status was
+     * last set if that is later (DB-1). For one notAfter a status only moves forward in time,
+     * so a writer whose clock reading is older than the status already stored - a sweep that
+     * read its time before the hourly refresh moved the certificate on - does not move it
+     * back, nor alert about it a second time.
+     */
+    public Instant evaluationInstant(Instant now) {
+        return cachedAt != null && cachedAt.isAfter(now) ? cachedAt : now;
     }
 
     /** That an expiry alert of this severity has been raised about it. */
@@ -541,6 +567,11 @@ public class CachedCertificate {
 
     public boolean isRevoked() {
         return revocationStatus == RevocationStatus.REVOKED;
+    }
+
+    /** As it is, but no longer than the column: unlike truncate, an empty value stays empty. */
+    private static String fit(String value, int length) {
+        return value == null || value.length() <= length ? value : value.substring(0, length - 3) + "...";
     }
 
     private static String truncate(String value, int length) {

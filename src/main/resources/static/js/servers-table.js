@@ -172,8 +172,8 @@
 
         var table = CertAlert.initTable({
             selector: '#servers-table',
-            endpoint: '/api/v1/datatables/servers',
-            statsUrl: '/api/v1/stats/servers',
+            endpoint: CertAlert.url('/api/v1/datatables/servers'),
+            statsUrl: CertAlert.url('/api/v1/stats/servers'),
             readFilters: readFilters,
             filterInputs: [certState, onlyMine, withinDays, latestFrom, latestTo, pocInput, pocColumn, riskFilter,
                 projectFilter],
@@ -183,7 +183,7 @@
             // so those come last here and not at the top.
             order: [[10, 'asc']],
             detailUrl: function (row) {
-                return '/api/v1/servers/' + row.id + '/certificates';
+                return CertAlert.url('/api/v1/servers/') + row.id + '/certificates';
             },
             detailPrefix: ServerContacts.placeholder,
             detailSuffix: AuditTrail.placeholder('servers'),
@@ -216,7 +216,7 @@
                 {data: 'commonName', render: function (value, type, row) {
                     if (type !== 'display') { return value; }
                     return value
-                        ? '<a class="fw-medium" href="/servers/' + row.id + '">'
+                        ? '<a class="fw-medium" href="' + CertAlert.url('/servers/') + row.id + '">'
                             + CertAlert.escapeHtml(value) + '</a>'
                         : CertAlert.text(null);
                 }},

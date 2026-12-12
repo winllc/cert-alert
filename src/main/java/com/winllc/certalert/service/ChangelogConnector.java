@@ -80,6 +80,9 @@ public class ChangelogConnector implements SmartLifecycle {
     /** The change that failed last, and how many times in a row; only the lock holder polls. */
     private long failingChange = -1;
     private int failures;
+
+    /** Whether the last poll moved past numbers with nothing to apply, and so may have more. */
+    private volatile boolean movedPastNothing;
     private volatile Thread worker;
 
     public ChangelogConnector(
@@ -178,7 +181,8 @@ public class ChangelogConnector implements SmartLifecycle {
             try {
                 // One replica follows the changelog at a time; on the others this finds the
                 // lock taken and waits out an interval before asking again.
-                int applied = locks.runExclusively(LOCK, this::pollOnce).orElse(0);
+                movedPastNothing = false;
+                int applied = locks.runExclusivelyQuietly(LOCK, this::pollOnce).orElse(0);
                 // One audit event per poll that found something, and one per run of
                 // failures - an idle poll every few seconds is not worth recording.
                 if (applied > 0) {
@@ -186,8 +190,11 @@ public class ChangelogConnector implements SmartLifecycle {
                 }
                 backoff = Duration.ZERO;
                 // Something was there: come straight back rather than sleeping, so a burst
-                // of changes drains at the speed of the directory rather than the clock.
-                if (!sleep(applied > 0 ? Duration.ZERO : properties.getPollInterval())) {
+                // of changes drains at the speed of the directory rather than the clock. The
+                // same when the poll only moved past numbers with nothing to apply: a filter
+                // that selects few changes would otherwise follow a batch per interval, and
+                // fall behind a directory writing faster than that.
+                if (!sleep(applied > 0 || movedPastNothing ? Duration.ZERO : properties.getPollInterval())) {
                     return;
                 }
             } catch (RuntimeException e) {
@@ -219,9 +226,14 @@ public class ChangelogConnector implements SmartLifecycle {
         // reading the whole directory first - which is not something to do with a database
         // connection held open. Once there is a cursor this is one indexed read per poll.
         ChangelogCursor cursor = cursorStore.find().orElseGet(() -> startFresh(bounds, now));
+        movedPastNothing = false;
 
+        if (aheadOfDirectory(cursor, bounds)) {
+            handleReset(cursor, bounds);
+            return 0;
+        }
         if (hasGap(cursor, bounds)) {
-            handleGap(cursor, bounds, now);
+            handleGap(cursor, bounds);
             return 0;
         }
 
@@ -249,6 +261,7 @@ public class ChangelogConnector implements SmartLifecycle {
         long last = changes.isEmpty() ? cursor.getLastChangeNumber() : changes.getLast().changeNumber();
         if (batch.readThrough() > last) {
             cursorStore.passTo(cursor.getId(), batch.readThrough());
+            movedPastNothing = true;
         }
         return changes.size();
     }
@@ -303,30 +316,7 @@ public class ChangelogConnector implements SmartLifecycle {
      * change itself.
      */
     static boolean couldSucceedLater(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof org.springframework.ldap.CommunicationException
-                    || cause instanceof org.springframework.ldap.ServiceUnavailableException
-                    || cause instanceof javax.naming.CommunicationException
-                    || cause instanceof javax.naming.ServiceUnavailableException
-                    || cause instanceof java.net.SocketTimeoutException
-                    || cause instanceof java.net.ConnectException
-                    || cause instanceof org.springframework.dao.TransientDataAccessException
-                    || cause instanceof org.springframework.dao.DataAccessResourceFailureException
-                    || cause instanceof org.springframework.transaction.CannotCreateTransactionException) {
-                return true;
-            }
-            // How JNDI reports com.sun.jndi.ldap.read.timeout running out: a plain
-            // NamingException, told apart only by what it says.
-            if (cause instanceof javax.naming.NamingException
-                    && cause.getMessage() != null
-                    && cause.getMessage().contains("timed out")) {
-                return true;
-            }
-            if (cause.getCause() == cause) {
-                break;
-            }
-        }
-        return false;
+        return com.winllc.certalert.ldap.TransientFailure.couldSucceedLater(failure);
     }
 
     // --- gap handling ------------------------------------------------------------------
@@ -338,20 +328,64 @@ public class ChangelogConnector implements SmartLifecycle {
                 && cursor.getLastChangeNumber() < bounds.first() - 1;
     }
 
-    private void handleGap(ChangelogCursor cursor, ChangelogBounds bounds, Instant now) {
+    /**
+     * True when this cursor has read further than the directory says it has written: its
+     * changelog was re-initialised or restored from a backup, or this is another server,
+     * whose retro changelog numbers its own changes. Left alone, the connector would read
+     * nothing until the new numbering caught up with the old, then carry on from there with
+     * everything before it unseen.
+     */
+    private static boolean aheadOfDirectory(ChangelogCursor cursor, ChangelogBounds bounds) {
+        return bounds.last() != null && cursor.getLastChangeNumber() > bounds.last();
+    }
+
+    /**
+     * Recovers from a trimmed changelog.
+     *
+     * <p>The sweep runs before the cursor moves. Moved first, a sweep that failed, or was cut
+     * short by a restart, would leave a cursor that looks contiguous with the changelog, and
+     * nothing would ever run the recovery again. Left where it is, the next poll finds the
+     * same gap and tries again.
+     */
+    private void handleGap(ChangelogCursor cursor, ChangelogBounds bounds) {
         log.error(
                 "Changelog gap: the cache is at change {} but the directory now keeps only {} onwards. "
                         + "Changes in between are lost to this connector.",
                 cursor.getLastChangeNumber(),
                 bounds.first());
-        cursorStore.recordGap(cursor.getId(), bounds.first());
+        recover(cursor, bounds, "Running a full sweep to recover from the changelog gap", bounds.first() - 1);
+    }
 
+    private void handleReset(ChangelogCursor cursor, ChangelogBounds bounds) {
+        log.error(
+                "Changelog reset: the cache is at change {} but the directory has recorded changes only up to {}. "
+                        + "Its changelog was re-initialised or restored, or this is a different server with its "
+                        + "own numbering; changes made meanwhile are unknown to this connector.",
+                cursor.getLastChangeNumber(),
+                bounds.last());
+        recover(cursor, bounds, "Running a full sweep to recover from the changelog reset",
+                bounds.first() == null ? 0 : bounds.first() - 1);
+    }
+
+    /**
+     * Reads the tree again, where that is switched on, and only then takes up a new position.
+     *
+     * <p>After a sweep, everything up to the newest change the bounds named is in the cache:
+     * the bounds were read before the sweep began. So the cursor follows on from there rather
+     * than replaying what the directory still holds. Without a sweep it replays what it can.
+     */
+    private void recover(ChangelogCursor cursor, ChangelogBounds bounds, String reason, long withoutSweep) {
+        long position;
         if (properties.isFullSyncOnGap()) {
-            // The only way back to a correct cache is to read the tree again.
-            fullSweep("Running a full sweep to recover from the changelog gap");
+            // The only way back to a correct cache is to read the tree again. A failure here
+            // leaves the cursor as it is, for the next poll to find and recover again.
+            fullSweep(reason);
+            position = bounds.last() != null ? bounds.last() : withoutSweep;
         } else {
             log.warn("cert-alert.ldap.changelog.full-sync-on-gap is off; the cache may be stale until the next sweep");
+            position = withoutSweep;
         }
+        cursorStore.recordGap(cursor.getId(), position);
     }
 
     // --- reading the whole tree ----------------------------------------------------------
@@ -387,9 +421,11 @@ public class ChangelogConnector implements SmartLifecycle {
      */
     private void sweep(SyncJob job, String name, Supplier<?> work) {
         boolean waiting = false;
-        while (!locks.runExclusively(job.lockName(), () -> {
+        // Quietly: waiting is said once below, not on every try.
+        while (locks.runExclusivelyQuietly(job.lockName(), () -> {
             jobs.run(name, work);
-        })) {
+            return Boolean.TRUE;
+        }).isEmpty()) {
             if (!waiting) {
                 log.info("Waiting for the {} already running to finish before running another", name);
                 waiting = true;
@@ -435,7 +471,14 @@ public class ChangelogConnector implements SmartLifecycle {
         if (properties.getStartFrom() == ChangelogProperties.StartPosition.BEGINNING) {
             return bounds.first() == null ? 0 : bounds.first() - 1;
         }
-        return bounds.last() == null ? 0 : bounds.last();
+        if (bounds.last() == null) {
+            // Only when the directory does not publish it: a read that failed is thrown
+            // before this, rather than starting from 0 by mistake.
+            log.warn("The directory publishes no '{}'; following its changelog from the beginning of what it keeps",
+                    properties.getLastChangeNumberAttribute());
+            return 0;
+        }
+        return bounds.last();
     }
 
     private void recordError(Exception e) {

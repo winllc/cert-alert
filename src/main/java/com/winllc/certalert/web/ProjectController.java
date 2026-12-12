@@ -62,9 +62,18 @@ public class ProjectController {
         return ProjectRow.of(project);
     }
 
+    /**
+     * Renames it, and answers with the project as the list shows it. It used to answer with
+     * no members, administrators or servers (WEB-12), which a client keeping its own copy
+     * would believe.
+     */
     @PutMapping("/{id}")
     public ProjectRow rename(@PathVariable Long id, @Valid @RequestBody ProjectRequest request) {
-        return ProjectRow.of(projectService.rename(id, request.name(), request.description()));
+        Project project = projectService.rename(id, request.name(), request.description());
+        ProjectRepository.ProjectSize size = projectRepository.countMembershipOf(project.getId());
+        return size == null
+                ? ProjectRow.of(project)
+                : ProjectRow.from(project, size.getMembers(), size.getAdmins(), size.getServers());
     }
 
     @DeleteMapping("/{id}")

@@ -3,7 +3,7 @@ package com.winllc.certalert.service;
 import com.winllc.certalert.config.NotificationProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.boot.context.event.ApplicationStartedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
@@ -15,6 +15,13 @@ import org.springframework.stereotype.Component;
  * <p>The warning is the point. An empty list sends no notifications at all, which after an
  * upgrade is the state every deployment starts in, and a deployment that has gone quiet says
  * nothing about it by itself.
+ *
+ * <p>Done once the application has started, before any runner runs. The demo's first sweep
+ * and round-up is a runner (DemoDirectoryLoader), and the application only counts as ready
+ * after every runner has run: seeded then, the list was still empty when the demo's first
+ * round-up ran, which said so and told nobody anything. Each replica still does this as it
+ * starts; two seeding an empty list at once are kept apart by the unique base DN, and the
+ * one refused leaves the other's list standing (below).
  */
 @Component
 public class AllowedBaseDnStartup {
@@ -29,7 +36,7 @@ public class AllowedBaseDnStartup {
         this.properties = properties;
     }
 
-    @EventListener(ApplicationReadyEvent.class)
+    @EventListener(ApplicationStartedEvent.class)
     public void atStartup() {
         try {
             allowed.seed(properties.getAllowedBaseDns());

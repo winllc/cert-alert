@@ -21,8 +21,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * else that signs somebody in never runs for a session that has not agreed: the request is
  * sent to the banner instead (an API call gets a 401). What it lets through without agreement
  * is the banner and its form, what the page is made of, the error page, and the machine
- * endpoints that are not browser sessions: the health probes and metrics. The SIEM pull API
- * has a chain of its own, authenticated by bearer token, and never reaches this.
+ * endpoints that are not browser sessions: the health probes, info and metrics, the API's
+ * OpenAPI document and SAML's service-provider metadata. The SIEM pull API has a chain of its
+ * own, authenticated by bearer token, and never reaches this.
  *
  * <p>Not a bean: Spring Boot registers every Filter bean with the container as well, and this
  * belongs inside the security chain only.
@@ -39,6 +40,12 @@ public final class ConsentFilter extends OncePerRequestFilter {
             // starting a sign-in is held here like anything else - and that agreement is
             // carried to the session the answer creates (see JdbcSaml2AuthenticationRequests).
             PathPatternRequestMatcher.withDefaults().matcher("/login/saml2/sso/**"),
+            // This service provider's SAML metadata, which an identity provider fetches by URL.
+            // Where SAML is not configured nothing is served there, and the rules after this
+            // send the request to sign in like any other path that is not open.
+            PathPatternRequestMatcher.withDefaults().matcher("/saml2/service-provider-metadata/**"),
+            // The API's OpenAPI document, for tooling: it describes the product, not anybody's data.
+            PathPatternRequestMatcher.withDefaults().matcher(com.winllc.certalert.api.OpenApiController.PATH),
             PathPatternRequestMatcher.withDefaults().matcher("/css/**"),
             PathPatternRequestMatcher.withDefaults().matcher("/js/**"),
             PathPatternRequestMatcher.withDefaults().matcher("/img/**"),
@@ -47,6 +54,7 @@ public final class ConsentFilter extends OncePerRequestFilter {
             PathPatternRequestMatcher.withDefaults().matcher("/error"),
             PathPatternRequestMatcher.withDefaults().matcher("/actuator/health"),
             PathPatternRequestMatcher.withDefaults().matcher("/actuator/health/**"),
+            PathPatternRequestMatcher.withDefaults().matcher("/actuator/info"),
             PathPatternRequestMatcher.withDefaults().matcher("/actuator/prometheus"),
             PathPatternRequestMatcher.withDefaults().matcher("/livez"),
             PathPatternRequestMatcher.withDefaults().matcher("/readyz")));

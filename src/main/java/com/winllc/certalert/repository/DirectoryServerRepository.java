@@ -98,4 +98,9 @@ public interface DirectoryServerRepository extends DataTablesRepository<Director
     @Modifying
     @Query("delete from DirectoryServer s where s.dn = :dn")
     int deleteByDn(@Param("dn") String dn);
+
+    /** The entry at this name, named well enough to audit its removal. */
+    @Query("select s.id as id, s.dn as dn, coalesce(s.commonName, s.uid) as name from DirectoryServer s "
+            + "where s.dn = :dn")
+    List<PrunableEntry> findPrunableByDn(@Param("dn") String dn);
 }

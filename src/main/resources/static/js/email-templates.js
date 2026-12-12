@@ -10,7 +10,7 @@
 (function (window, $) {
     'use strict';
 
-    var API = '/api/v1/admin/email-templates';
+    var API = CertAlert.url('/api/v1/admin/email-templates');
     var main = document.getElementById('main-content');
     var canEdit = main.getAttribute('data-can-edit') === 'true';
     var SEARCH_DELAY = 250;
@@ -140,8 +140,15 @@
         loadVersions();
     }
 
+    var opening = null;
+
     function open(id, focus) {
-        return $.getJSON(API + '/' + encodeURIComponent(id)).done(function (template) {
+        // The template last asked for: another that answers later is not shown over it (FE-5).
+        var request = opening = $.getJSON(API + '/' + encodeURIComponent(id));
+        return request.done(function (template) {
+            if (request !== opening) {
+                return;
+            }
             show(template);
             say('');
             if (focus) {
@@ -161,6 +168,9 @@
     function save() {
         var body = draft();
         body.note = $('#template-note').val();
+        // Refused, with 409, where another version has been saved since this was loaded:
+        // through another replica, or by someone else.
+        body.baseVersion = current.latestVersion;
         say('Checking and saving…');
         send('PUT', API + '/' + encodeURIComponent(current.id), body).done(function (template) {
             showProblems([]);
@@ -248,6 +258,8 @@
         $('#preview-entry-group').addClass('d-none');
     }
 
+    var searching = null;
+
     function search() {
         var term = $('#preview-search').val().trim();
         window.clearTimeout(searchTimer);
@@ -256,7 +268,11 @@
         }
         var server = current.message ? current.id === 'expiring-server' : $('#preview-message').val() === 'expiring-server';
         searchTimer = window.setTimeout(function () {
-            $.getJSON(server ? '/api/v1/servers/search' : '/api/v1/users/search', {q: term}).done(function (found) {
+            var request = searching = $.getJSON(server ? CertAlert.url('/api/v1/servers/search') : CertAlert.url('/api/v1/users/search'), {q: term});
+            request.done(function (found) {
+                if (request !== searching) {
+                    return;
+                }
                 $('#preview-entry').html(found.length
                     ? found.map(function (entry) {
                         var label = server

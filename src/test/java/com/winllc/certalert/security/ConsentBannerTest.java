@@ -15,8 +15,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.winllc.certalert.audit.AuditStore;
 import com.winllc.certalert.audit.StoredEvent;
 import com.winllc.certalert.service.DirectorySyncService;
+import com.winllc.certalert.api.OpenApiController;
 import com.winllc.certalert.support.EmbeddedDirectory;
 import com.winllc.certalert.support.TestCertificates;
+import com.winllc.certalert.support.TestSamlIdentityProvider;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
@@ -39,14 +43,23 @@ import org.springframework.web.context.WebApplicationContext;
 
 /**
  * The DoD notice-and-consent banner, enforced on the server: no sign-in of any kind - a
- * password, a client certificate - succeeds until the session has agreed.
+ * password, a client certificate, single sign-on - succeeds until the session has agreed.
+ * SAML is configured so that its machine endpoint, the service provider's metadata, is here
+ * too.
  */
-@SpringBootTest(properties = "ENS_CONSENT_BANNER_ENABLED=true")
+@SpringBootTest(properties = {
+    "ENS_CONSENT_BANNER_ENABLED=true",
+    "cert-alert.sso.saml.enabled=true",
+    "cert-alert.sso.public-url=" + ConsentBannerTest.PUBLIC_URL
+})
 @ActiveProfiles("test")
 class ConsentBannerTest {
 
+    static final String PUBLIC_URL = "https://certalert.example.gov";
+
     private static EmbeddedDirectory directory;
     private static X509Certificate carolCertificate;
+    private static Path samlMetadata;
     private static boolean synced;
 
     @Autowired
@@ -68,11 +81,18 @@ class ConsentBannerTest {
                 now.plus(Duration.ofDays(365)));
         carolCertificate = TestCertificates.certificateOf(carol);
         directory.addUser("carol", "Carol Consent", "carol@example.gov", carol);
+        try {
+            samlMetadata = new TestSamlIdentityProvider().writeMetadata(Files.createTempDirectory("saml-idp"));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @AfterAll
-    static void stopDirectory() {
+    static void stopDirectory() throws Exception {
         directory.close();
+        Files.deleteIfExists(samlMetadata);
+        Files.deleteIfExists(samlMetadata.getParent());
     }
 
     @DynamicPropertySource
@@ -81,6 +101,7 @@ class ConsentBannerTest {
         registry.add("spring.ldap.base", () -> EmbeddedDirectory.BASE_DN);
         registry.add("cert-alert.ldap.user.search-base", () -> "ou=people");
         registry.add("cert-alert.ldap.server.search-base", () -> "ou=servers");
+        registry.add("cert-alert.sso.saml.metadata-location", () -> samlMetadata.toUri().toString());
     }
 
     @BeforeEach
@@ -196,6 +217,25 @@ class ConsentBannerTest {
     void theMachineEndpointsAreNotBrowserSessions() throws Exception {
         mockMvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
         mockMvc.perform(get("/css/app.css")).andExpect(status().isOk());
+    }
+
+    /**
+     * What an identity provider, API tooling and an info probe fetch: none of them is a
+     * browser that could agree, and all of them are open to anybody.
+     */
+    @Test
+    void theMetadataTheOpenApiDocumentAndInfoAreNotBrowserSessionsEither() throws Exception {
+        mockMvc.perform(get("/saml2/service-provider-metadata/saml"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(Matchers.containsString(
+                        PUBLIC_URL + "/saml2/service-provider-metadata/saml")));
+        mockMvc.perform(get(OpenApiController.PATH))
+                .andExpect(status().isOk())
+                .andExpect(content().string(Matchers.startsWith("openapi: ")));
+        mockMvc.perform(get("/actuator/info")).andExpect(status().isOk());
+
+        // Starting a single sign-on is still held at the banner.
+        mockMvc.perform(get("/saml2/authenticate/saml")).andExpect(redirectedUrl("/consent"));
     }
 
     @Test

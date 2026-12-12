@@ -60,6 +60,13 @@ public record RevocationEndpoints(List<String> crlUrls, String ocspUrl) {
         return inner.size() == 1 ? hex(inner.getFirst().value()) : null;
     }
 
+    /**
+     * The most distribution points one certificate is fetched from (OUT-5). Authorities name
+     * one or two; a certificate naming fifty was a way to have this application send a
+     * request to each of fifty addresses of somebody's choosing, every run.
+     */
+    public static final int MAX_CRL_URLS = 5;
+
     private static List<String> crlUrls(X509Certificate certificate) {
         // Every URI in the extension: a distribution point's fullName is a GeneralNames, and
         // the layers of optional structure above it differ between issuers.
@@ -69,6 +76,9 @@ public record RevocationEndpoints(List<String> crlUrls, String ocspUrl) {
             String url = text(uri);
             if (fetchable(url) && !urls.contains(url)) {
                 urls.add(url);
+                if (urls.size() == MAX_CRL_URLS) {
+                    break;
+                }
             }
         }
         return List.copyOf(urls);
@@ -107,8 +117,18 @@ public record RevocationEndpoints(List<String> crlUrls, String ocspUrl) {
         return method.number() == 6 && java.util.Arrays.equals(method.value(), ID_AD_OCSP);
     }
 
+    /**
+     * Whether this is a URI worth keeping: one of the schemes above, and nothing in it that no
+     * URI holds (OUT-6). A space, tab, line break or other control character - or a byte past
+     * ASCII, which an IA5String cannot hold - is never part of an address; in a certificate it
+     * is somebody writing a log line of their own into every message that names the URL, or a
+     * second URL past a space, which is how the cache stores the list.
+     */
     private static boolean fetchable(String url) {
         if (url == null || url.isBlank()) {
+            return false;
+        }
+        if (url.chars().anyMatch(c -> c < 0x21 || c >= 0x7f)) {
             return false;
         }
         String lower = url.toLowerCase(Locale.ROOT);

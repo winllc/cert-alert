@@ -1,10 +1,12 @@
-# Evaluation: the embedded PostgreSQL (no backups) and a generated database password.
+# Evaluation: the embedded PostgreSQL (no backups). The password is given: a generated one
+# needs cluster access, which a CI render does not have (OPS-11).
 ldap:
   url: ldap://directory.example.test:389
   base: dc=example,dc=test
   bindDn: cn=cert-alert,ou=services,dc=example,dc=test
   bindPassword: change-me
 database:
+  password: change-me
   embedded:
     enabled: true
 security:

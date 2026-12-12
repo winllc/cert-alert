@@ -44,11 +44,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ServerAttributeService {
 
+    private final java.util.Set<String> reserved;
     private final AuditLog auditLog;
 
     private static final Logger log = LoggerFactory.getLogger(ServerAttributeService.class);
 
     private static final int MAX_VALUE_LENGTH = 1000;
+
+    /** The widths of the definition's columns (V10): a label and an attribute name, a description, an option. */
+    private static final int MAX_LABEL = 120;
+    private static final int MAX_DESCRIPTION = 500;
+    private static final int MAX_OPTION = 200;
 
     /** What a directory holds for a boolean: RFC 4517 says these, in upper case. */
     private static final String TRUE = "TRUE";
@@ -67,8 +73,10 @@ public class ServerAttributeService {
             DirectoryPersistenceService persistence,
             AuditService auditService,
             Clock clock,
-            AuditLog auditLog) {
+            AuditLog auditLog,
+            com.winllc.certalert.ldap.LdapProperties ldap) {
         this.auditLog = auditLog;
+        this.reserved = reserved(ldap);
         this.definitions = definitions;
         this.servers = servers;
         this.directory = directory;
@@ -105,6 +113,7 @@ public class ServerAttributeService {
 
         String attribute = requireAttribute(ldapAttribute);
         String label = name == null || name.isBlank() ? attribute : name.trim();
+        requireShape(type, label, description);
         requireUnused(attribute, label, null);
 
         List<String> cleaned = cleanOptions(type, options);
@@ -143,6 +152,7 @@ public class ServerAttributeService {
         ServerAttributeDefinition definition = get(id);
         String attribute = requireAttribute(ldapAttribute);
         String label = name == null || name.isBlank() ? attribute : name.trim();
+        requireShape(type, label, description);
         requireUnused(attribute, label, id);
         AuditRecord changed = AuditRecord.of(AuditRecord.Category.CONFIGURATION, "server-attribute.changed");
         Snapshot before = Snapshot.of(definition);
@@ -263,7 +273,12 @@ public class ServerAttributeService {
         try {
             LdapServerEntry entry = directory.reread(server.getDn());
             if (entry != null) {
-                persistence.upsertServers(List.of(entry), Instant.now(clock), actor);
+                // Under the name the row already has. The re-read comes back with the
+                // directory's own spelling of the base, and cached under that the same
+                // server became a second row whenever the two differed (SYNC-8).
+                LdapServerEntry named = new LdapServerEntry(
+                        server.getDn(), entry.values(), entry.serverPocs(), entry.certificates());
+                persistence.upsertServers(List.of(named), Instant.now(clock), actor);
             }
         } catch (RuntimeException e) {
             log.warn("Wrote to {} but could not refresh the cached copy; the next sweep will",
@@ -357,6 +372,9 @@ public class ServerAttributeService {
         if (cleaned.isEmpty()) {
             throw new IllegalArgumentException("A drop-down needs at least one value to choose from");
         }
+        if (cleaned.stream().anyMatch(option -> option.length() > MAX_OPTION)) {
+            throw new IllegalArgumentException("Keep each value to choose from to " + MAX_OPTION + " characters");
+        }
         return cleaned;
     }
 
@@ -379,17 +397,72 @@ public class ServerAttributeService {
     }
 
     /**
-     * An LDAP attribute type name, near enough: letters, digits and hyphens, starting with a
-     * letter. What the directory will actually accept is the directory's to say.
+     * Attributes no managed attribute may name, whatever the directory's access control lets
+     * the service account write (WEB-5). Writing one is a replace of every value: managing
+     * {@code userCertificate} and saving it empty deleted a server's certificates with the
+     * certificate cleanup switched off, which is meant to be the only way this application
+     * removes one; {@code objectClass}, {@code aci} or a group's members would change what the
+     * entry is or who may do what. Compared ignoring case, as the directory compares them.
      */
+    static final java.util.Set<String> RESERVED = java.util.Set.of(
+            "objectclass", "usercertificate", "cacertificate", "crosscertificatepair",
+            "certificaterevocationlist", "authorityrevocationlist", "deltarevocationlist",
+            "cn", "uid", "member", "uniquemember", "memberof", "aci", "userpassword",
+            "entrydn", "entryuuid", "nsuniqueid", "nsaccountlock", "serverpoc",
+            "createtimestamp", "modifytimestamp", "creatorsname", "modifiersname");
+
+    /** The reserved names, and the ones this deployment maps a certificate or a contact from. */
+    private static java.util.Set<String> reserved(com.winllc.certalert.ldap.LdapProperties ldap) {
+        java.util.Set<String> names = new java.util.HashSet<>(RESERVED);
+        for (String mapped : new String[] {
+            ldap.getUser().getCertificate(), ldap.getServer().getCertificate(), ldap.getServer().getServerPoc(),
+            ldap.getServer().getUid(), ldap.getServer().getCommonName()
+        }) {
+            if (mapped != null && !mapped.isBlank()) {
+                names.add(mapped.trim().toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return java.util.Set.copyOf(names);
+    }
+
+    /**
+     * An LDAP attribute type name, near enough: letters, digits and hyphens, starting with a
+     * letter, and not one of {@link #RESERVED}. What the directory will actually accept is the
+     * directory's to say.
+     */
+    /**
+     * What the columns hold, said as a refusal (WEB-8): a kind left out, or a label or
+     * description longer than its column, used to fail as a 500 - a null kind at the first
+     * use of it, or the database refusing the row.
+     */
+    private static void requireShape(ServerAttributeType type, String label, String description) {
+        if (type == null) {
+            throw new IllegalArgumentException("Say what kind of attribute it is: TEXT, CHOICE or BOOLEAN");
+        }
+        if (label.length() > MAX_LABEL) {
+            throw new IllegalArgumentException("Give it a name of up to " + MAX_LABEL + " characters");
+        }
+        if (description != null && description.trim().length() > MAX_DESCRIPTION) {
+            throw new IllegalArgumentException("Keep the description to " + MAX_DESCRIPTION + " characters");
+        }
+    }
+
     private String requireAttribute(String ldapAttribute) {
         String trimmed = ldapAttribute == null ? "" : ldapAttribute.trim();
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("Name the directory attribute this manages");
         }
+        if (trimmed.length() > MAX_LABEL) {
+            throw new IllegalArgumentException("A directory attribute name is up to " + MAX_LABEL + " characters");
+        }
         if (!trimmed.matches("^[a-zA-Z][a-zA-Z0-9-]*$")) {
             throw new IllegalArgumentException(
                     "'%s' is not an attribute name; letters, digits and hyphens, starting with a letter"
+                            .formatted(trimmed));
+        }
+        if (reserved.contains(trimmed.toLowerCase(java.util.Locale.ROOT))) {
+            throw new IllegalArgumentException(
+                    "'%s' cannot be managed here: it holds certificates, contacts, identity or access control"
                             .formatted(trimmed));
         }
         return trimmed;

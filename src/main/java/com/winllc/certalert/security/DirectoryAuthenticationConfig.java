@@ -31,9 +31,12 @@ public class DirectoryAuthenticationConfig {
     @Bean
     @ConditionalOnProperty(prefix = "cert-alert.security.ldap", name = "enabled", matchIfMissing = true)
     public AuthenticationProvider ldapAuthenticationProvider(
-            BaseLdapPathContextSource contextSource,
+            SignInDirectory directory,
             SecurityProperties properties,
             DirectoryUserDetailsContextMapper contextMapper) {
+
+        // The sign-in connection: a bind waits no longer than a sign-in should (SEC-2).
+        BaseLdapPathContextSource contextSource = directory.contextSource();
 
         SecurityProperties.Ldap ldap = properties.getLdap();
         BindAuthenticator authenticator = new BindAuthenticator(contextSource);

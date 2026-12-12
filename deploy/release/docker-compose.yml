@@ -73,6 +73,7 @@ services:
       ENS_AUDIT_STDOUT: ${ENS_AUDIT_STDOUT:-true}
       ENS_AUDIT_FILE: ${ENS_AUDIT_FILE:-}
       ENS_AUDIT_FILE_KEEP: ${ENS_AUDIT_FILE_KEEP:-30}
+      ENS_AUDIT_FILE_MAX_TOTAL: ${ENS_AUDIT_FILE_MAX_TOTAL:-800MB}
       ENS_AUDIT_RETENTION_DAYS: ${ENS_AUDIT_RETENTION_DAYS:-0}
       ENS_AUDIT_SPLUNK_URL: ${ENS_AUDIT_SPLUNK_URL:-}
       ENS_AUDIT_SPLUNK_TOKEN: ${ENS_AUDIT_SPLUNK_TOKEN:-}
@@ -122,11 +123,19 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 120s
+      # As long as the Helm chart allows: an upgrade's migrations on a large database can
+      # take minutes, and failures within it do not count.
+      start_period: 600s
     # backend for the database; default for everything outside - the directory, the mail
     # server, CRL and OCSP responders, and the published port.
     networks: [default, backend]
     restart: unless-stopped
+    # The JVM sizes its heap from this limit (JAVA_OPTS); without one it would size it from
+    # the whole host's memory, beside the database. CERT_ALERT_MEMORY in .env to change it.
+    mem_limit: ${CERT_ALERT_MEMORY:-2g}
+    # Longer than the application's 30-second graceful shutdown, so a stop or an upgrade
+    # during a sweep lets it finish its page rather than killing it at Docker's 10 seconds.
+    stop_grace_period: 45s
     logging: *logging
 
 networks:

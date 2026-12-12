@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 
 import com.winllc.certalert.alert.AlertDispatcher;
 import com.winllc.certalert.alert.CertificateAlert;
+import com.winllc.certalert.domain.AuditAction;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.CertificateStatus;
 import com.winllc.certalert.domain.DirectoryServer;
@@ -64,6 +65,9 @@ class DirectorySyncServiceTest {
 
     @Autowired
     private com.winllc.certalert.ldap.LdapProperties ldapProperties;
+
+    @Autowired
+    private com.winllc.certalert.repository.AuditEventRepository auditEventRepository;
 
     @BeforeAll
     static void startDirectory() {
@@ -189,6 +193,61 @@ class DirectorySyncServiceTest {
 
         DirectoryServer server = serverWithPocs("cn=web11," + EmbeddedDirectory.SERVERS_DN);
         assertThat(server.getServerPocs()).containsExactly("ops@example.gov");
+    }
+
+    /**
+     * OUT-1: a certificate anyone with write access to their own entry can publish, whose
+     * revocation extensions claim a length near 2^31 or nest 20,000 levels deep. It used to
+     * end the JVM (OutOfMemoryError under -XX:+ExitOnOutOfMemoryError) or abort the sweep
+     * (StackOverflowError). Now it is cached with no revocation endpoints, beside the
+     * entry's ordinary certificate, and the next entry is read as usual.
+     */
+    @Test
+    void aCraftedCertificateDoesNotCostTheEntryOrTheSweep() {
+        byte[] huge = {0x30, (byte) 0x84, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
+        byte[] deep = {0x30, 0x00};
+        for (int i = 0; i < 20_000; i++) {
+            deep = sequence(deep);
+        }
+        directory.addUser(
+                "crafted",
+                "Crafted Holder",
+                "crafted@example.gov",
+                TestCertificates.withRawExtension("crafted-cdp", "2.5.29.31", huge),
+                TestCertificates.withRawExtension("crafted-aki", "2.5.29.35", huge),
+                TestCertificates.withRawExtension("crafted-deep", "2.5.29.31", deep),
+                TestCertificates.expiringIn("crafted-ordinary", Duration.ofDays(300)));
+        directory.addUser(
+                "zz-after", "After Crafted", "after@example.gov", TestCertificates.expiringIn("zz-after", Duration.ofDays(300)));
+
+        syncAll();
+
+        DirectoryUser crafted = userByDn("uid=crafted," + EmbeddedDirectory.PEOPLE_DN);
+        assertThat(crafted.getCertificates())
+                .extracting(CachedCertificate::getSubjectDn)
+                .containsExactlyInAnyOrder("CN=crafted-cdp", "CN=crafted-aki", "CN=crafted-deep", "CN=crafted-ordinary");
+        assertThat(userByDn("uid=zz-after," + EmbeddedDirectory.PEOPLE_DN).getCertificateCount())
+                .isEqualTo(1);
+    }
+
+    private static byte[] sequence(byte[] content) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(content.length + 4);
+        out.write(0x30);
+        int length = content.length;
+        if (length < 0x80) {
+            out.write(length);
+        } else if (length < 0x10000) {
+            out.write(0x82);
+            out.write(length >> 8);
+            out.write(length);
+        } else {
+            out.write(0x83);
+            out.write(length >> 16);
+            out.write(length >> 8);
+            out.write(length);
+        }
+        out.writeBytes(content);
+        return out.toByteArray();
     }
 
     @Test
@@ -544,6 +603,38 @@ class DirectorySyncServiceTest {
         } finally {
             ldapProperties.setBatchSize(batchSize);
             directory.delete(unwritable);
+        }
+    }
+
+    @Test
+    void aCertificateWhoseSubjectIsLongerThanItsColumnIsCachedClipped() {
+        // Its holder chose this subject; before, it failed the batch it was swept with.
+        String subject = "CN=long," + "OU=" + "u".repeat(600) + ",O=" + "o".repeat(600) + ",C=US";
+        String neighbour = directory.addUser("longneighbour", "Long Neighbour", "longneighbour@example.gov",
+                TestCertificates.expiringIn("longneighbour", Duration.ofDays(200)));
+        String holder = directory.addUser("longsubject", "Long Subject", "longsubject@example.gov",
+                TestCertificates.expiringIn("longsubject", Duration.ofDays(200)));
+        int batchSize = ldapProperties.getBatchSize();
+        ldapProperties.setBatchSize(1_000);
+        try {
+            syncService.syncUsers();
+            // A certificate new to an entry already known is audited, with its subject quoted.
+            directory.replaceCertificates(holder, TestCertificates.withSubject(subject));
+            DirectorySyncResult result = syncService.syncUsers();
+
+            assertThat(result.errors()).isZero();
+            assertThat(userRepository.findByDn(neighbour)).isPresent();
+            CachedCertificate cached = userByDn(holder).getCertificates().getFirst();
+            assertThat(cached.getSubjectDn()).hasSize(1000).startsWith("C=US,O=ooo").endsWith("...");
+            assertThat(auditEventRepository.findAll())
+                    .filteredOn(event -> event.getAction() == AuditAction.CERTIFICATE_CACHED
+                            && holder.equals(event.getSubjectDn()))
+                    .singleElement()
+                    .satisfies(event -> assertThat(event.getSummary()).hasSize(1000));
+        } finally {
+            ldapProperties.setBatchSize(batchSize);
+            directory.delete(holder);
+            directory.delete(neighbour);
         }
     }
 

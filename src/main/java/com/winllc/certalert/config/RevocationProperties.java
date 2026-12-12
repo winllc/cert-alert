@@ -94,6 +94,15 @@ public class RevocationProperties {
     private long crlCacheMaxBytes = 64L * 1024 * 1024;
 
     /**
+     * How much heap the fetched lists held at once may take, as estimated from their size
+     * (OUT-2): a parsed list takes 12 to 15 times its download, so the limit above, counted as
+     * downloaded, let the default hold most of a default heap. 0, the default, is 15% of the
+     * maximum heap. Like the limit above, a list on its own larger than this is still held
+     * while it is in use.
+     */
+    private long crlCacheMaxHeap = 0;
+
+    /**
      * A CRL larger than this is refused. The download is counted as it arrives and dropped
      * the moment it passes this, so a list - or something posing as one - cannot fill the
      * heap before anything gets to look at its size.
@@ -120,6 +129,15 @@ public class RevocationProperties {
      * certificate made for them.
      */
     private List<String> allowedHosts = new ArrayList<>();
+
+    /**
+     * Whether private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) are refused
+     * unless {@link #allowedHosts} names them. Off by default, where an internal authority's
+     * responder is on a private address and nobody has named it; on, where every authority
+     * watched publishes on the internet and a certificate naming a host inside the network is
+     * a way to have this application send requests there.
+     */
+    private boolean blockPrivateNetworks = false;
 
     /**
      * How many certificates to ask about at once.
@@ -212,6 +230,14 @@ public class RevocationProperties {
         this.crlCacheMaxBytes = Math.max(0, crlCacheMaxBytes);
     }
 
+    public long getCrlCacheMaxHeap() {
+        return crlCacheMaxHeap;
+    }
+
+    public void setCrlCacheMaxHeap(long crlCacheMaxHeap) {
+        this.crlCacheMaxHeap = Math.max(0, crlCacheMaxHeap);
+    }
+
     public int getMaxCrlBytes() {
         return maxCrlBytes;
     }
@@ -234,6 +260,14 @@ public class RevocationProperties {
 
     public void setAllowedHosts(List<String> allowedHosts) {
         this.allowedHosts = allowedHosts == null ? new ArrayList<>() : allowedHosts;
+    }
+
+    public boolean isBlockPrivateNetworks() {
+        return blockPrivateNetworks;
+    }
+
+    public void setBlockPrivateNetworks(boolean blockPrivateNetworks) {
+        this.blockPrivateNetworks = blockPrivateNetworks;
     }
 
     public int getWorkers() {

@@ -24,7 +24,7 @@
 {{- $secretEnv = append $secretEnv (dict "env" "CERT_ALERT_TRUSTSTORE_PASSWORD" "ref" (include "cert-alert.secretRef" (dict "root" . "inline" $v.tls.truststore.password "existing" $v.tls.truststore.passwordExistingSecret "existingKey" $v.tls.truststore.passwordExistingSecretKey "key" "truststore-password"))) -}}
 {{- end -}}
 {{- if $v.caTruststore.existingSecret -}}
-{{- $secretEnv = append $secretEnv (dict "env" "CA_TRUSTSTORE_PASSWORD" "ref" (include "cert-alert.secretRef" (dict "root" . "inline" $v.caTruststore.password "existing" $v.caTruststore.passwordExistingSecret "existingKey" $v.caTruststore.passwordExistingSecretKey "key" "ca-truststore-password"))) -}}
+{{- $secretEnv = append $secretEnv (dict "env" "CERT_ALERT_CA_TRUSTSTORE_PASSWORD" "ref" (include "cert-alert.secretRef" (dict "root" . "inline" $v.caTruststore.password "existing" $v.caTruststore.passwordExistingSecret "existingKey" $v.caTruststore.passwordExistingSecretKey "key" "ca-truststore-password"))) -}}
 {{- end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -163,7 +163,6 @@ spec:
                   name: {{ include "cert-alert.licenseSecretName" . }}
                   key: {{ ternary $v.license.existingSecretKey "license.lic" (ne $v.license.existingSecret "") }}
             {{- end }}
-            # After CA_TRUSTSTORE_PASSWORD, which it may reference.
             - name: JAVA_OPTS
               value: {{ include "cert-alert.javaOpts" . | quote }}
             {{- with $v.extraEnv }}
@@ -265,7 +264,12 @@ spec:
             {{- end }}
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            {{- with $v.tmpSizeLimit }}
+            sizeLimit: {{ . }}
+            {{- else }}
+            {}
+            {{- end }}
         - name: license-state
           {{- if include "cert-alert.licenseVolumeMounted" . }}
           # The license state is in the database; this volume is where an installation

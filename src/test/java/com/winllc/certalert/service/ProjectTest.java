@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -63,6 +64,16 @@ class ProjectTest {
         bobId = users.save(user("uid=bob,ou=people", "bob", "Bob Baker")).getId();
         webId = servers.save(server("cn=web01,ou=servers", "web01")).getId();
         dbId = servers.save(server("cn=db01,ou=servers", "db01")).getId();
+    }
+
+    @Test
+    void theDatabaseRefusesASecondProjectDifferingOnlyInCase() {
+        // WEB-7: what two requests at once used to get past the check with.
+        projects.saveAndFlush(new Project("Ops", null, "alice", Instant.now()));
+        assertThatThrownBy(() -> projects.saveAndFlush(new Project("OPS", null, "bob", Instant.now())))
+                .isInstanceOfSatisfying(DataIntegrityViolationException.class,
+                        refused -> assertThat(UniqueViolations.is(refused)).isTrue());
+        assertThat(projects.findByNameIgnoreCase("oPs")).get().extracting(Project::getName).isEqualTo("Ops");
     }
 
     @Test

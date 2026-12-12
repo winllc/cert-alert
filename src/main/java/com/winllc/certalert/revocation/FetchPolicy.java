@@ -1,8 +1,8 @@
 package com.winllc.certalert.revocation;
 
 import com.winllc.certalert.net.AddressRange;
+import com.winllc.certalert.net.OutboundAddressPolicy;
 import java.io.IOException;
-import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -33,9 +33,12 @@ import java.util.Set;
  *       wherever that redirects to.
  *   <li>When an allowlist is configured, only the hosts it names. The hosts of the responder
  *       and list configured on this deployment are always allowed: somebody chose them.
- *   <li>Never link-local or a cloud metadata address, whatever the allowlist says, and
- *       never loopback unless the host is allowed by name: a relay on the same host is
- *       somebody's decision, and a certificate pointing there is not.
+ *   <li>Never an address {@link OutboundAddressPolicy} refuses for every outbound
+ *       connection - link-local and cloud metadata, unspecified, multicast and broadcast, an
+ *       IPv6 address carrying one of those or loopback (NAT64, 6to4, IPv4-compatible), Teredo
+ *       and the like - whatever the allowlist says, and never loopback unless the host is
+ *       allowed by name: a relay on the same host is somebody's decision, and a certificate
+ *       pointing there is not.
  * </ul>
  *
  * <p>The check resolves the name itself, so it is a check of where the name points now. A
@@ -53,27 +56,14 @@ public final class FetchPolicy {
     /** Schemes a redirect may lead to: never file:, jar:, ftp: or the like. */
     private static final Set<String> REDIRECT_SCHEMES = Set.of("http", "https");
 
-    /**
-     * Instance metadata services. 169.254.169.254 (AWS, Azure, GCP, OpenStack, Oracle) is
-     * link-local and refused as that; these are the ones that are not.
-     */
-    private static final List<AddressRange> METADATA = List.of(
-            AddressRange.parse("fd00:ec2::254/128"),
-            AddressRange.parse("100.100.100.200/32"),
-            // Azure's WireServer: the host agent's channel, metadata and extensions included.
-            AddressRange.parse("168.63.129.16/32"),
-            // "This network": 0.0.0.0 reaches the local host on Linux.
-            AddressRange.parse("0.0.0.0/8"));
-
-    /** NAT64's well-known prefix, which carries an IPv4 address in its last 32 bits. */
-    private static final AddressRange NAT64 = AddressRange.parse("64:ff9b::/96");
-
     private final List<String> names;
     private final List<String> suffixes;
     private final List<AddressRange> ranges;
     private final Set<String> configuredHosts;
+    private final boolean blockPrivate;
 
-    private FetchPolicy(Collection<String> allowed, Collection<String> configuredUrls) {
+    private FetchPolicy(Collection<String> allowed, boolean blockPrivate, Collection<String> configuredUrls) {
+        this.blockPrivate = blockPrivate;
         List<String> names = new ArrayList<>();
         List<String> suffixes = new ArrayList<>();
         List<AddressRange> ranges = new ArrayList<>();
@@ -109,8 +99,19 @@ public final class FetchPolicy {
      *     are allowed whatever the allowlist says
      */
     public static FetchPolicy of(Collection<String> allowed, String... configuredUrls) {
+        return of(allowed, false, configuredUrls);
+    }
+
+    /**
+     * @param blockPrivate whether private addresses (10/8, 172.16/12, 192.168/16, 100.64/10,
+     *     fc00::/7) are refused unless the allowlist names them or a configured URL is there:
+     *     where every authority this deployment watches publishes on the internet, a
+     *     certificate naming an address inside the network is not a question about revocation
+     */
+    public static FetchPolicy of(Collection<String> allowed, boolean blockPrivate, String... configuredUrls) {
         return new FetchPolicy(
                 allowed == null ? List.of() : allowed,
+                blockPrivate,
                 Arrays.stream(configuredUrls).filter(Objects::nonNull).toList());
     }
 
@@ -165,15 +166,22 @@ public final class FetchPolicy {
             throw new IOException("Unknown host " + name, e);
         }
         for (InetAddress address : addresses) {
-            if (isNeverFetched(address)) {
+            // The same addresses every outbound connection here refuses (OUT-8).
+            String never = OutboundAddressPolicy.refusal(address);
+            if (never != null) {
                 throw new RefusedDestinationException(
-                        name + " resolves to " + address.getHostAddress()
-                                + ", a link-local or metadata address that is never fetched from");
+                        name + " resolves to " + address.getHostAddress() + ", " + never + ", which is never fetched from");
             }
             boolean allowed = allowedByName || inRange(address);
             if (address.isLoopbackAddress() && !allowed) {
                 throw new RefusedDestinationException(name + " resolves to " + address.getHostAddress()
                         + ", a loopback address; name the host in cert-alert.revocation.allowed-hosts to "
+                        + "fetch from it");
+            }
+            // Private networks (OUT-5), an IPv6 address carrying one among them.
+            if (blockPrivate && !allowed && OutboundAddressPolicy.isPrivate(address)) {
+                throw new RefusedDestinationException(name + " resolves to " + address.getHostAddress()
+                        + ", a private address; name the host in cert-alert.revocation.allowed-hosts to "
                         + "fetch from it");
             }
             if (isRestricted() && !allowed) {
@@ -208,28 +216,6 @@ public final class FetchPolicy {
     private boolean inRange(InetAddress address) {
         for (AddressRange range : ranges) {
             if (range.matches(address)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Link-local, metadata, unspecified and multicast: refused whatever is configured. */
-    public static boolean isNeverFetched(InetAddress address) {
-        if (address.isLinkLocalAddress() || address.isAnyLocalAddress() || address.isMulticastAddress()) {
-            return true;
-        }
-        for (AddressRange metadata : METADATA) {
-            if (metadata.matches(address)) {
-                return true;
-            }
-        }
-        if (NAT64.matches(address)) {
-            byte[] bytes = address.getAddress();
-            try {
-                InetAddress embedded = Inet4Address.getByAddress(Arrays.copyOfRange(bytes, 12, 16));
-                return isNeverFetched(embedded) || embedded.isLoopbackAddress();
-            } catch (UnknownHostException e) {
                 return true;
             }
         }

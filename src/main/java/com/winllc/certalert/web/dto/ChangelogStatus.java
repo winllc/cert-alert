@@ -11,7 +11,8 @@ import java.time.Instant;
  * @param lastChangeNumber the last change it processed
  * @param firstAvailableNumber lowest change the directory still holds, where it says
  * @param lastAvailableNumber highest change the directory has recorded, where it says
- * @param lag how far behind the directory it is, where both are known
+ * @param lag how far behind the directory it is, where both are known; negative when it has read
+ *     further than the directory says it has written (a reset changelog, or another server)
  * @param changesApplied changes that altered the cache
  * @param changesIgnored changes to entries this application does not track
  * @param gapsDetected times the directory discarded changes before they were read

@@ -6,10 +6,12 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import javax.naming.InvalidNameException;
 import javax.naming.ldap.LdapName;
 import javax.naming.ldap.Rdn;
+import javax.security.auth.x500.X500Principal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -32,6 +34,14 @@ final class X509Identifiers {
     /** Subject attributes that identify one person, rather than name or describe them. */
     private static final Set<String> NAMING_ATTRIBUTES = Set.of("uid", "emailaddress", "e", "mail");
 
+    /**
+     * Keywords for the address attributes, which RFC 2253 output otherwise gives only as a
+     * dotted OID with a hex value - so they would never match the names above.
+     */
+    private static final Map<String, String> ADDRESS_KEYWORDS = Map.of(
+            "1.2.840.113549.1.9.1", "EMAILADDRESS",
+            "0.9.2342.19200300.100.1.3", "MAIL");
+
     private X509Identifiers() {}
 
     /** Lowercased candidate identifiers, in the order they were found. */
@@ -43,7 +53,7 @@ final class X509Identifiers {
     }
 
     private static void addSubjectAttributes(X509Certificate certificate, Collection<String> identifiers) {
-        String subject = certificate.getSubjectX500Principal().getName();
+        String subject = certificate.getSubjectX500Principal().getName(X500Principal.RFC2253, ADDRESS_KEYWORDS);
         try {
             LdapName name = new LdapName(subject);
             for (Rdn rdn : name.getRdns()) {

@@ -80,6 +80,9 @@ import org.springframework.web.context.WebApplicationContext;
 @ActiveProfiles("test")
 class ExpiryNotificationJourneyTest {
 
+    @Autowired
+    private com.winllc.certalert.alert.AlertDispatcher alertDispatcher;
+
     private static final String OPERATORS = "pki-team@example.gov";
 
     @TestConfiguration
@@ -221,7 +224,9 @@ class ExpiryNotificationJourneyTest {
                 TestCertificates.expiringIn("web01.example.gov", Duration.ofSeconds(2)));
 
         syncService.syncUsers();
+        delivered();
         syncService.syncServers();
+        delivered();
         Long olive = userId("olive");
         Long quinn = userId("quinn");
         Long web01 = serverId("web01");
@@ -232,7 +237,9 @@ class ExpiryNotificationJourneyTest {
 
         Thread.sleep(Duration.ofSeconds(3).toMillis());
         syncService.syncUsers();
+        delivered();
         syncService.syncServers();
+        delivered();
 
         // The server's point of contact reads about the server, not about themselves.
         for (String reader : List.of("pat", "quinn")) {
@@ -459,13 +466,16 @@ class ExpiryNotificationJourneyTest {
         person("rhea", "Rhea Added", "rhea@example.gov");
         server("db01", new String[0], TestCertificates.expiringIn("db01.example.gov", Duration.ofSeconds(2)));
         syncService.syncUsers();
+        delivered();
         syncService.syncServers();
+        delivered();
         Long db01 = serverId("db01");
         contactService.addUser(db01, userId("rhea"), "admin");
         contactService.addEmail(db01, "dba-team@example.gov", "admin");
 
         Thread.sleep(Duration.ofSeconds(3).toMillis());
         refreshService.refresh();
+        delivered();
 
         String page = notificationsOf(signIn("rhea"));
         assertThat(JsonPath.<Integer>read(page, "$.content.length()")).isEqualTo(1);
@@ -606,6 +616,16 @@ class ExpiryNotificationJourneyTest {
             }
             return null;
         } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Alerts are delivered on a thread of their own once the sweep's page commits (NOTIFY-3). */
+    private void delivered() {
+        try {
+            assertThat(alertDispatcher.awaitDelivered(java.time.Duration.ofSeconds(30))).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
     }

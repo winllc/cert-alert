@@ -267,8 +267,8 @@ class DigestRehearsalTest {
         jdbc.batchUpdate("insert into directory_server_poc (server_id, poc_value) values (?, ?)", pocs);
         jdbc.batchUpdate("insert into server_contact (id, server_id, user_id, email, added_at) values (?, ?, ?, ?, ?)",
                 contacts);
-        jdbc.update("insert into project (id, name, created_at) values (?, ?, ?)", BASE_ID, "Rehearsal",
-                Timestamp.from(now));
+        jdbc.update("insert into project (id, name, name_key, created_at) values (?, ?, ?, ?)", BASE_ID, "Rehearsal",
+                "rehearsal", Timestamp.from(now));
         jdbc.update("insert into project_admin (project_id, user_id) values (?, ?)", BASE_ID, projectAdmin);
         jdbc.batchUpdate("insert into project_server (project_id, server_id) values (?, ?)", members);
         jdbc.batchUpdate("""

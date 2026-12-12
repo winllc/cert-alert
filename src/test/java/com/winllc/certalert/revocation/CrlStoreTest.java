@@ -204,6 +204,147 @@ class CrlStoreTest {
                 .extracting(CrlStore.Fetched::verified).isEqualTo(true);
     }
 
+    /**
+     * OUT-6: a distribution point kept from before such URLs were refused can still hold a
+     * line break. Fetching it fails, and the failure is logged on one line, whatever the URL -
+     * and the error quoting it - holds.
+     */
+    @Test
+    void aUrlHoldingALineBreakIsLoggedOnOneLine() {
+        String forged = "http://pki.example.gov/a.crl\r\n2026-12-12T00:00:00.000Z  WARN 1 --- [main] forged: line";
+        CrlStore store = new CrlStore(properties, FetchPolicy.of(List.of()), clock);
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(CrlStore.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> lines =
+                new ch.qos.logback.core.read.ListAppender<>();
+        lines.start();
+        logger.addAppender(lines);
+        try {
+            assertThat(store.fetch(List.of(forged), null)).isEmpty();
+        } finally {
+            logger.detachAppender(lines);
+        }
+        assertThat(lines.list).extracting(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                .singleElement(org.assertj.core.api.InstanceOfAssertFactories.STRING)
+                .startsWith("Could not fetch a CRL from http://pki.example.gov/a.crl 2026-12-12")
+                .doesNotContain("\r", "\n");
+    }
+
+    /**
+     * OUT-2: what is held is weighed as the heap it takes parsed, not as downloaded. A large
+     * list - 300,000 entries, as a big PKI publishes - with room on the heap for one is held
+     * alone: fetching a second drops the first.
+     */
+    @Test
+    void largeListsAreWeighedByTheHeapTheyTake() {
+        Map<java.math.BigInteger, Instant> revoked = new java.util.HashMap<>();
+        Instant when = Instant.now().minusSeconds(86_400);
+        for (int i = 1; i <= 300_000; i++) {
+            revoked.put(java.math.BigInteger.valueOf(1_000_000_000L + i), when);
+        }
+        byte[] large = ca.crl(Instant.now().minusSeconds(60), Instant.now().plusSeconds(86_400), revoked);
+        long heapOfOne = (long) large.length * CrlStore.HEAP_PER_BYTE;
+        // Downloaded, two would fit the old limit three times over; on the heap only one fits.
+        properties.setCrlCacheMaxBytes(large.length * 6L);
+        properties.setCrlCacheMaxHeap(heapOfOne + heapOfOne / 2);
+        FakeSource source = new FakeSource(Duration.ofSeconds(30), () -> large);
+        CrlStore store = new CrlStore(properties, source, clock);
+
+        assertThat(store.fetch(List.of("http://a.example.gov/big.crl"), null)).isPresent();
+        assertThat(store.fetch(List.of("http://b.example.gov/big.crl"), null)).isPresent();
+
+        assertThat(store.heldHeap()).isEqualTo(heapOfOne).isLessThanOrEqualTo(properties.getCrlCacheMaxHeap());
+        store.fetch(List.of("http://b.example.gov/big.crl"), null);
+        assertThat(source.calls()).as("b is still held").isEqualTo(2);
+        store.fetch(List.of("http://a.example.gov/big.crl"), null);
+        assertThat(source.calls()).as("a was dropped and is fetched again").isEqualTo(3);
+    }
+
+    /** With nothing configured, the lists held may take a share of the heap the JVM may grow to. */
+    @Test
+    void theHeapLimitDefaultsToAShareOfTheMaximumHeap() {
+        CrlStore store = new CrlStore(properties, new FakeSource(Duration.ofSeconds(1), ca::emptyCrl), clock);
+        assertThat(properties.getCrlCacheMaxHeap()).isZero();
+        assertThat(store.heapLimit())
+                .isEqualTo(Runtime.getRuntime().maxMemory() / 100 * CrlStore.DEFAULT_HEAP_PERCENT);
+    }
+
+    /**
+     * OUT-2: a list being downloaded and parsed weighs its full size and more before it can be
+     * weighed, so only two are under way at once; a third waits for one of them.
+     */
+    @Test
+    void noMoreThanTwoListsAreDownloadedAtOnce() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger inside = new AtomicInteger();
+        AtomicInteger most = new AtomicInteger();
+        FakeSource blocking = new FakeSource(Duration.ofSeconds(30), () -> {
+            most.accumulateAndGet(inside.incrementAndGet(), Math::max);
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            inside.decrementAndGet();
+            return ca.emptyCrl();
+        });
+        CrlStore store = new CrlStore(properties, blocking, clock);
+        java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+            List<java.util.concurrent.Future<Optional<CrlStore.Fetched>>> answers = new java.util.ArrayList<>();
+            for (String url : List.of("http://a.example.gov/ca.crl", "http://b.example.gov/ca.crl",
+                    "http://c.example.gov/ca.crl")) {
+                answers.add(workers.submit(() -> store.fetch(List.of(url), null)));
+            }
+            Thread.sleep(300);
+            assertThat(inside.get()).as("downloading at once").isEqualTo(2);
+            release.countDown();
+            for (var answer : answers) {
+                assertThat(answer.get(10, TimeUnit.SECONDS)).isPresent();
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+        assertThat(most.get()).isEqualTo(2);
+        assertThat(blocking.calls()).isEqualTo(3);
+    }
+
+    /**
+     * Waiting for room to download is bounded by the caller's patience, as waiting on somebody
+     * else's download is; and a list not fetched for want of room is not held against its
+     * distribution point - the next caller tries it.
+     */
+    @Test
+    void aCallerWithNoRoomToDownloadGivesUpWithoutHoldingItAgainstThePoint() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        FakeSource slow = new FakeSource(Duration.ofMinutes(5), () -> {
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return ca.emptyCrl();
+        });
+        FakeSource impatient = new FakeSource(Duration.ofMillis(200), ca::emptyCrl);
+        CrlStore store = new CrlStore(properties, slow, clock);
+        java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            workers.submit(() -> store.fetch(List.of("http://a.example.gov/ca.crl"), null));
+            workers.submit(() -> store.fetch(List.of("http://b.example.gov/ca.crl"), null));
+            Thread.sleep(300);
+
+            assertThat(store.fetch(List.of(URL), null, impatient)).isEmpty();
+            assertThat(impatient.calls()).isZero();
+            release.countDown();
+            workers.shutdown();
+            assertThat(workers.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(store.fetch(List.of(URL), null, impatient)).isPresent();
+            assertThat(impatient.calls()).isEqualTo(1);
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
     /** Stands in for the network: counts what it is asked, answers what it is told to. */
     private static class FakeSource implements CrlStore.Source {
 

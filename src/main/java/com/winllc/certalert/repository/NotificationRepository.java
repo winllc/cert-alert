@@ -125,7 +125,12 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     @Query("delete from Notification n where n.kind = :kind")
     int deleteOfKind(@Param("kind") com.winllc.certalert.domain.NotificationKind kind);
 
+    /**
+     * Read notifications older than the cutoff, but none of the kind given: the round-up's
+     * own, which it keeps up to date and removes itself.
+     */
     @Modifying
-    @Query("delete from Notification n where n.createdAt < :cutoff and n.readAt is not null")
-    int deleteReadBefore(@Param("cutoff") Instant cutoff);
+    @Query("delete from Notification n where n.createdAt < :cutoff and n.readAt is not null and n.kind <> :keep")
+    int deleteReadBefore(
+            @Param("cutoff") Instant cutoff, @Param("keep") com.winllc.certalert.domain.NotificationKind keep);
 }

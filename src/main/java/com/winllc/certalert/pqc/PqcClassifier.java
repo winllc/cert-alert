@@ -62,7 +62,23 @@ public final class PqcClassifier {
             LocalDate migrateBy,
             String milestone) {}
 
+    /**
+     * Bumped when a change here gives a certificate a different answer from the same facts and
+     * policy, so that every certificate is classified again (see {@link PqcPolicy#key}). The
+     * standards file has its own revision; this is the code's.
+     *
+     * <p>2: the signature is held to the policy for every post-quantum key, and an unrecognised
+     * one is never quantum-safe (PQX-3).
+     */
+    public static final int RULES = 2;
+
     private PqcClassifier() {}
+
+    /** A post-quantum or composite signature whose post-quantum part the policy does not accept. */
+    private static boolean signatureUnapproved(AlgorithmIds.Resolved signature, PqcStandards.Framework framework) {
+        boolean postQuantum = signature.kind() == AlgorithmIds.Kind.PQ || signature.kind() == AlgorithmIds.Kind.COMPOSITE;
+        return postQuantum && signature.pqName() != null && !framework.approves(signature.pqName());
+    }
 
     public static Classification classify(Facts facts, PqcPolicy policy, LocalDate today) {
         PqcStandards standards = policy.standards();
@@ -99,18 +115,29 @@ public final class PqcClassifier {
             category = PqcStandards.Applies.TRANSITIONAL;
             what = "%s is post-quantum, but its issuer signed it with %s, which is quantum-vulnerable"
                     .formatted(key.label(), signature.family());
-        } else if (!framework.approves(key.pqName())
-                || (signature.kind() == AlgorithmIds.Kind.PQ && signature.pqName() != null
-                        && !framework.approves(signature.pqName()) && !key.keyEstablishment())) {
+        } else if (!framework.approves(key.pqName())) {
             category = PqcStandards.Applies.PQ_UNAPPROVED;
             what = "%s is post-quantum, but %s accepts only %s".formatted(
                     key.label(), framework.name(), String.join(" and ", framework.approvedPq()));
+        } else if (signatureUnapproved(signature, framework)) {
+            // The signature is held to the policy whatever the key is - an ML-KEM key
+            // included - and a composite by its post-quantum half (PQX-3).
+            category = PqcStandards.Applies.PQ_UNAPPROVED;
+            what = "%s is post-quantum, but its issuer signed it with %s, and %s accepts only %s".formatted(
+                    key.label(), signature.label(), framework.name(), String.join(" and ", framework.approvedPq()));
+        } else if (signature.kind() == AlgorithmIds.Kind.UNKNOWN) {
+            // Quantum-safe means signed post-quantum; a signature this cannot name is not
+            // shown to be (PQX-3).
+            return new Classification(
+                    PqcReadiness.UNKNOWN, key.label(), signatureLabel,
+                    ("%s is a post-quantum key %s accepts, but its signature (%s) is not one this recognises, "
+                            + "so its standing cannot be judged; check it by hand.")
+                            .formatted(key.label(), framework.name(), signature.label()),
+                    null, null);
         } else {
-            String signed = signature.kind() == AlgorithmIds.Kind.UNKNOWN
-                    ? "; its signature (%s) is not one this recognises".formatted(signature.label())
-                    : signature.kind() == AlgorithmIds.Kind.COMPOSITE
-                            ? ", under a composite signature (%s)".formatted(signature.label())
-                            : ", signed with %s".formatted(signature.label());
+            String signed = signature.kind() == AlgorithmIds.Kind.COMPOSITE
+                    ? ", under a composite signature (%s)".formatted(signature.label())
+                    : ", signed with %s".formatted(signature.label());
             return new Classification(
                     PqcReadiness.QUANTUM_SAFE, key.label(), signatureLabel,
                     "%s is a post-quantum key%s. %s accepts it.".formatted(key.label(), signed, framework.name()),
