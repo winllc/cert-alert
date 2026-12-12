@@ -3880,9 +3880,23 @@ before it. The rule for this repository's migrations:
    `canExecuteInTransaction()` false, as V42 is, and builds the index the ordinary way on H2
    (or, for an expression index such as V43's `lower(dn)`, which H2 cannot build, not at all).
    For it, Flyway's own lock is held for the session (`spring.flyway.postgresql.transactional-lock:
-   false` in `application-postgres.yml`); in a transaction it would wait for the index build and
-   the build for it, for ever. A new `CHECK` or foreign key on such a table is added `NOT VALID`
-   and validated in a later statement; a backfill goes in batches.
+   false` in `application.yml`, so that it holds on PostgreSQL with or without the postgres
+   profile); in a transaction it would wait for the index build and the build for it, for ever.
+   A new `CHECK` or foreign key on such a table is added `NOT VALID` and validated in a later
+   statement; a backfill goes in batches.
+
+**If a `CONCURRENTLY` migration is interrupted** (V42, V43, V46 or V49: a lock timeout, a
+cancelled query, a pod killed while the index was building), it cannot be rolled back as a
+whole, so Flyway records it as failed in `flyway_schema_history`, and from then on every
+replica refuses to start: "Validate failed: ... Detected failed migration to version 42 ...
+Please remove any half-completed changes then run repair to fix the schema history." Nothing
+needs removing by hand. Run `flyway repair` against the database, with the Flyway command line
+pointed at the same URL, user and schema as the application; it removes the failed row from
+the history (and lines the recorded checksums up with the release's migrations). Then start the application again: the migration runs again, drops any
+index the interrupted build left invalid, and builds it again. Without the Flyway command
+line, the same repair is `DELETE FROM flyway_schema_history WHERE success = false;` in `psql`,
+as the application's database user, once you have checked that the only failed row is that
+migration's.
 
 Older migrations predate rule 5 and are not changed (Flyway checks that an applied migration
 is never edited). Two of them take a long exclusive lock on a large table: V18 (a unique
