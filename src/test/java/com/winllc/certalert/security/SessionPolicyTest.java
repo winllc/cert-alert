@@ -141,6 +141,38 @@ class SessionPolicyTest {
         assertThat(all.stream().filter(this::stillHeld).toList()).containsExactly(latest);
     }
 
+    /**
+     * A session that signs in again as somebody else stops counting against the first person:
+     * once it ends, the first person's next sign-in is their only session, not one too many.
+     * And signing in twice in the same session is one session, not two.
+     */
+    @Test
+    void aSessionThatSignsInAsSomebodyElseStopsCountingForTheFirst() {
+        EnsSecurityProperties properties = new EnsSecurityProperties();
+        properties.getSession().setMaxPerUser(2);
+        policy = new SessionPolicy(properties, mock(SessionAudit.class), Clock.systemUTC(),
+                mockProvider(), mockProvider());
+
+        MockHttpSession shared = session();
+        signIn(shared, PAT);
+        signIn(shared, QUINN);
+        destroy(shared);
+
+        MockHttpSession first = session();
+        MockHttpSession second = session();
+        signIn(first, PAT);
+        signIn(first, PAT);
+        signIn(second, PAT);
+
+        assertThat(Stream.of(first, second).filter(this::stillHeld).toList())
+                .containsExactly(first, second);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> mockProvider() {
+        return mock(ObjectProvider.class);
+    }
+
     private MockHttpSession session() {
         return new MockHttpSession(null, "session-" + ids.incrementAndGet());
     }

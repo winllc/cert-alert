@@ -364,11 +364,18 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         String id = session.getId();
         int max = properties.getSession().getMaxPerUser();
         List<Held> ended = new ArrayList<>();
+        // A session that signs in again as somebody else is no longer theirs to count.
+        String previous = holders.get(id);
+        if (previous != null && !previous.equals(user)) {
+            forget(id);
+        }
         // Added and trimmed in one step. Taking the list out of the map first and adding to it
         // after let a session ending at the same moment drop the still-empty list from the
         // map in between, and this session went into a list nobody counted.
         byUser.compute(user, (key, current) -> {
             List<Held> held = current == null ? new ArrayList<>() : current;
+            // Signing in again in the same session is still one session.
+            held.removeIf(entry -> entry.sessionId().equals(id));
             held.add(new Held(id, now));
             holders.put(id, user);
             if (max > 0) {
