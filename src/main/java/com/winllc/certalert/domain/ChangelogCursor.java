@@ -113,17 +113,22 @@ public class ChangelogCursor {
     }
 
     /**
-     * Records that the directory has discarded changes this cursor had not reached, and
-     * jumps to where its history now begins.
+     * Records that the directory discarded changes this cursor had not reached, or started
+     * its numbering again, and takes up the position to follow on from - backwards, after a
+     * reset.
      */
-    public void recordGap(long firstAvailableNumber) {
+    public void recordGap(long position) {
         this.gapsDetected++;
-        this.lastChangeNumber = firstAvailableNumber - 1;
+        this.lastChangeNumber = position;
     }
 
-    /** How far behind the directory this cursor is, where the directory reported a bound. */
+    /**
+     * How far behind the directory this cursor is, where the directory reported a bound.
+     * Negative when the cursor is ahead of it - the directory's changelog was reset, or this
+     * is another server - until the next poll recovers.
+     */
     public Long lag() {
-        return lastAvailableNumber == null ? null : Math.max(0, lastAvailableNumber - lastChangeNumber);
+        return lastAvailableNumber == null ? null : lastAvailableNumber - lastChangeNumber;
     }
 
     public Long getId() {

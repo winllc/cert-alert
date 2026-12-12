@@ -2,26 +2,36 @@ package com.winllc.certalert.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 
 import com.winllc.certalert.domain.ChangelogCursor;
+import com.winllc.certalert.ldap.LdapChangelogClient;
 import com.winllc.certalert.repository.ChangelogCursorRepository;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.support.EmbeddedDirectory;
 import com.winllc.certalert.support.TestCertificates;
 import java.time.Duration;
+import javax.naming.directory.SearchControls;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.mockito.Mockito;
+import org.springframework.ldap.CommunicationException;
 import org.springframework.ldap.UncategorizedLdapException;
+import org.springframework.ldap.core.ContextMapper;
+import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Switching the connector on against an empty cache.
@@ -55,6 +65,9 @@ class ChangelogFirstRunTest {
 
     @Autowired
     private DirectoryServerRepository serverRepository;
+
+    @Autowired
+    private LdapChangelogClient changelogClient;
 
     @BeforeAll
     static void startDirectory() {
@@ -154,5 +167,29 @@ class ChangelogFirstRunTest {
 
         // No position, so the next poll starts the import over rather than following on.
         assertThat(cursorStore.find()).isEmpty();
+    }
+
+    /**
+     * A bounds read that times out on the very first poll. Taken for "the directory publishes
+     * none", it had the connector import the tree and take up a position at 0, then replay
+     * the whole retained changelog, or trip a gap and import again, once the bounds came back.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aBoundsReadThatFailsTakesUpNoPosition() {
+        LdapTemplate real = (LdapTemplate) ReflectionTestUtils.getField(changelogClient, "ldapTemplate");
+        LdapTemplate failing = Mockito.spy(real);
+        doThrow(new CommunicationException(new javax.naming.CommunicationException("read timed out")))
+                .when(failing)
+                .search(eq(""), anyString(), any(SearchControls.class), any(ContextMapper.class));
+        ReflectionTestUtils.setField(changelogClient, "ldapTemplate", failing);
+        try {
+            assertThatThrownBy(() -> connector.pollOnce()).isInstanceOf(CommunicationException.class);
+        } finally {
+            ReflectionTestUtils.setField(changelogClient, "ldapTemplate", real);
+        }
+
+        assertThat(cursorStore.find()).isEmpty();
+        assertThat(userRepository.count()).isZero();
     }
 }

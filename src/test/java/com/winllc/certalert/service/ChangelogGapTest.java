@@ -1,14 +1,20 @@
 package com.winllc.certalert.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.domain.ChangelogCursor;
 import com.winllc.certalert.domain.SyncJob;
+import com.winllc.certalert.ldap.LdapChangelogClient;
 import com.winllc.certalert.repository.ChangelogCursorRepository;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.support.EmbeddedDirectory;
+import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
@@ -16,9 +22,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.ldap.UncategorizedLdapException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /**
  * What happens when the directory discards changes the connector never reached.
@@ -52,6 +60,13 @@ class ChangelogGapTest {
 
     @Autowired
     private JobLocks locks;
+
+    @Autowired
+    private LdapChangelogClient client;
+
+    /** Real for every case but one, which needs a recovery sweep that fails. */
+    @MockitoSpyBean
+    private DirectorySyncService syncService;
 
     @BeforeAll
     static void startDirectory() {
@@ -106,8 +121,10 @@ class ChangelogGapTest {
         assertThat(cursor.getFirstAvailableNumber()).isNotNull();
 
         // The sweep it ran is what makes the cache right again: every person the directory
-        // holds is cached, including the ones whose changes were lost.
-        assertThat(userRepository.count()).isEqualTo(RETAINED_CHANGES + 3);
+        // holds is cached, including the ones whose changes were lost. (The directory is
+        // shared with the other cases here, which add people of their own.)
+        assertThat(userRepository.findAll().stream().filter(user -> user.getUid().startsWith("gap")).count())
+                .isEqualTo(RETAINED_CHANGES + 3);
     }
 
     @Test
@@ -147,5 +164,70 @@ class ChangelogGapTest {
         assertThat(recovery.isAlive()).isFalse();
         assertThat(userRepository.findAll().stream().filter(user -> user.getUid().startsWith("busy")).count())
                 .isEqualTo(RETAINED_CHANGES + 3);
+    }
+
+    /**
+     * A recovery sweep that fails leaves the cursor where it was. Moved first, it would look
+     * contiguous with the changelog, and nothing would run the recovery again.
+     */
+    @Test
+    void aRecoverySweepThatFailsLeavesTheGapToBeRecoveredAgain() {
+        serverRepository.deleteAll();
+        userRepository.deleteAll();
+        cursorRepository.deleteAll();
+        connector.pollOnce();
+        long startedAt = cursorStore.find().orElseThrow().getLastChangeNumber();
+        for (int i = 0; i < RETAINED_CHANGES + 3; i++) {
+            directory.addUser("retry%d".formatted(i), "Retry Person %d".formatted(i), "retry%d@example.gov".formatted(i));
+        }
+        doThrow(new UncategorizedLdapException("the directory went away"))
+                .doCallRealMethod()
+                .when(syncService)
+                .syncServers();
+
+        assertThatThrownBy(() -> connector.pollOnce()).isInstanceOf(UncategorizedLdapException.class);
+
+        ChangelogCursor untouched = cursorStore.find().orElseThrow();
+        assertThat(untouched.getLastChangeNumber()).isEqualTo(startedAt);
+        assertThat(untouched.getGapsDetected()).isZero();
+
+        // The next poll finds the same gap and recovers it.
+        connector.pollOnce();
+
+        ChangelogCursor recovered = cursorStore.find().orElseThrow();
+        assertThat(recovered.getGapsDetected()).isEqualTo(1);
+        assertThat(recovered.getLastChangeNumber()).isEqualTo(client.readBounds().last());
+        verify(syncService, times(2)).syncServers();
+    }
+
+    /**
+     * A cursor past the directory's newest change: a changelog re-initialised or restored,
+     * or another server with its own numbering. Before, the connector read nothing until the
+     * numbers caught up, and said it was live meanwhile.
+     */
+    @Test
+    void aCursorAheadOfTheDirectoryIsTreatedAsAReset() {
+        serverRepository.deleteAll();
+        userRepository.deleteAll();
+        cursorRepository.deleteAll();
+        String before = directory.addUser("reset0", "Reset Person", "reset0@example.gov");
+        long last = client.readBounds().last();
+        ChangelogCursor ahead = cursorStore.loadOrCreate(last + 1_000_000, Instant.now());
+        cursorStore.recordPoll(ahead.getId(), Instant.now(), client.readBounds());
+        assertThat(cursorStore.find().orElseThrow().lag()).isNegative();
+
+        connector.pollOnce();
+
+        ChangelogCursor cursor = cursorStore.find().orElseThrow();
+        assertThat(cursor.getGapsDetected()).isEqualTo(1);
+        assertThat(cursor.getLastChangeNumber()).isEqualTo(last);
+        // The sweep put back what the cache could not have learnt from the changelog.
+        assertThat(userRepository.findByDn(before)).isPresent();
+
+        // And it follows the directory's numbering from there.
+        String after = directory.addUser("reset1", "Reset Person One", "reset1@example.gov");
+        connector.pollOnce();
+        assertThat(userRepository.findByDn(after)).isPresent();
+        assertThat(cursorStore.find().orElseThrow().lag()).isZero();
     }
 }

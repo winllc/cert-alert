@@ -33,6 +33,9 @@ public class LdapChangelogClient {
     /** Said once: a directory that compares change numbers as text does so on every poll. */
     private volatile boolean textOrderingNoted;
 
+    /** Said once while the bounds cannot be read, and again if they are lost after coming back. */
+    private volatile boolean boundsMissingNoted;
+
     public LdapChangelogClient(ChangelogConnection connection, ChangelogProperties properties) {
         this.ldapTemplate = connection.template();
         this.properties = properties;
@@ -42,8 +45,11 @@ public class LdapChangelogClient {
      * The range of change numbers the directory still holds, read from the root DSE.
      *
      * <p>Returns {@link ChangelogBounds#UNKNOWN} rather than failing when the directory
-     * publishes nothing: the bounds inform gap detection and lag reporting, and neither is
-     * worth stopping the connector over.
+     * publishes nothing, or will not show this account what it publishes: the bounds inform
+     * gap detection and lag reporting, and the connector can follow without them. A read
+     * that fails because the directory could not be reached is another matter, and is
+     * thrown: taken for "no bounds", it would have a first start take up a position at 0,
+     * and a poll go on without the checks the bounds make.
      */
     public ChangelogBounds readBounds() {
         SearchControls controls = new SearchControls();
@@ -60,10 +66,31 @@ public class LdapChangelogClient {
                                 readLong(attributes, properties.getFirstChangeNumberAttribute()),
                                 readLong(attributes, properties.getLastChangeNumberAttribute()));
                     });
-            return found.isEmpty() ? ChangelogBounds.UNKNOWN : found.getFirst();
+            ChangelogBounds bounds = found.isEmpty() ? ChangelogBounds.UNKNOWN : found.getFirst();
+            if (bounds.first() == null && bounds.last() == null) {
+                noteBoundsMissing("the root DSE shows neither '" + properties.getFirstChangeNumberAttribute()
+                        + "' nor '" + properties.getLastChangeNumberAttribute() + "'", null);
+            } else {
+                boundsMissingNoted = false;
+            }
+            return bounds;
         } catch (RuntimeException e) {
-            log.debug("Directory published no change number bounds on the root DSE", e);
+            if (TransientFailure.couldSucceedLater(e)) {
+                throw e;
+            }
+            noteBoundsMissing("reading them failed: " + e, e);
             return ChangelogBounds.UNKNOWN;
+        }
+    }
+
+    private void noteBoundsMissing(String why, RuntimeException e) {
+        if (!boundsMissingNoted) {
+            boundsMissingNoted = true;
+            log.warn("The directory's changelog bounds are not available ({}). Following without them: a trimmed "
+                    + "or reset changelog cannot be detected, and lag is not reported.", why);
+        }
+        if (e != null) {
+            log.debug("Reading the changelog bounds failed", e);
         }
     }
 
@@ -118,7 +145,22 @@ public class LdapChangelogClient {
             if (raw.size() > window.size()) {
                 noteTextOrdering(raw.size() - window.size());
             }
-            return new Batch(window, window.isEmpty() ? afterChangeNumber : window.getLast().changeNumber());
+            if (!window.isEmpty()) {
+                return new Batch(window, window.getLast().changeNumber());
+            }
+            // An empty window says nothing on its own: the directory may not have got this
+            // far yet, or the numbers here may be trimmed, filtered out or never written. Left
+            // there, a cursor whose next window holds nothing would read it again for ever. A
+            // change numbered beyond the window says the directory has got past it, and how
+            // far: as far as that, the window can be read as it is when the bounds are known.
+            Long reached = furthestBeyond(raw, afterChangeNumber, to);
+            if (reached == null) {
+                reached = furthestBeyond(search(MessageFormat.format(properties.getFilter(), String.valueOf(from),
+                        String.valueOf(Long.MAX_VALUE)), batchSize), afterChangeNumber, to);
+            }
+            return reached == null
+                    ? new Batch(List.of(), afterChangeNumber)
+                    : readChanges(afterChangeNumber, batchSize, reached);
         }
         // Only what the directory had recorded when the poll began: a change numbered after
         // that may still be being written, and is read next time.
@@ -161,6 +203,18 @@ public class LdapChangelogClient {
             }
         }
         return found;
+    }
+
+    /** The highest number among these past {@code to}, which the directory has therefore reached. */
+    private static Long furthestBeyond(List<ChangelogEntry> entries, long after, long to) {
+        Long furthest = null;
+        for (ChangelogEntry entry : entries) {
+            if (entry.changeNumber() > to && entry.changeNumber() > after
+                    && (furthest == null || entry.changeNumber() > furthest)) {
+                furthest = entry.changeNumber();
+            }
+        }
+        return furthest;
     }
 
     private static List<ChangelogEntry> within(List<ChangelogEntry> entries, long after, long to) {

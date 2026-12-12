@@ -3929,7 +3929,25 @@ time and writes after each, so a crash mid-batch re-applies at most that batch.
 **Gaps are the interesting case.** A changelog is trimmed as it ages. If the directory has
 discarded changes the connector never reached, the cache is missing them and no amount of
 further reading will find them — so that triggers a full sweep rather than carrying on
-quietly wrong. It is counted in `gapsDetected` either way.
+quietly wrong. The cursor moves only once the sweep has finished, to the newest change the
+directory had recorded when it began: a sweep that fails, or a restart part-way through,
+leaves the gap in place for the next poll to recover again. It is counted in `gapsDetected`
+either way.
+
+**A reset is treated the same way.** Where the cursor is past the directory's
+`lastChangeNumber` — a changelog re-initialised or restored from a backup, or a connection
+that has moved to another server, whose retro changelog numbers its own changes — the
+connector sweeps and starts again from that server's numbering, rather than reading nothing
+until the new numbers catch up with the old. Until it has, `lag` is negative and the badge
+says *Ahead of the directory*.
+
+**Without bounds.** A directory that publishes no `firstChangeNumber` and `lastChangeNumber`
+on its root DSE, or will not show them to the connector's account, is followed without them,
+with one warning in the log; gaps and resets cannot be detected then. A first start then
+follows from the start of what the changelog keeps. A window with nothing in it is stepped
+over once a change numbered beyond it shows the directory has got past it. A bounds read that
+fails because the directory cannot be reached is a failed poll, retried with back-off, and
+no longer taken for "no bounds".
 
 That sweep, and the first-run import, take the same `users` and `servers` locks as the
 scheduled and manual sweeps and are audited as jobs like them. Where one of those is already
@@ -3953,8 +3971,8 @@ bound to save that second read.
 | `GET`  | `/api/v1/changelog`         | Position, lag, counters and the last error  |
 | `POST` | `/api/v1/changelog/poll`    | Read one batch now (admin)                  |
 
-The page header shows a badge — *Live · change 4,182*, or how far behind it is — whenever
-the connector is switched on.
+The page header shows a badge — *Live · change 4,182*, how far behind it is, or *Ahead of
+the directory* — whenever the connector is switched on.
 
 **Where it has been run.** Against 389 Directory Server's retro changelog, which is what
 the compose stand-in publishes: switch the connector on and an `ldapmodify` against the

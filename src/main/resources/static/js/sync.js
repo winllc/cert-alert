@@ -28,6 +28,11 @@
             } else if (lag != null && lag > 0) {
                 tone = 'bg-yellow-lt';
                 label = lag + ' change' + (lag === 1 ? '' : 's') + ' behind';
+            } else if (lag != null && lag < 0) {
+                // Read further than the directory says it has written: its changelog was
+                // reset, or this is another server. The next poll recovers with a sweep.
+                tone = 'bg-yellow-lt';
+                label = 'Ahead of the directory';
             }
             var detail = status.lastChangeNumber == null ? '' : ' · change ' + status.lastChangeNumber;
             $badge.removeClass('d-none')
