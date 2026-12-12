@@ -4,6 +4,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -345,6 +346,32 @@ class AdminPageTest {
         mockMvc.perform(get("/api/v1/sync/runs").with(admin())).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/sync/runs").with(user("inspector").roles("USER", "AUDITOR")))
                 .andExpect(status().isOk());
+    }
+
+    /**
+     * SEC-4: Spring MVC answers HEAD from the GET handler, so a rule that names GET alone
+     * leaves HEAD to whatever comes after it. Every path some rule opens to GET for
+     * administrators and auditors only must refuse a reader's HEAD as it refuses the GET.
+     */
+    @Test
+    void headIsNoMorePermissiveThanGetOnTheReadOnlyRules() throws Exception {
+        for (String path : List.of(
+                "/api/v1/sync/runs",
+                "/api/v1/sync/prune/preview",
+                "/api/v1/sync/certificate-cleanup/preview",
+                "/admin",
+                "/api/v1/audit/summary",
+                "/admin/integrations",
+                "/admin/email-templates",
+                "/admin/audit",
+                "/admin/license",
+                "/api/v1/admin/audit/events")) {
+            int getStatus = mockMvc.perform(get(path).with(reader())).andReturn().getResponse().getStatus();
+            int headStatus = mockMvc.perform(head(path).with(reader())).andReturn().getResponse().getStatus();
+            org.assertj.core.api.Assertions.assertThat(headStatus)
+                    .as("HEAD %s as a reader (GET gave %d)", path, getStatus)
+                    .isEqualTo(403);
+        }
     }
 
     /** The header badge reads the changelog's status for everybody, but not its last error. */

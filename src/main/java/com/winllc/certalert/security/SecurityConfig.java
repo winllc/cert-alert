@@ -178,6 +178,11 @@ public class SecurityConfig {
                         "/api/v1/sync/prune/preview",
                         "/api/v1/sync/certificate-cleanup/preview")
                 .hasAnyRole("ADMIN", "AUDITOR")
+                // Every other method on them, HEAD above all: Spring MVC answers HEAD from the
+                // GET handler, so without this a plain user ran the preview (SEC-4).
+                .requestMatchers(
+                        "/api/v1/sync/runs", "/api/v1/sync/prune/preview", "/api/v1/sync/certificate-cleanup/preview")
+                .hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/v1/admin/**")
                 .hasAnyRole("ADMIN", "AUDITOR")
                 .requestMatchers(HttpMethod.POST, "/api/v1/admin/audit/verify")
