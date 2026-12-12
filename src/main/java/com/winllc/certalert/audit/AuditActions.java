@@ -22,7 +22,7 @@ public final class AuditActions {
             "email-template.changed", "email-template.reverted", "email-template.reset", "email-template.test-sent",
             "allowed-base-dn.added", "allowed-base-dn.removed",
             // license
-            "license.installed", "license.rejected", "license.mode-changed", "license.limit-exceeded",
+            "license.install-requested", "license.installed", "license.rejected", "license.mode-changed", "license.limit-exceeded",
             // data
             "project.created", "project.updated", "project.deleted",
             // system

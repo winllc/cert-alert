@@ -212,6 +212,45 @@ class AuditChainTest {
                 .contains("\"count\":5", "\"fromSeq\":" + (head + 1), "\"toSeq\":" + (head + 5)));
     }
 
+    /**
+     * The daily prune landing while a verification walks the trail. It deletes events ahead
+     * of the walk, which then found a gap and reported the trail broken, at ALERT severity.
+     */
+    @Test
+    void pruningWhileAVerificationRunsIsNotABreak() {
+        Instant old = Instant.now().minus(Duration.ofDays(40));
+        long head = store.headSeq();
+        for (int i = 0; i < 6; i++) {
+            audit.record(event("test.old").time(old.plusSeconds(i)));
+        }
+        audit.record(event("test.recent"));
+        audit.record(event("test.recent"));
+        properties.setRetentionDays(30);
+
+        // Two events a page, and the prune between the first page and the second.
+        AuditStore walking = org.mockito.Mockito.mock(AuditStore.class);
+        java.util.concurrent.atomic.AtomicBoolean pruned = new java.util.concurrent.atomic.AtomicBoolean();
+        org.mockito.Mockito.when(walking.chainState()).thenAnswer(invocation -> store.chainState());
+        org.mockito.Mockito.when(walking.after(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenAnswer(invocation -> {
+                    long after = invocation.getArgument(0);
+                    if (after > 0 && pruned.compareAndSet(false, true)) {
+                        assertThat(retention.prune()).isEqualTo(6);
+                    }
+                    return store.after(after, 2);
+                });
+
+        AuditVerifier.Result result = new AuditVerifier(walking).verify();
+
+        assertThat(pruned).isTrue();
+        assertThat(result.intact()).as(result.summary()).isTrue();
+        assertThat(result.anchorSeq()).isEqualTo(head + 7);
+        // And a gap that retention did not leave is still a break.
+        jdbc.update("delete from audit_event where seq = ?", head + 8);
+        assertThat(verifier.verify().intact()).isFalse();
+        repository.deleteAll();
+    }
+
     @Test
     void verificationAfterPruningReportsTheAnchor() {
         Instant old = Instant.now().minus(Duration.ofDays(40));

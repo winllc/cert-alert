@@ -141,25 +141,58 @@ public class AuditLog {
         independent.executeWithoutResult(status -> pending().touch());
     }
 
-    /** The fields every event from this installation carries. */
+    /** How long an origin without the installation id is used before the id is asked for again. */
+    static final java.time.Duration INSTALLATION_RETRY = java.time.Duration.ofMinutes(1);
+
+    /** An origin whose installation id could not be read, and when to try again; null for none. */
+    private volatile Incomplete incomplete;
+
+    private record Incomplete(AuditFormat.Origin origin, long retryAt) {}
+
+    /**
+     * The fields every event from this installation carries. Kept once complete; where the
+     * installation id cannot be read - the license store briefly unreachable at startup -
+     * the events go out without it meanwhile, and it is asked for again a minute later,
+     * rather than left off every event for the life of the process.
+     */
     public AuditFormat.Origin origin() {
         AuditFormat.Origin current = origin;
-        if (current == null) {
-            String version = build.getIfAvailable() == null ? null : build.getIfAvailable().getVersion();
-            String installation;
-            try {
-                installation = licenses.installationId();
-            } catch (RuntimeException e) {
-                installation = null;
-            }
-            current = new AuditFormat.Origin(
-                    LicensingConfiguration.PRODUCT,
-                    version == null || version.isBlank() ? "dev" : version,
-                    hostname(),
-                    installation);
+        if (current != null) {
+            return current;
+        }
+        Incomplete waiting = incomplete;
+        if (waiting != null && System.nanoTime() - waiting.retryAt() < 0) {
+            return waiting.origin();
+        }
+        String version = build.getIfAvailable() == null ? null : build.getIfAvailable().getVersion();
+        String installation;
+        try {
+            installation = licenses.installationId();
+        } catch (RuntimeException e) {
+            log.warn("The installation id could not be read for the audit trail; events go without it until it "
+                    + "can be: {}", e.getMessage());
+            installation = null;
+        }
+        current = new AuditFormat.Origin(
+                LicensingConfiguration.PRODUCT,
+                version == null || version.isBlank() ? "dev" : version,
+                hostname(),
+                installation);
+        if (installation != null) {
             origin = current;
+            incomplete = null;
+        } else {
+            incomplete = new Incomplete(current, System.nanoTime() + INSTALLATION_RETRY.toNanos());
         }
         return current;
+    }
+
+    /** Asks for the installation id again at the next event: for a test. */
+    void retryOriginNow() {
+        Incomplete waiting = incomplete;
+        if (waiting != null) {
+            incomplete = new Incomplete(waiting.origin(), System.nanoTime());
+        }
     }
 
     private List<AuditRecord> prepare(Collection<AuditRecord> events) {

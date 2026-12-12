@@ -77,6 +77,14 @@ public class AuditVerifier {
                 break;
             }
             for (StoredEvent event : page) {
+                if (anchor != null && event.seq() != previousSeq + 1 && prunedUnderTheWalk(event)) {
+                    // Retention pruned the events ahead of this walk while it ran: where the
+                    // chain now starts at this event, exactly as retention left it, it is the
+                    // anchor - the same judgement made of the first event - and not a break.
+                    anchor = event.seq();
+                    anchorPrev = AuditFormat.prevHashOf(AuditFormat.bodyOf(event.line()));
+                    previousHash = null;
+                }
                 String problem = check(event, anchor == null ? null : previousHash, previousSeq);
                 if (anchor == null) {
                     anchor = event.seq();
@@ -114,6 +122,16 @@ public class AuditVerifier {
                             + head.lastSeq() + ")");
         }
         return new Result(true, checked, anchor, anchorPrev, anchor == null ? null : previousSeq, null, null);
+    }
+
+    /** Whether retention, as it stands now, pruned through the event just before this one. */
+    private boolean prunedUnderTheWalk(StoredEvent event) {
+        if (event.line() == null || event.line().length() < 75) {
+            return false;
+        }
+        AuditStore.ChainState now = store.chainState();
+        return now.prunedThroughSeq() == event.seq() - 1
+                && anchorProblem(now, event.seq(), AuditFormat.prevHashOf(AuditFormat.bodyOf(event.line()))) == null;
     }
 
     /** Why the oldest retained event is not where the chain starts or retention's pruning left it, or null. */

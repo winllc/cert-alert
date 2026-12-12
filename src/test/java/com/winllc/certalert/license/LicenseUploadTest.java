@@ -35,6 +35,7 @@ import org.springframework.web.context.WebApplicationContext;
  */
 @SpringBootTest
 @ActiveProfiles("test")
+@org.springframework.test.context.event.RecordApplicationEvents
 class LicenseUploadTest {
 
     @Autowired
@@ -42,6 +43,13 @@ class LicenseUploadTest {
 
     @Autowired
     private LicenseManager licenses;
+
+    /** Real, but for the cases where its write fails. */
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    private com.winllc.certalert.audit.AuditLog auditLog;
+
+    @Autowired
+    private org.springframework.test.context.event.ApplicationEvents events;
 
     private MockMvc mockMvc;
 
@@ -69,6 +77,45 @@ class LicenseUploadTest {
 
         assertThat(licenses.current().state()).isEqualTo(LicenseState.VALID);
         assertThat(licenses.current().license().orElseThrow().id()).isEqualTo("lic_upload_valid_0001");
+    }
+
+    /**
+     * The audit write failing after the store has the license. Before, the administrator was
+     * told it could not be saved, though it was installed, and nothing heard of the install.
+     */
+    @Test
+    void aLicenseInstalledWhoseRecordFailsIsSaidToBeInstalled() throws Exception {
+        org.mockito.Mockito.doThrow(new IllegalStateException("audit chain head locked"))
+                .when(auditLog).record(org.mockito.ArgumentMatchers.argThat(this::isInstalled));
+        org.mockito.Mockito.doReturn(false)
+                .when(auditLog).recordQuietly(org.mockito.ArgumentMatchers.argThat(this::isInstalled));
+        String license = TestLicenses.license().id("lic_upload_unaudited_0001").sign();
+
+        upload(license)
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attribute("error", allOf(containsString("License installed."),
+                        containsString("audit record of the install could not be written"))));
+
+        assertThat(licenses.current().license().orElseThrow().id()).isEqualTo("lic_upload_unaudited_0001");
+        assertThat(events.stream(com.winllc.certalert.license.LicenseInstalled.class)).hasSize(1);
+    }
+
+    /** One that cannot be recorded as asked for is not installed at all. */
+    @Test
+    void aLicenseWhoseRequestCannotBeRecordedIsNotInstalled() throws Exception {
+        org.mockito.Mockito.doThrow(new IllegalStateException("audit chain head locked"))
+                .when(auditLog).record(org.mockito.ArgumentMatchers.argThat(
+                        event -> event != null && "license.install-requested".equals(event.action())));
+
+        upload(TestLicenses.license().id("lic_upload_unrequested_0001").sign())
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attribute("error", containsString("could not be saved")));
+
+        assertThat(licenses.current().license()).isEmpty();
+    }
+
+    private boolean isInstalled(com.winllc.certalert.audit.AuditRecord event) {
+        return event != null && "license.installed".equals(event.action());
     }
 
     @Test
