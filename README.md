@@ -3547,7 +3547,11 @@ endpoint's signing secret (`whsec_…`) once.
 
 Formats: **CertAlert JSON** (`{"id","type","createdAt","summary","data":{…}}`, for an
 integration), **Slack** (an incoming-webhook `text` message) and **Microsoft Teams** (an
-Adaptive Card message for a Teams workflow's "When a webhook request is received").
+Adaptive Card message for a Teams workflow's "When a webhook request is received"). A chat
+message is the summary as plain text, on one line: names in it come from the directory, so for
+Slack `&`, `<` and `>` are sent as `&amp;`, `&lt;` and `&gt;` (no `<!channel>`, mention or
+labelled link), and for Teams `\ [ ] ( ) * _` are escaped with a backslash (no Markdown link
+or emphasis). The JSON format sends the summary and data as they are.
 
 **Delivery.** An event is written to `webhook_delivery` in the same transaction as whatever
 raised it (for an expiry alert, a transaction of its own once the page that raised the alert
@@ -4371,6 +4375,14 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### Slack and Teams messages are plain text
+
+- **A Slack or Teams webhook's message is now escaped** (see
+  [Public API, tokens and webhooks](#public-api-tokens-and-webhooks)): Slack gets `&amp;`, `&lt;`
+  and `&gt;` for `&`, `<` and `>`, Teams a backslash before `\ [ ] ( ) * _`, and line breaks
+  are spaces. Both show the same words as before. A Teams workflow that reads the card's text
+  itself sees the backslashes. CertAlert JSON is unchanged.
 
 ### Packaging: no dev profile in the jar; the embedded database's password under Argo CD
 

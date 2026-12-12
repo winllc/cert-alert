@@ -1,5 +1,6 @@
 package com.winllc.certalert.webhook;
 
+import com.winllc.certalert.LogSafe;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -36,6 +38,9 @@ import tools.jackson.databind.ObjectMapper;
 public class WebhookPublisher {
 
     static final Duration ENDPOINTS_FOR = Duration.ofSeconds(30);
+
+    /** Markdown a Teams TextBlock acts on: links, emphasis, and the backslash that escapes them. */
+    private static final Pattern TEAMS_MARKDOWN = Pattern.compile("([\\\\\\[\\]()*_])");
 
     /** What an event needs from an endpoint, so the cache holds no entity. */
     private record Target(Long id, WebhookEndpoint.Format format, Set<WebhookEvent> events) {}
@@ -164,11 +169,11 @@ public class WebhookPublisher {
             WebhookEndpoint.Format format, String eventId, WebhookEvent type, Instant at, Map<String, ?> data, String summary) {
         Map<String, Object> body = new LinkedHashMap<>();
         switch (format) {
-            case SLACK -> body.put("text", summary);
+            case SLACK -> body.put("text", slackText(summary));
             case TEAMS -> {
                 Map<String, Object> text = new LinkedHashMap<>();
                 text.put("type", "TextBlock");
-                text.put("text", summary);
+                text.put("text", teamsText(summary));
                 text.put("wrap", true);
                 Map<String, Object> card = new LinkedHashMap<>();
                 card.put("$schema", "http://adaptivecards.io/schemas/adaptive-card.json");
@@ -181,6 +186,7 @@ public class WebhookPublisher {
                 body.put("type", "message");
                 body.put("attachments", List.of(attachment));
             }
+            // An integration's own JSON: the summary as it is, for the receiver to show as it sees fit.
             case JSON -> {
                 body.put("id", eventId);
                 body.put("type", type.id());
@@ -190,5 +196,33 @@ public class WebhookPublisher {
             }
         }
         return json.writeValueAsString(body);
+    }
+
+    /**
+     * The summary as Slack is to show it: as text (OUT-7). Slack reads {@code <...>} in a
+     * message as a link with a label of its own, a mention or {@code <!channel>}, and the
+     * summary carries names from the directory - somebody else's text. Slack's documented
+     * escaping turns {@code &}, {@code <} and {@code >} into the entities it shows as those
+     * characters. On one line, as a summary is meant to be.
+     */
+    static String slackText(String summary) {
+        if (summary == null) {
+            return null;
+        }
+        // One line with no control characters, as LogSafe makes a log line.
+        return LogSafe.oneLine(summary).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    /**
+     * The summary as a Teams TextBlock is to show it: as text (OUT-7). A TextBlock reads
+     * Markdown - a link with a label of its own, bold, italics - so those characters are
+     * escaped with a backslash, and a backslash with another. On one line, so nothing in a name
+     * can start a list item of its own.
+     */
+    static String teamsText(String summary) {
+        if (summary == null) {
+            return null;
+        }
+        return TEAMS_MARKDOWN.matcher(LogSafe.oneLine(summary)).replaceAll("\\\\$1");
     }
 }
