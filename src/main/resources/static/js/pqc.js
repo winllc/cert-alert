@@ -81,6 +81,11 @@
         if ($table.length === 0) {
             return null;
         }
+        // Every column says how it is shown, so nothing reaches a cell as markup (FE-2).
+        function escaped(value, type) {
+            return type === 'display' ? escapeHtml(value) : value;
+        }
+
         var table = $table.DataTable({
             serverSide: true,
             processing: true,
@@ -105,9 +110,9 @@
                         ? '<span class="' + escapeHtml(row.readinessStyle) + '">' + escapeHtml(row.readinessLabel) + '</span>'
                         : value;
                 }},
-                {data: 'pqcKey', name: 'pqcKey', searchable: true, defaultContent: '', className: 'mono small'},
-                {data: 'pqcSignature', name: 'pqcSignature', searchable: true, defaultContent: '', className: 'mono small'},
-                {data: 'pqcMigrateBy', name: 'pqcMigrateBy', searchable: false, defaultContent: '', className: 'text-nowrap'},
+                {data: 'pqcKey', name: 'pqcKey', searchable: true, defaultContent: '', className: 'mono small', render: escaped},
+                {data: 'pqcSignature', name: 'pqcSignature', searchable: true, defaultContent: '', className: 'mono small', render: escaped},
+                {data: 'pqcMigrateBy', name: 'pqcMigrateBy', searchable: false, defaultContent: '', className: 'text-nowrap', render: escaped},
                 {data: 'notAfter', name: 'notAfter', searchable: false, defaultContent: '', className: 'text-nowrap', render: function (value, type) {
                     return type === 'display' && value ? escapeHtml(String(value).substring(0, 10)) : value;
                 }},

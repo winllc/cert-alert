@@ -260,6 +260,11 @@
             .replace(/'/g, '&#39;');
     }
 
+    /** A cell's value as text when shown, and as itself for sorting and searching. */
+    function escapedForDisplay(value, type) {
+        return type === 'display' ? escapeHtml(value) : value;
+    }
+
     function text(value, fallback) {
         if (value === null || value === undefined || value === '') {
             return '<span class="text-secondary">' + escapeHtml(fallback || '—') + '</span>';
@@ -537,8 +542,16 @@
             // Null fields are left out of the JSON, so a directory entry without an
             // attribute arrives without the key at all. DataTables warns about a missing
             // key unless the column says what to show instead.
+            //
+            // A column with no renderer of its own is escaped: without one DataTables writes
+            // the value into the cell as HTML, and these values are directory attributes
+            // anybody who can edit an entry chose (FE-2).
             columns: config.columns.map(function (column) {
-                return $.extend({defaultContent: ''}, column);
+                var withDefaults = $.extend({defaultContent: ''}, column);
+                if (!withDefaults.render) {
+                    withDefaults.render = escapedForDisplay;
+                }
+                return withDefaults;
             }),
             ajax: {
                 url: buildUrl(config.endpoint, config.readFilters()),

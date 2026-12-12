@@ -221,6 +221,39 @@ try {
     }
   }
 
+  // Directory values are text: a server whose ATO status is markup shows the markup as text
+  // (FE-2). The response is rewritten in the browser, so the scan needs no such entry.
+  await page.route('**/api/v1/datatables/servers**', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    if (json.data && json.data[0]) {
+      json.data[0].atoStatus = '<b id="fe2-probe">markup</b>';
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.goto(base + '/servers', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  const injected = await page.evaluate(() => {
+    const api = window.DataTable && DataTable.tables({ api: true }).table(0);
+    if (!api || !api.data().length) {
+      return null;
+    }
+    const index = api.columns().dataSrc().toArray().indexOf('atoStatus');
+    if (index >= 0) {
+      api.column(index).visible(true);
+    }
+    return !!document.getElementById('fe2-probe');
+  });
+  await page.unroute('**/api/v1/datatables/servers**');
+  if (injected === null) {
+    console.log('skip directory values shown as text: no server rows');
+  } else {
+    console.log(`${injected ? 'FAIL' : 'ok  '} directory values are shown as text, not markup`);
+    if (injected) {
+      results.push({ name: 'Servers, directory values', url: base + '/servers', violations: [{ id: 'markup-in-cell', impact: 'critical', tags: ['wcag2a', 'wcag411'], help: 'Directory values are escaped before they are shown', nodes: [] }] });
+    }
+  }
+
   // Keyboard: the skip link is the first thing Tab reaches, and it moves focus to the main region.
   await page.goto(base + '/users', { waitUntil: 'domcontentloaded' });
   await page.keyboard.press('Tab');
