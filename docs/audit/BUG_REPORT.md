@@ -121,7 +121,7 @@ Conventions:
 | 17. Estimated effort | S |
 | 18. Regression risk | Low |
 | 19. Validation / regression test | **ChangelogConnectorTest** (in-memory directory): add `uid=alice,ou=R&D/Eng,…` and a server `cn=HTTP/web01,…`; sweep; modify each through LDAP; poll; assert both rows (and a contact added to the server) still exist.<br>**CertificateCleanupTest**: run cleanup against the "/" DN and assert the certificate is removed from the entry. |
-| 20. Supporting evidence | Reviewer reproduction in `scratchpad/SYNC/repro/LdapRepro.java` and `LdapRepro2.java` (UnboundID in-memory directory with spring-ldap-core 4.1.1). Output:<br>`sweep stores: [cn=web/01,ou=servers,dc=example,dc=test]`<br>`re-read by string DN … FAILED: NameNotFoundException: … base entry 'cn=web' does not exist`<br>`re-read by LdapName 'cn=web/01,…': [cn=web/01,…]`<br>`changelog-style re-read 'uid=alice,ou=R&D/Eng,dc=example,dc=test': EMPTY -> applier would delete it from the cache`<br>`changelog-style re-read 'cn=back\\slash,…': EMPTY`<br>**Lead verification:** confirmed the String-DN calls at LdapEntryReader.java:84 (`ldapTemplate.search(dn, …)`) and LdapCertificateStore.java:53 and :88. Not re-run end to end, because the demo profile has no changelog.<br>Outside this slice, `security/CertificateMapping.java`, `security/sso/SsoIdentityResolver.java` and `demo/DemoAccounts.java` also use LdapTemplate; they were not checked for this pattern. |
+| 20. Supporting evidence | Reviewer reproduction in `SYNC/repro/LdapRepro.java` (reviewer harness, not committed) and `LdapRepro2.java` (UnboundID in-memory directory with spring-ldap-core 4.1.1). Output:<br>`sweep stores: [cn=web/01,ou=servers,dc=example,dc=test]`<br>`re-read by string DN … FAILED: NameNotFoundException: … base entry 'cn=web' does not exist`<br>`re-read by LdapName 'cn=web/01,…': [cn=web/01,…]`<br>`changelog-style re-read 'uid=alice,ou=R&D/Eng,dc=example,dc=test': EMPTY -> applier would delete it from the cache`<br>`changelog-style re-read 'cn=back\\slash,…': EMPTY`<br>**Lead verification:** confirmed the String-DN calls at LdapEntryReader.java:84 (`ldapTemplate.search(dn, …)`) and LdapCertificateStore.java:53 and :88. Not re-run end to end, because the demo profile has no changelog.<br>Outside this slice, `security/CertificateMapping.java`, `security/sso/SsoIdentityResolver.java` and `demo/DemoAccounts.java` also use LdapTemplate; they were not checked for this pattern. |
 
 **14. Existing code excerpt**
 ```java
@@ -395,7 +395,7 @@ if (held.lost || !Instant.now().isBefore(held.until.minusSeconds(30))) throw new
 | 17. Estimated effort | S |
 | 18. Regression risk | Low |
 | 19. Validation / regression test | **ServerAttributeApiTest** (or a ServerAttributeService test with the in-memory directory): configure a base spelled differently from the in-memory directory, edit an attribute, and assert the `directory_server` row count is unchanged. |
-| 20. Supporting evidence | Reviewer reproduction `scratchpad/SYNC/repro/LdapRepro3.java`: `sweep stores: [cn=web01,ou=servers,DC=Example,DC=Test]`; `base-less re-read names: [cn=web01,ou=servers,dc=example,dc=test]  equal=false`. Register root cause 7 (DNs handled as strings). |
+| 20. Supporting evidence | Reviewer reproduction `SYNC/repro/LdapRepro3.java` (reviewer harness, not committed): `sweep stores: [cn=web01,ou=servers,DC=Example,DC=Test]`; `base-less re-read names: [cn=web01,ou=servers,dc=example,dc=test]  equal=false`. Register root cause 7 (DNs handled as strings). |
 
 **14. Existing code excerpt**
 ```java
@@ -433,7 +433,7 @@ if (e != null) persistence.upsertServers(
 | 17. Estimated effort | S |
 | 18. Regression risk | Low |
 | 19. Validation / regression test | **ChangelogEntryTest** (create, unit): `effectiveDn` for `cn=Smith\, John,ou=people,dc=example,dc=test` renamed to `cn=Smith\, Jane` returns `cn=Smith\, Jane,ou=people,dc=example,dc=test`. Add cases with plus signs (multi-valued RDN). |
-| 20. Supporting evidence | Reviewer harness `scratchpad/SYNC/Modrdn.java` output: `effective = cn=Smith\, Jane, John,ou=people,dc=example,dc=test`; `parse failed: javax.naming.InvalidNameException: Invalid name: …`. Register root cause 7. |
+| 20. Supporting evidence | Reviewer harness `SYNC/Modrdn.java` (reviewer harness, not committed) output: `effective = cn=Smith\, Jane, John,ou=people,dc=example,dc=test`; `parse failed: javax.naming.InvalidNameException: Invalid name: …`. Register root cause 7. |
 
 **14. Existing code excerpt**
 ```java
@@ -1763,7 +1763,7 @@ private void warnIfCutShort(Scan upcoming, Scan lapsed, int limit, int leadDays,
 | 17. Estimated effort | S |
 | 18. Regression risk | Medium (counts on existing deployments shift; add a standards `revision` bump so the walk reclassifies) |
 | 19. Validation / regression test | **PqcClassifierTest** (extend; the only KEM case today, at :142, is the approved one): parameterised cases under cnsa-2.0-web. Assert each is not QUANTUM_SAFE:<br>- ML-KEM-1024 key + ML-DSA-44 signature<br>- ML-KEM-1024 key + SLH-DSA-SHA2-128s signature<br>- ML-DSA-87 key + composite ML-DSA-44+RSA2048 signature<br>- ML-DSA-87 key + unknown signature 1.2.3.4 |
-| 20. Supporting evidence | Reviewer harness `scratchpad/PQX/harness/…/ClassifyCheck.java` (real PqcClassifier, PqcStandards, PqcPolicy and AlgorithmIds with BC 1.86, SnakeYAML 2.6 and the bundled standards.yml). Output:<br>`ML-KEM-1024 key, ML-DSA-44 sig -> QUANTUM_SAFE`<br>`ML-KEM-1024 key, SLH-DSA-SHA2-128s sig -> QUANTUM_SAFE`<br>`ML-DSA-87 key, ML-DSA-65 sig -> HYBRID`<br>`ML-DSA-87 key, composite ML-DSA-44+RSA2048 sig -> QUANTUM_SAFE`<br>`ML-DSA-87 key, unknown sig 1.2.3.4 -> QUANTUM_SAFE` |
+| 20. Supporting evidence | Reviewer harness `PQX/harness/…/ClassifyCheck.java` (reviewer harness, not committed) (real PqcClassifier, PqcStandards, PqcPolicy and AlgorithmIds with BC 1.86, SnakeYAML 2.6 and the bundled standards.yml). Output:<br>`ML-KEM-1024 key, ML-DSA-44 sig -> QUANTUM_SAFE`<br>`ML-KEM-1024 key, SLH-DSA-SHA2-128s sig -> QUANTUM_SAFE`<br>`ML-DSA-87 key, ML-DSA-65 sig -> HYBRID`<br>`ML-DSA-87 key, composite ML-DSA-44+RSA2048 sig -> QUANTUM_SAFE`<br>`ML-DSA-87 key, unknown sig 1.2.3.4 -> QUANTUM_SAFE` |
 
 **14. Existing code excerpt**
 ```java
@@ -2313,7 +2313,7 @@ All frontend paths below are under `src/main/resources/` (`static/js/…`, `temp
 | 17. Estimated effort | S |
 | 18. Regression risk | Low |
 | 19. Validation / regression test | **a11y/scan.mjs** (run by **AccessibilityScanTest**), extended: (1) a step that fills `#allowed-dn-input` with `ou=servers,dc=example,dc=gov`, submits `#allowed-dn-form`, and asserts the allowed-DN list gains a row; (2) `page.on('pageerror')` collection across the whole scan, failing on any uncaught error. That would also catch the next removed-API case. |
-| 20. Supporting evidence | **Lead verification** (Playwright, `runtime/fe-probe.js`, against the running harness): jQuery 4.0.0 is loaded and `typeof jQuery.trim === "undefined"`. Submitting `#allowed-dn-form` raises pageerror "$.trim is not a function", and zero requests are sent. The register raised confidence from High to Confirmed on this basis. |
+| 20. Supporting evidence | **Lead verification** (Playwright, `tools/fe-probe.js`, against the running harness): jQuery 4.0.0 is loaded and `typeof jQuery.trim === "undefined"`. Submitting `#allowed-dn-form` raises pageerror "$.trim is not a function", and zero requests are sent. The register raised confidence from High to Confirmed on this basis. |
 
 **14. Existing code excerpt**
 ```js

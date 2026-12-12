@@ -76,7 +76,7 @@ Six further informational notes from the SEC slice (no IDs) are listed under "In
 | 17. Estimated effort | S |
 | 18. Regression risk | Low: real CDP, AIA and AKI extensions are a few hundred bytes with nesting of about 6. |
 | 19. Validation / regression test | In RevocationEndpointsTest: a certificate with CDP `30 84 7F FF FF FF`, one with AKI `30 84 7F FF FF FF`, and one with 20,000-deep nesting. All must give empty endpoints and no `Error`. |
-| 20. Supporting evidence | Reviewer harness `der/Huge.java` (outside the repository) built a 290-byte certificate; CertificateFactory accepts it and `getExtensionValue` returns `040630847fffffff`. Run with `-Xmx1g -XX:+ExitOnOutOfMemoryError` it printed "Terminating due to java.lang.OutOfMemoryError: Requested array size exceeds VM limit" and exited with code 3. Without the flag and with a length of 0x7FFFFFFA it threw OutOfMemoryError at Der.java:79. Recursion (`der/Nest.java`, `der/Depth.java`): depth 100 and 2000 parse; 5000 (about 25 KB) and 20000 (about 100 KB) throw StackOverflowError; with -Xss1m after JIT warm-up, 6000 (about 24 KB) and 12000 (about 48 KB) levels still overflow. **Lead verification:** the lead re-ran `scratchpad/OUT/der/Huge.java`: 288-byte self-signed certificate, CDP or AKI value `30 84 7F FF FF FF`, `-Xmx1g -XX:+ExitOnOutOfMemoryError` -> "Terminating due to java.lang.OutOfMemoryError: Requested array size exceeds VM limit". The repository's Der.parse is byte-identical to the harness copy. A control certificate with a well-formed value survives. The crash loop after restart is inferred, not run. |
+| 20. Supporting evidence | Reviewer harness `der/Huge.java` (outside the repository) built a 290-byte certificate; CertificateFactory accepts it and `getExtensionValue` returns `040630847fffffff`. Run with `-Xmx1g -XX:+ExitOnOutOfMemoryError` it printed "Terminating due to java.lang.OutOfMemoryError: Requested array size exceeds VM limit" and exited with code 3. Without the flag and with a length of 0x7FFFFFFA it threw OutOfMemoryError at Der.java:79. Recursion (`der/Nest.java`, `der/Depth.java`): depth 100 and 2000 parse; 5000 (about 25 KB) and 20000 (about 100 KB) throw StackOverflowError; with -Xss1m after JIT warm-up, 6000 (about 24 KB) and 12000 (about 48 KB) levels still overflow. **Lead verification:** the lead re-ran the reviewer harness `der/Huge.java` (not committed): 288-byte self-signed certificate, CDP or AKI value `30 84 7F FF FF FF`, `-Xmx1g -XX:+ExitOnOutOfMemoryError` -> "Terminating due to java.lang.OutOfMemoryError: Requested array size exceeds VM limit". The repository's Der.parse is byte-identical to the harness copy. A control certificate with a well-formed value survives. The crash loop after restart is inferred, not run. |
 
 **14. Existing code excerpt**
 ```java
@@ -1692,13 +1692,64 @@ if (value.contains(",") || value.contains(";") || value.contains("\t")
 
 ## Informational / hardening notes
 
-**AUD-16 (Informational): notes for design and documentation of the audit trail**
+### AUD-16: Audit-trail design and documentation limits (unkeyed chain, pull-API retention gap, misleading health comment, line order, slow syslog shutdown)
 
-- **The chain proves less than "tamper-evident" may suggest.** The chain hash is unkeyed (`sha256(prev + "\n" + body)`), so someone with database write access can rewrite events and the `audit_chain_head` row consistently; the external copies (SIEM or file) are the real tamper evidence. Location: audit chain in `src/main/java/com/winllc/certalert/audit/AuditLog.java`. Recommendation: say so in the README, or periodically anchor the chain head to the SIEM.
-- **Misleading health-indicator comment.** `src/main/java/com/winllc/certalert/audit/AuditHealthIndicator.java:12-13` says "A sign-in is refused if its audit record cannot be written", but sign-in auditing depends on the database, not on the JSONL file this indicator checks. Recommendation: correct the comment.
-- **Retention ignores pull-API consumers.** Retention waits only for the forwarding outputs (documented in the README table around line 4001), so a slow puller can lose events; seq is gapless, so a consumer can detect the jump, but the API sends no explicit signal. Recommendation: add `prunedThrough` to the pull-API JSON response.
-- **Stdout and file lines are not in seq order across threads.** `AuditSinks.emit` runs after commit per batch, so lines from concurrent transactions can interleave (`src/main/java/com/winllc/certalert/audit/AuditSinks.java`). Each line carries seq, which allows reordering. Recommendation: document that consumers must order by seq.
-- **Shutdown can be slow.** `SyslogForwarder.close` is synchronized like `send` (`src/main/java/com/winllc/certalert/audit/SyslogForwarder.java`), so shutdown can wait for an in-flight send (about 30 s timeouts plus a reconnect). Recommendation: let `close()` interrupt or bound the in-flight send so shutdown fits the pod's grace period.
+| Field | Value |
+|---|---|
+| 1. ID | AUD-16 |
+| 2. Title | Audit-trail design and documentation limits: unkeyed chain, pull-API retention gap, misleading health comment, out-of-order sink lines, slow syslog shutdown |
+| 3. Category | Security design / documentation (audit integrity) |
+| 4. Severity | Informational |
+| 5. Confidence | Confirmed (code read; lead re-checked each location) |
+| 6. Location (file:lines) | `audit/AuditFormat.java:120-122` (chain hash); `audit/AuditHealthIndicator.java:12-13` (comment); `audit/AuditPullController.java:34-60` (pull response); `audit/AuditSinks.java:124` (`emit`); `audit/SyslogForwarder.java:106` and `:236` (`synchronized send` and `close`); README.md audit retention table (about line 4001) |
+| 7. Class / method / plugin | `AuditFormat.hash`, `AuditHealthIndicator`, `AuditPullController.events`, `AuditSinks.emit`, `SyslogForwarder.send` / `close` |
+| 8. Description | Five independent limits, none a defect on its own. (a) The chain hash is unkeyed, so anyone with database write access can rewrite events and the `audit_chain_head` row consistently. The external copies (SIEM, file) are the real tamper evidence. (b) The health indicator says a sign-in is refused if its audit record cannot be written, but the indicator checks the JSONL file, and sign-in auditing depends on the database. (c) Retention waits only for the forwarding outputs, so a slow pull-API consumer can lose events. Seq is gapless, so the gap can be detected, but the response gives no explicit signal. (d) Stdout and file lines from concurrent transactions can be emitted out of seq order. (e) `SyslogForwarder.close` is `synchronized` like `send`, so shutdown waits for an in-flight send. |
+| 9. Root cause | (a) A plain hash chain was chosen and not documented as such. (b) A comment that describes the database path is attached to the file check. (c) Pull consumers are not registered, so retention cannot know about them. (d) Sinks emit per committed batch, after commit. (e) One monitor guards both sending and closing. |
+| 10. Conditions to reproduce | (a) Update an `audit_event` row and recompute the following hashes and the head: `verify` passes. (b) Read the comment. (c) Enable retention, pull slower than the forwarders deliver: the response jumps from `next` to a seq past the pruned range. (d) Two concurrent audited transactions: file lines interleave. (e) Stop the app while a syslog send waits on a dead peer: shutdown waits up to the send timeouts. |
+| 11. Affected execution path | P8 (audit write and forwarding): `AuditLog.record` → chain append → sinks; `AuditRetention` → prune; `AuditPullController` → consumer |
+| 12. User-facing / operational impact | Mostly expectation and operations: auditors may overstate what the chain proves; a pull consumer can miss pruned events without an explicit signal; shutdown can take about 30 s longer; operators reading the health comment may misjudge readiness. |
+| 13. Behaviour under increased load | (c) and (d) become more likely with more events and concurrency; (a), (b) and (e) are not load-dependent. |
+| 17. Estimated effort | S (documentation plus a `prunedThrough` field and a bounded close) |
+| 18. Regression risk | Low |
+| 19. Validation / regression test | `AuditPullControllerTest`: after retention prunes past `after`, the JSON response carries `prunedThrough` ≥ the pruned seq. `SyslogForwarderTest`: `close()` returns within a bound while `send` is blocked on a non-reading peer. README check: the "tamper-evident" wording states the threat model (database writers out of scope unless the head is anchored externally). |
+| 20. Supporting evidence | Reviewer notes (working/AUD.md, AUD-16). Lead re-checked: `AuditFormat.java:120-122` hashes `prevHash + "\n" + body` with plain SHA-256; `AuditHealthIndicator.java:12-13` comment text; `SyslogForwarder.java:106` and `:236` are both `synchronized`; the pull response (`AuditPullController.java:34-60`) contains only `events` and `next`. |
+
+**14. Existing code excerpt**
+```java
+// audit/AuditFormat.java
+120 /** {@code hex(SHA-256(UTF-8(prevHash + "\n" + body)))}. */
+121 public static String hash(String prevHash, String body) {
+122     return sha256Hex(prevHash + "\n" + body);
+```
+```java
+// audit/SyslogForwarder.java
+106 public synchronized void send(List<StoredEvent> events) throws IOException {
+...
+236 public synchronized void close() {
+```
+
+**15. Recommended remediation**
+- Document the threat model of the chain. Optionally, anchor the head periodically to the SIEM, or key the chain with a secret outside the database.
+- Correct the `AuditHealthIndicator` comment.
+- Add `prunedThrough` to the pull response (JSON field and an `X-Audit-Pruned-Through` header for NDJSON).
+- Document that sink lines may be out of seq order.
+- Let `close()` close the socket without waiting for the monitor, so a blocked send fails fast.
+
+**16. Proposed code change**
+```java
+// AuditPullController.events: expose the retention anchor so consumers can detect a gap explicitly
+long prunedThrough = store.prunedThroughSeq();  // new accessor over the anchor AuditRetention already persists
+body.append("],\"next\":").append(next)
+    .append(",\"prunedThrough\":").append(prunedThrough).append('}');
+// NDJSON: .header("X-Audit-Pruned-Through", Long.toString(prunedThrough))
+
+// SyslogForwarder: close without the send monitor; a blocked send then fails with an IOException
+private volatile Socket socket;
+public void close() {          // no longer synchronized
+    closeQuietly(socket);      // unblocks a writer stuck in send()
+    ...
+}
+```
 
 **SEC informational items (no IDs)**
 
