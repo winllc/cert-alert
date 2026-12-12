@@ -447,6 +447,18 @@ jobs:
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
+      - name: No expired .trivyignore entries
+        run: |
+          # An entry past its exp: date stops being ignored; say which, and that it needs
+          # looking at again, rather than leave it to the scan below to fail on its CVE.
+          today=$(date -u +%F)
+          expired=$(grep -oE '^[^#]*exp:[0-9]{4}-[0-9]{2}-[0-9]{2}' .trivyignore \
+            | awk -v t="$today" '{ d = substr($0, index($0, "exp:") + 4) } d < t' || true)
+          if [ -n "$expired" ]; then
+            printf '::error::.trivyignore entries past their date - re-assess each:\n%s\n' "$expired"
+            exit 1
+          fi
+
       - name: Scan the image for HIGH and CRITICAL vulnerabilities
         run: |
           # Fails the build on any HIGH or CRITICAL finding that has a fix available, in the

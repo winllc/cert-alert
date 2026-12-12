@@ -17,11 +17,16 @@ java {
 repositories {
     mavenCentral()
     // OpenSAML 5, which Spring Security's SAML 2.0 service provider is built on, is published
-    // by the Shibboleth project to its own repository and not to Maven Central. Limited to
-    // those groups, so nothing else can ever be resolved from it.
-    maven {
-        url = uri("https://build.shibboleth.net/maven/releases/")
-        content {
+    // by the Shibboleth project to its own repository and not to Maven Central. Exclusive both
+    // ways: nothing else is ever resolved from it, and these groups are never resolved from
+    // anywhere else - a look-alike published to Maven Central under them is not picked up.
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = uri("https://build.shibboleth.net/maven/releases/")
+            }
+        }
+        filter {
             includeGroup("org.opensaml")
             includeGroup("net.shibboleth")
             includeGroup("net.shibboleth.utilities")
@@ -36,6 +41,11 @@ repositories {
 extra["tomcat.version"] = "11.0.27"
 extra["jackson-bom.version"] = "3.1.7"
 extra["jackson-2-bom.version"] = "2.21.8"
+// Two Jackson lines (GEN-2). Spring Boot 4 and this application use Jackson 3 (tools.jackson);
+// Jackson 2 (com.fasterxml.jackson) is on the runtime classpath only for OpenSAML
+// (opensaml-core-impl, and the metrics-json it brings) and spring-data-jpa-datatables. Drop the
+// jackson-2-bom line once both are on Jackson 3, when this finds nothing:
+//   ./gradlew dependencyInsight --configuration runtimeClasspath --dependency com.fasterxml.jackson.core:jackson-databind
 
 // Guava, which OpenSAML (SAML sign-in) brings in at 33.0.0-jre: CVE-2026-102554, fixed in
 // 33.7.2. Spring Boot does not manage Guava, so it is managed here; drop once OpenSAML
@@ -130,8 +140,6 @@ dependencies {
     // Spring Boot 4 ships test slices as separate modules; this one provides @WebMvcTest.
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.security:spring-security-test")
-    // Test-only: mints certificates with exact expiry offsets for the sync tests.
-    testImplementation("org.bouncycastle:bcpkix-jdk18on:$bouncyCastle")
     // Test-only: parses the post-quantum PDF report and extracts its text, to prove the
     // hand-written writer's output is a well-formed PDF. Nothing of it ships.
     testImplementation("org.apache.pdfbox:pdfbox:3.0.8")

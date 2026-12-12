@@ -23,7 +23,7 @@
 # ---------------------------------------------------------------------------------------
 # 1. Build
 # ---------------------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9/openjdk-21:1.24@sha256:bd995811a45eb587f97a105796f8f43df466a4269411a2a1642f0f9799f885db AS build
+FROM registry.access.redhat.com/ubi9/openjdk-21:1.24@sha256:a82382ed4e50681fd21f55be3da408fbd0c4264c0495b59634384c6cf168bbd0 AS build
 
 # These images run as uid 185 and their home is not writable for a Gradle build; nothing
 # built here is shipped, so the build stage is root and the runtime stage is not.
@@ -71,7 +71,7 @@ RUN set -eu; \
 # ---------------------------------------------------------------------------------------
 # 2. Split into layers
 # ---------------------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9/openjdk-21:1.24@sha256:bd995811a45eb587f97a105796f8f43df466a4269411a2a1642f0f9799f885db AS extract
+FROM registry.access.redhat.com/ubi9/openjdk-21:1.24@sha256:a82382ed4e50681fd21f55be3da408fbd0c4264c0495b59634384c6cf168bbd0 AS extract
 
 USER root
 WORKDIR /extract
@@ -86,7 +86,7 @@ RUN java -Djarmode=tools -jar application.jar extract \
 # ---------------------------------------------------------------------------------------
 # 3. Runtime
 # ---------------------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24@sha256:856ee6542b8fdf09a065fd5439309fc3f3c821fb8efac48aa6191c93635dd907
+FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24@sha256:1b6aaa0c6a87d0edf75abdb4f57f52d49b3cd2a82bc23578323bec3c51aac1fe
 
 USER root
 
