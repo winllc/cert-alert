@@ -117,6 +117,32 @@ screen shows the count against it. Up to 10% over, sweeps carry on with a warnin
 that a sweep (or the changelog) stops adding *new* people until the license is updated. Nobody
 already cached is ever removed, and servers are not counted.
 
+### The time licenses are checked at
+
+So that setting the clock back cannot bring an expired license back, the application records
+the latest time it has seen, at most once an hour, in the license store
+(`ens_license_installation.latest_seen_ms`, which every replica shares), and that value only
+goes up. A clock more than a day behind it counts as set back: licenses are then checked as of
+that time less a day, and the log says so ("The clock reads ..., before ..., the latest time
+this installation has seen").
+
+The other side of it: if any replica's clock is ever more than a day **ahead** when it records
+the time - a bad hardware clock or NTP, a virtual machine restored from a snapshot, a test that
+set the clock forward - every replica checks licenses as of that future time until real time
+catches up. A license that expires before then is treated as expired (read-only, then
+unlicensed) for that long. Keep the clocks of every replica in sync.
+
+To recover once the clocks are right, set the recorded time to now in the application's
+database (PostgreSQL or H2 alike):
+
+```sql
+UPDATE ens_license_installation
+   SET latest_seen_ms = CAST(EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) * 1000 AS BIGINT)
+ WHERE product = 'certalert';
+```
+
+Each replica reads it again within the hour, or at once when it restarts.
+
 ### The license screen
 
 **Administration → License** (`/admin/license`, administrators only, reachable whatever
