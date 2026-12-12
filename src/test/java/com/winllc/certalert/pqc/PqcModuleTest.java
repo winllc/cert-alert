@@ -17,6 +17,8 @@ import com.winllc.certalert.audit.AuditStore;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.domain.PqcReadiness;
+import com.winllc.certalert.pqc.tls.KeyShares;
+import com.winllc.certalert.pqc.tls.PqTlsProbe;
 import com.winllc.certalert.repository.CachedCertificateRepository;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.service.DirectorySyncService;
@@ -306,6 +308,44 @@ class PqcModuleTest {
         } finally {
             // The tests go with their servers (ON DELETE CASCADE).
             jdbc.update("delete from directory_server where id >= ?", base);
+        }
+    }
+
+    /**
+     * OUT-10: a test's checks come back whatever they say. An issuer named in 5,000 characters
+     * made the stored list longer than its column, it was cut mid-JSON, and every check of the
+     * test read back as none.
+     */
+    @Test
+    void anEndpointTestsChecksSurviveALongIssuerName(@Autowired PqcReportService reports) {
+        endpointResults.deleteAll();
+        PqcPolicy policy = policies.current();
+        PqcClassifier.Classification rsa2048 = PqcClassifier.classify(new PqcClassifier.Facts(
+                "1.2.840.113549.1.1.1", "RSA", 2048, "1.2.840.113549.1.1.11", "SHA256withRSA",
+                com.winllc.certalert.domain.CertificateUse.DUAL, Instant.now().plus(Duration.ofDays(365))), policy, policies.today());
+        String issuer = "CN=" + "i".repeat(5_000) + ",O=Example";
+        List<PqcEndpointEvaluator.ChainEntry> chain = List.of(
+                new PqcEndpointEvaluator.ChainEntry("CN=rsa01.example.gov", rsa2048),
+                new PqcEndpointEvaluator.ChainEntry(issuer, rsa2048));
+        // Classical throughout: TLS 1.3 and 1.2, every post-quantum group refused.
+        PqTlsProbe.Findings findings = new PqTlsProbe.Findings(true, KeyShares.X25519, "ServerHello with x25519",
+                policies.standards().testedGroups().stream()
+                        .map(group -> new PqTlsProbe.GroupResult(group, PqTlsProbe.GroupOutcome.REFUSED, "handshake_failure alert"))
+                        .toList(),
+                KeyShares.X25519, false, "ServerHello with x25519", KeyShares.X25519, true, "ServerHello, TLS 1.2");
+        List<PqcEndpointEvaluator.Check> judged =
+                PqcEndpointEvaluator.evaluate(findings, chain, null, policy, policies.today()).checks();
+        Long serverId = serverId("rsa01");
+        try {
+            endpointTests.recordCanned(serverId, "rsa01.example.gov", 443, findings, chain, "test");
+
+            List<PqcEndpointEvaluator.Check> checks = reports.server(serverId).endpointTests().getFirst().checks();
+            assertThat(checks).extracting(PqcEndpointEvaluator.Check::id)
+                    .containsExactlyElementsOf(judged.stream().map(PqcEndpointEvaluator.Check::id).toList());
+            assertThat(checks).filteredOn(check -> check.id().equals("certificate")).singleElement()
+                    .satisfies(check -> assertThat(check.explanation()).contains("Its issuer, CN=iii"));
+        } finally {
+            endpointResults.deleteAll();
         }
     }
 

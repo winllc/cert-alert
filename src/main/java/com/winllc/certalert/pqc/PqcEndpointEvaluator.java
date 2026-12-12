@@ -51,6 +51,9 @@ public final class PqcEndpointEvaluator {
 
     public record Verdict(PqcEndpointTest.Outcome outcome, List<Check> checks, String summary) {}
 
+    /** The most of a DN a check quotes, in characters. */
+    private static final int SUBJECT_TEXT = 300;
+
     private PqcEndpointEvaluator() {}
 
     /**
@@ -178,7 +181,9 @@ public final class PqcEndpointEvaluator {
                     .filter(entry -> entry.classification().readiness() != PqcReadiness.QUANTUM_SAFE)
                     .findFirst()
                     .ifPresent(issuer -> text.append(" Its issuer, %s, is %s (%s).".formatted(
-                            issuer.subject(), issuer.classification().readiness().label().toLowerCase(),
+                            // As long as the served chain makes it. Cut here, the sentence
+                            // still ends by saying what the issuer is.
+                            clip(issuer.subject(), SUBJECT_TEXT), issuer.classification().readiness().label().toLowerCase(),
                             issuer.classification().keyLabel())));
             if (outcome == CheckOutcome.PASS && chain.stream().skip(1)
                     .anyMatch(entry -> entry.classification().readiness().needsAction())) {
@@ -209,6 +214,10 @@ public final class PqcEndpointEvaluator {
             parts.add("certificate " + leaf.keyLabel() + " " + leaf.readiness().label().toLowerCase());
         }
         return outcome.label() + ": " + String.join("; ", parts);
+    }
+
+    private static String clip(String text, int length) {
+        return text == null || text.length() <= length ? text : text.substring(0, length - 3) + "...";
     }
 
     static String groupName(PqcPolicy policy, Integer code) {

@@ -16,6 +16,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -34,6 +36,8 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class PqcReportService {
+
+    private static final Logger log = LoggerFactory.getLogger(PqcReportService.class);
 
     /** How many entries each breakdown lists, worst first. */
     public static final int TOP = 10;
@@ -683,6 +687,9 @@ certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationPr
         try {
             return json.readValue(stored, new TypeReference<List<PqcEndpointEvaluator.Check>>() {});
         } catch (RuntimeException e) {
+            // Shown as no checks, which is not what the test found: say so where it can be seen.
+            log.warn("The stored checks of a post-quantum TLS test could not be read ({} characters): {}",
+                    stored.length(), e.toString());
             return List.of();
         }
     }

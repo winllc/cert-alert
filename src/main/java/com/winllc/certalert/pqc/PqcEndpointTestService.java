@@ -73,6 +73,9 @@ public class PqcEndpointTestService {
 
     private static final Logger log = LoggerFactory.getLogger(PqcEndpointTestService.class);
 
+    /** The most a kept check says, in characters: several times what any says of itself. */
+    static final int CHECK_TEXT = 1_000;
+
     private final DirectoryServerRepository servers;
     private final PqcEndpointTestRepository tests;
     private final PqTlsProbe tlsProbe;
@@ -239,7 +242,21 @@ public class PqcEndpointTestService {
                         .map(entry -> "%s | %s | %s | %s".formatted(entry.subject(), entry.classification().keyLabel(),
                                 entry.classification().signatureLabel(), entry.classification().readiness().name()))
                         .collect(Collectors.joining("\n")),
-                json.writeValueAsString(verdict.checks()));
+                json.writeValueAsString(verdict.checks().stream().map(PqcEndpointTestService::bounded).toList()));
+    }
+
+    /**
+     * A check as it is kept: what it says, cut to {@value #CHECK_TEXT} characters. It can quote
+     * what the endpoint sent - a DN, an error - which is as long as the endpoint makes it, and
+     * the list is kept as JSON, which is cut as a whole only at the cost of all of it.
+     */
+    private static PqcEndpointEvaluator.Check bounded(PqcEndpointEvaluator.Check check) {
+        String explanation = check.explanation();
+        if (explanation == null || explanation.length() <= CHECK_TEXT) {
+            return check;
+        }
+        return new PqcEndpointEvaluator.Check(
+                check.id(), check.label(), check.outcome(), explanation.substring(0, CHECK_TEXT - 3) + "...");
     }
 
     /**

@@ -52,6 +52,9 @@ public class PqcEndpointTest {
         }
     }
 
+    /** Room for the checks' JSON whole, each check bounded (PqcEndpointTestService); see V48. */
+    private static final int CHECKS_LENGTH = 100_000;
+
     @Id
     @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "pqc_endpoint_test_seq")
     @SequenceGenerator(name = "pqc_endpoint_test_seq", sequenceName = "pqc_endpoint_test_seq", allocationSize = 50)
@@ -120,7 +123,7 @@ public class PqcEndpointTest {
     private String chain;
 
     /** Each check as JSON: id, label, outcome, explanation. */
-    @Column(length = 4000)
+    @Column(length = CHECKS_LENGTH)
     private String checks;
 
     protected PqcEndpointTest() {}
@@ -167,7 +170,9 @@ public class PqcEndpointTest {
         this.certificateSignature = truncate(certificateSignature, 100);
         this.certificateReadiness = certificateReadiness;
         this.chain = truncate(chain, 2000);
-        this.checks = truncate(checks, 4000);
+        // Never cut: a list cut mid-JSON reads back as no checks at all. One too long to keep
+        // - which the bound on each check leaves no room for - is not kept.
+        this.checks = checks == null || checks.length() <= CHECKS_LENGTH ? checks : null;
     }
 
     private static String truncate(String value, int length) {
