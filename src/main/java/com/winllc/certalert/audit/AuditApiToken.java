@@ -99,10 +99,6 @@ public class AuditApiToken {
         return revokedAt != null;
     }
 
-    void used(Instant at) {
-        this.lastUsedAt = at;
-    }
-
     void revoke(String by, Instant at) {
         this.revokedAt = at;
         this.revokedBy = by;
