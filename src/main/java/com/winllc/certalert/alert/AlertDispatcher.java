@@ -1,5 +1,6 @@
 package com.winllc.certalert.alert;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.audit.AuditContext;
 import com.winllc.certalert.domain.AuditAction;
 import com.winllc.certalert.domain.AuditEvent;
@@ -109,7 +110,7 @@ public class AlertDispatcher {
 
     public void dispatch(CertificateAlert alert) {
         if (notifiers.isEmpty()) {
-            log.warn("No alert notifiers configured, dropping alert: {}", alert.summary());
+            log.warn("No alert notifiers configured, dropping alert: {}", LogSafe.oneLine(alert.summary()));
             return;
         }
         String actor = AuditActors.current(AuditActors.SYSTEM);
@@ -165,7 +166,7 @@ public class AlertDispatcher {
         for (AlertNotifier notifier : notifiers) {
             if (!notifier.isActive()) {
                 log.debug("Alert channel '{}' is inactive; not delivering alert for target '{}'",
-                        notifier.channelName(), alert.ownerName());
+                        notifier.channelName(), LogSafe.oneLine(alert.ownerName()));
                 continue;
             }
             try {
@@ -174,8 +175,10 @@ public class AlertDispatcher {
                 independent.executeWithoutResult(status -> notifier.send(alert));
                 records.add(record(alert, AuditAction.ALERT_SENT, notifier.channelName(), actor, null));
             } catch (RuntimeException e) {
+                // The owner's name is the directory's, and so somebody's free text: kept to
+                // one line here and below (NOTIFY-10).
                 log.error("Alert channel '{}' failed to deliver alert for target '{}'",
-                        notifier.channelName(), alert.ownerName(), e);
+                        notifier.channelName(), LogSafe.oneLine(alert.ownerName()), e);
                 records.add(record(alert, AuditAction.ALERT_FAILED, notifier.channelName(), actor, e.toString()));
             }
         }
@@ -183,7 +186,8 @@ public class AlertDispatcher {
             independent.executeWithoutResult(status -> auditService.recordAll(records));
         } catch (RuntimeException e) {
             log.error("Could not record the delivery of an alert for target '{}': {}",
-                    alert.ownerName(), records.stream().map(AuditEvent::getSummary).toList(), e);
+                    LogSafe.oneLine(alert.ownerName()),
+                    LogSafe.oneLine(records.stream().map(AuditEvent::getSummary).toList()), e);
         }
     }
 

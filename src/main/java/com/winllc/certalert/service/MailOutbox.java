@@ -1,5 +1,6 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.config.MailOutboxProperties;
 import com.winllc.certalert.domain.OutboundEmail;
@@ -157,7 +158,8 @@ public class MailOutbox {
                 int replaced = outbox.supersede(
                         message.getSupersedeKey(), OutboundEmail.State.PENDING, OutboundEmail.State.SUPERSEDED);
                 if (replaced > 0) {
-                    log.info("Replaced {} unsent message(s) for {} with a newer one", replaced, message.getSupersedeKey());
+                    log.info("Replaced {} unsent message(s) for {} with a newer one",
+                            replaced, LogSafe.oneLine(message.getSupersedeKey()));
                 }
             }
             Long id = outbox.save(message).getId();
@@ -477,7 +479,8 @@ public class MailOutbox {
                 if (attempt >= MARK_SENT_ATTEMPTS) {
                     log.error("The {} email \"{}\" to {} was sent, but could not be recorded as sent; it will be "
                                     + "sent again when its claim lapses at {}",
-                            message.getKind(), message.getSubject(), message.getRecipients(), now.plus(CLAIM_LEASE), e);
+                            message.getKind(), LogSafe.oneLine(message.getSubject()),
+                            LogSafe.oneLine(message.getRecipients()), now.plus(CLAIM_LEASE), e);
                     return;
                 }
                 try {
@@ -486,27 +489,33 @@ public class MailOutbox {
                     Thread.currentThread().interrupt();
                     log.error("The {} email \"{}\" to {} was sent, but could not be recorded as sent; it will be "
                                     + "sent again when its claim lapses at {}",
-                            message.getKind(), message.getSubject(), message.getRecipients(), now.plus(CLAIM_LEASE), e);
+                            message.getKind(), LogSafe.oneLine(message.getSubject()),
+                            LogSafe.oneLine(message.getRecipients()), now.plus(CLAIM_LEASE), e);
                     return;
                 }
             }
         }
     }
 
-    /** A failure: tried again later, or given up on once it is old enough. */
+    /**
+     * A failure: tried again later, or given up on once it is old enough. The subject and the
+     * recipients come from the directory (a name, an address), and the mail server's error can
+     * quote them, so each is logged on one line (NOTIFY-10).
+     */
     private void record(Long id, Instant now, String error) {
         independent.executeWithoutResult(status -> outbox.findById(id).ifPresent(row -> {
             if (!now.isBefore(row.getCreatedAt().plus(properties.getGiveUpAfter()))) {
                 row.gaveUp(error);
                 log.error("Gave up on the {} email \"{}\" to {} after {} attempt(s) over {}: {}",
-                        row.getKind(), row.getSubject(), row.getRecipients(), row.getAttempts(),
-                        properties.getGiveUpAfter(), error);
+                        row.getKind(), LogSafe.oneLine(row.getSubject()), LogSafe.oneLine(row.getRecipients()),
+                        row.getAttempts(), properties.getGiveUpAfter(), LogSafe.oneLine(error));
                 return;
             }
             Instant retryAt = now.plus(backoff(row.getAttempts() + 1));
             row.failed(error, retryAt);
             log.warn("Could not send the {} email \"{}\" to {} (attempt {}); trying again at {}: {}",
-                    row.getKind(), row.getSubject(), row.getRecipients(), row.getAttempts(), retryAt, error);
+                    row.getKind(), LogSafe.oneLine(row.getSubject()), LogSafe.oneLine(row.getRecipients()),
+                    row.getAttempts(), retryAt, LogSafe.oneLine(error));
         }));
     }
 

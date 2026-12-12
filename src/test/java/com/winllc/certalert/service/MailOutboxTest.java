@@ -304,6 +304,42 @@ class MailOutboxTest {
         assertThat(outbox.failed()).isEqualTo(1);
     }
 
+    /**
+     * NOTIFY-10: the subject and the recipients are the directory's - a name, an address - and
+     * a log line that names them is one line, whatever line breaks they hold.
+     */
+    @Test
+    void aMessageNamingDirectoryValuesIsLoggedOnOneLine() {
+        mailSender.down = true;
+        String forged = "\r\n2026-12-12T00:00:00.000Z  INFO 1 --- [main] forged: sent";
+        java.util.function.Supplier<OutboundEmail> message = () -> new OutboundEmail(
+                OutboundEmail.Kind.DIGEST, "cert-alert@example.gov", List.of("bob@example.gov" + forged),
+                "Round-up for Bob" + forged, "text", null, "digest:USER:bob@example.gov" + forged, null,
+                Instant.now());
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(MailOutbox.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> lines =
+                new ch.qos.logback.core.read.ListAppender<>();
+        lines.start();
+        logger.addAppender(lines);
+        try {
+            outbox.queue(message.get(), false);
+            // A newer one for the same address replaces it, and says so.
+            Long id = outbox.queue(message.get(), false);
+            outbox.deliver(List.of(id));
+            outboxProperties.setGiveUpAfter(Duration.ZERO);
+            outbox.deliver(List.of(id));
+        } finally {
+            logger.detachAppender(lines);
+        }
+
+        assertThat(lines.list).extracting(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                .anySatisfy(line -> assertThat(line).startsWith("Replaced 1 unsent message(s) for digest:USER:bob"))
+                .anySatisfy(line -> assertThat(line).startsWith("Could not send the DIGEST email"))
+                .anySatisfy(line -> assertThat(line).startsWith("Gave up on the DIGEST email"))
+                .allSatisfy(line -> assertThat(line).doesNotContain("\r", "\n"));
+    }
+
     @Test
     void anAlertIsQueuedWithTheSweepThatRaisedItAndSentAfter() {
         CertificateAlert alert = new CertificateAlert(

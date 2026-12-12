@@ -1,5 +1,6 @@
 package com.winllc.certalert.alert;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.domain.OutboundEmail;
 import com.winllc.certalert.license.Licensing;
 import com.winllc.certalert.service.MailOutbox;
@@ -50,7 +51,7 @@ public class EmailAlertNotifier implements AlertNotifier {
     public void send(CertificateAlert alert) {
         if (properties.getTo().isEmpty()) {
             log.warn("Email alerts are enabled but no recipients are configured; skipping alert for '{}'",
-                    alert.ownerName());
+                    LogSafe.oneLine(alert.ownerName()));
             return;
         }
         outbox.queue(new OutboundEmail(
@@ -63,7 +64,9 @@ public class EmailAlertNotifier implements AlertNotifier {
                 null,
                 null,
                 Instant.now(clock)));
-        log.info("Queued an email alert for '{}' to {} recipient(s)", alert.ownerName(), properties.getTo().size());
+        // The owner's name is the directory's free text: one line (NOTIFY-10).
+        log.info("Queued an email alert for '{}' to {} recipient(s)",
+                LogSafe.oneLine(alert.ownerName()), properties.getTo().size());
     }
 
     private String body(CertificateAlert alert) {

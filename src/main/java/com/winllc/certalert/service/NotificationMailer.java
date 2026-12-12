@@ -1,5 +1,6 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.config.NotificationProperties;
 import com.winllc.certalert.domain.OutboundEmail;
 import com.winllc.certalert.license.Licensing;
@@ -319,7 +320,8 @@ public class NotificationMailer {
             run.sent++;
             return true;
         } catch (RuntimeException e) {
-            log.error("Could not build the expiry round-up for {}", address, e);
+            // The address is the directory's: one line, so it cannot forge another (NOTIFY-10).
+            log.error("Could not build the expiry round-up for {}", LogSafe.oneLine(address), e);
             run.failures.add(new Failure(address, describe(e)));
             return false;
         }
