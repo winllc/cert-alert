@@ -100,7 +100,7 @@
 
     function load($card) {
         var serverId = $card.data('server-id');
-        $.getJSON('/api/v1/servers/' + serverId + '/attributes')
+        $.getJSON(CertAlert.url('/api/v1/servers/') + serverId + '/attributes')
             .done(function (result) {
                 if (!result.attributes.length) {
                     $card.addClass('d-none');
@@ -140,7 +140,7 @@
         var $message = $row.find('.attribute-message');
 
         $.ajax({
-            url: '/api/v1/servers/' + serverId + '/attributes/' + attribute.id,
+            url: CertAlert.url('/api/v1/servers/') + serverId + '/attributes/' + attribute.id,
             type: 'PUT',
             contentType: 'application/json',
             data: JSON.stringify({values: read($row, attribute)})

@@ -15,7 +15,7 @@
                 return null;
             }
             var wanted = new URLSearchParams(window.location.search).get('projectId');
-            $.getJSON('/api/v1/projects')
+            $.getJSON(CertAlert.url('/api/v1/projects'))
                 .done(function (projects) {
                     projects.forEach(function (project) {
                         var option = document.createElement('option');

@@ -43,7 +43,7 @@
             var $button = $(this);
             var userId = $button.data('user-id');
             var isAdmin = String($button.data('admin')) === 'true';
-            change('/api/v1/projects/' + projectId + '/admins/' + userId, isAdmin ? 'DELETE' : 'POST');
+            change(CertAlert.url('/api/v1/projects/') + projectId + '/admins/' + userId, isAdmin ? 'DELETE' : 'POST');
         });
     }
 
@@ -51,9 +51,9 @@
      * @param search  endpoint that takes ?q= and returns rows
      * @param label   what to show for a row
      * @param idOf    the row's id
-     * @param path    where to POST to add it
+     * @param kind    what it adds to the project, 'users' or 'servers': where to POST to add it
      */
-    function picker($input, $suggestions, projectId, search, label, subtitle, idOf, path) {
+    function picker($input, $suggestions, projectId, search, label, subtitle, idOf, kind) {
         if ($input.length === 0) {
             return;
         }
@@ -91,7 +91,7 @@
         $suggestions.on('click', '.project-suggestion', function () {
             var id = $(this).data('id');
             combo.close();
-            change('/api/v1/projects/' + projectId + path + id, 'POST');
+            change(CertAlert.url('/api/v1/projects/') + projectId + '/' + kind + '/' + id, 'POST');
         });
     }
 
@@ -103,27 +103,27 @@
         var projectId = page.dataset.projectId;
 
         $('.project-remove-user').on('click', function () {
-            change('/api/v1/projects/' + projectId + '/users/' + $(this).data('user-id'), 'DELETE');
+            change(CertAlert.url('/api/v1/projects/') + projectId + '/users/' + $(this).data('user-id'), 'DELETE');
         });
         $('.project-remove-server').on('click', function () {
-            change('/api/v1/projects/' + projectId + '/servers/' + $(this).data('server-id'), 'DELETE');
+            change(CertAlert.url('/api/v1/projects/') + projectId + '/servers/' + $(this).data('server-id'), 'DELETE');
         });
         bindAdminToggles(projectId);
 
         picker(
             $('#project-user-input'), $('#project-user-suggestions'), projectId,
-            '/api/v1/users/search',
+            CertAlert.url('/api/v1/users/search'),
             function (user) { return user.displayName || user.uid || user.email; },
             function (user) { return [user.email, user.dutyOrganization].filter(Boolean).join(' · '); },
             function (user) { return user.id; },
-            '/users/');
+            'users');
 
         picker(
             $('#project-server-input'), $('#project-server-suggestions'), projectId,
-            '/api/v1/servers/search',
+            CertAlert.url('/api/v1/servers/search'),
             function (server) { return server.commonName; },
             function (server) { return [server.serverUrl, server.dutyOrganization].filter(Boolean).join(' · '); },
             function (server) { return server.id; },
-            '/servers/');
+            'servers');
     });
 })(window, jQuery);

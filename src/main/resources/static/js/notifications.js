@@ -26,7 +26,7 @@
      * hiding it on a failed count would take the page away with it.
      */
     function refreshCount() {
-        return $.getJSON('/api/v1/notifications/unread-count')
+        return $.getJSON(CertAlert.url('/api/v1/notifications/unread-count'))
             .done(function (result) {
                 var count = result.count || 0;
                 $('#notification-count').text(count).toggleClass('d-none', count === 0);
@@ -51,7 +51,7 @@
         var badge = '<span class="badge ' + (SEVERITY_BADGE[notification.severity] || 'bg-secondary-lt') + '">'
             + CertAlert.escapeHtml(notification.severity.toLowerCase()) + '</span>';
         var subject = notification.link
-            ? '<a href="' + notification.link + '">'
+            ? '<a href="' + CertAlert.url(notification.link) + '">'
                 + CertAlert.escapeHtml(notification.subjectName || notification.subjectType) + '</a>'
             : CertAlert.text(notification.subjectName);
         var emailed = notification.emailedAt
@@ -107,7 +107,7 @@
         if ($('#notification-settings').length === 0) {
             return;
         }
-        $.getJSON('/api/v1/notifications/settings')
+        $.getJSON(CertAlert.url('/api/v1/notifications/settings'))
             .done(showSettings)
             .fail(function (xhr) {
                 if (xhr.status === 401) {
@@ -124,7 +124,7 @@
         var days = parseInt($('#notification-lead-days').val(), 10);
 
         $.ajax({
-            url: '/api/v1/notifications/settings',
+            url: CertAlert.url('/api/v1/notifications/settings'),
             type: 'PUT',
             contentType: 'application/json',
             data: JSON.stringify({leadDays: isNaN(days) ? null : days})
@@ -203,7 +203,7 @@
         if ($('#allowed-dns').length === 0) {
             return $.Deferred().resolve().promise();
         }
-        return $.getJSON('/api/v1/notifications/allowed-dns')
+        return $.getJSON(CertAlert.url('/api/v1/notifications/allowed-dns'))
             .done(showAllowedDns)
             .fail(function (xhr) {
                 if (CertAlert.handleUnauthorized(xhr)) {
@@ -234,7 +234,7 @@
         }
         var $button = $('#allowed-dn-add').prop('disabled', true);
         $.ajax({
-            url: '/api/v1/notifications/allowed-dns',
+            url: CertAlert.url('/api/v1/notifications/allowed-dns'),
             type: 'POST',
             contentType: 'application/json',
             data: JSON.stringify({dn: dn})
@@ -264,7 +264,7 @@
                 + 'to anybody. Remove it?')) {
             return;
         }
-        $.ajax({url: '/api/v1/notifications/allowed-dns/' + encodeURIComponent(id), type: 'DELETE'})
+        $.ajax({url: CertAlert.url('/api/v1/notifications/allowed-dns/') + encodeURIComponent(id), type: 'DELETE'})
             .done(function () {
                 loadAllowedDns().done(function () {
                     allowedStatus(last
@@ -348,7 +348,7 @@
 
     function loadPage(page) {
         var $body = $('#notifications-body');
-        var request = pageRequest = $.getJSON('/api/v1/notifications', {page: page, size: 20});
+        var request = pageRequest = $.getJSON(CertAlert.url('/api/v1/notifications'), {page: page, size: 20});
         request
             .done(function (result) {
                 if (request !== pageRequest) {
@@ -375,7 +375,7 @@
                 }
                 $body.find('.notification-read').on('click', function () {
                     var id = $(this).closest('tr').data('notification-id');
-                    post('/api/v1/notifications/' + id + '/read').done(function () {
+                    post(CertAlert.url('/api/v1/notifications/') + id + '/read').done(function () {
                         loadPage(result.page);
                         refreshCount();
                     });
@@ -413,7 +413,7 @@
             $('#notifications-read-all').addClass('d-none');
         }
         $('#notifications-read-all').on('click', function () {
-            post('/api/v1/notifications/read-all').done(function () {
+            post(CertAlert.url('/api/v1/notifications/read-all')).done(function () {
                 loadPage(0);
                 refreshCount();
             });
@@ -424,7 +424,7 @@
             // In the background, as a job started by hand is: over a large directory it
             // takes longer than a request should be held open, and the page asks after it.
             $('#notifications-digest-status').text('Rehearsing in the background…');
-            window.CertAlert.runJob('/api/v1/notifications/digest?dryRun=true&background=true')
+            window.CertAlert.runJob(CertAlert.url('/api/v1/notifications/digest?dryRun=true&background=true'))
                 .done(function (result) {
                     $('#notifications-digest-status').text(
                         result.certificates + ' expiring, ' + result.peopleTold + ' would be told, '
@@ -453,7 +453,7 @@
         $('#notifications-digest').on('click', function () {
             var $button = $(this).prop('disabled', true);
             $('#notifications-digest-status').text('Running…');
-            window.CertAlert.runJob('/api/v1/notifications/digest')
+            window.CertAlert.runJob(CertAlert.url('/api/v1/notifications/digest'))
                 .done(function (result) {
                     $('#notifications-digest-status').text(
                         result.certificates + ' expiring, ' + result.peopleTold + ' told, '

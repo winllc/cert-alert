@@ -8,8 +8,8 @@
 (function (window, $) {
     'use strict';
 
-    var TOKENS = '/api/v1/admin/api-tokens';
-    var WEBHOOKS = '/api/v1/admin/webhooks';
+    var TOKENS = CertAlert.url('/api/v1/admin/api-tokens');
+    var WEBHOOKS = CertAlert.url('/api/v1/admin/webhooks');
     var readOnly = !document.getElementById('api-token-form');
 
     function esc(value) {

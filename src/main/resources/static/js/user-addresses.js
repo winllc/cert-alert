@@ -12,7 +12,7 @@
     var LOOKS_LIKE_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     function url(userId, suffix) {
-        return '/api/v1/users/' + encodeURIComponent(userId) + '/addresses' + (suffix || '');
+        return CertAlert.url('/api/v1/users/') + encodeURIComponent(userId) + '/addresses' + (suffix || '');
     }
 
     function publishedBadge(address) {

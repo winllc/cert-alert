@@ -7,7 +7,7 @@
 
     function row(project) {
         return '<tr data-project-id="' + CertAlert.escapeHtml(project.id) + '">'
-            + '<td><a class="fw-medium" href="/projects/' + project.id + '">'
+            + '<td><a class="fw-medium" href="' + CertAlert.url('/projects/') + project.id + '">'
             + CertAlert.escapeHtml(project.name) + '</a></td>'
             + '<td>' + CertAlert.text(project.description) + '</td>'
             + '<td class="mono text-center">' + project.members + '</td>'
@@ -32,7 +32,7 @@
     }
 
     function load() {
-        $.getJSON('/api/v1/projects')
+        $.getJSON(CertAlert.url('/api/v1/projects'))
             .done(function (projects) {
                 var $body = $('#projects-body');
                 if (projects.length === 0) {
@@ -49,7 +49,7 @@
                     var id = $row.data('project-id');
                     // Deleting the grouping, not the entries in it, so there is nothing to
                     // lose beyond the grouping itself.
-                    $.ajax({url: '/api/v1/projects/' + id, type: 'DELETE'})
+                    $.ajax({url: CertAlert.url('/api/v1/projects/') + id, type: 'DELETE'})
                         .done(load)
                         .fail(function (xhr) {
                             $button.prop('disabled', false);
@@ -90,7 +90,7 @@
             // One project per press, however quickly it is pressed again (FE-7).
             $create.prop('disabled', true);
             $.ajax({
-                url: '/api/v1/projects',
+                url: CertAlert.url('/api/v1/projects'),
                 type: 'POST',
                 contentType: 'application/json',
                 data: JSON.stringify({name: name, description: $('#project-description').val().trim() || null})

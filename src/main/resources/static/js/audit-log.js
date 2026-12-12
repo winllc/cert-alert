@@ -10,7 +10,7 @@
 (function (window, $) {
     'use strict';
 
-    var API = '/api/v1/admin/audit';
+    var API = CertAlert.url('/api/v1/admin/audit');
     var PAGE_SIZE = 25;
     var page = 0;
     var lastPage = true;

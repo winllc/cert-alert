@@ -9,9 +9,9 @@
 (function (window, $) {
     'use strict';
 
-    var API = '/api/v1/certificates';
-    var VIEWS = '/api/v1/saved-views';
-    var REPORTS = '/api/v1/admin/reports';
+    var API = CertAlert.url('/api/v1/certificates');
+    var VIEWS = CertAlert.url('/api/v1/saved-views');
+    var REPORTS = CertAlert.url('/api/v1/admin/reports');
     var PAGE_SIZE = 50;
     var page = 0;
     var totalPages = 0;
@@ -143,12 +143,12 @@
         if (!known) {
             return '';
         }
-        return '<div><a class="' + known[1] + '" href="/pqc?pqc=' + encodeURIComponent(row.pqcReadiness)
+        return '<div><a class="' + known[1] + '" href="' + CertAlert.url('/pqc?pqc=') + encodeURIComponent(row.pqcReadiness)
             + '#pqc-certificates" title="' + esc(row.pqcReason || '') + '">' + esc(known[0]) + '</a></div>';
     }
 
     function holder(row) {
-        var link = row.ownerType === 'SERVER' ? '/servers/' + row.ownerId : '/users/' + row.ownerId;
+        var link = row.ownerType === 'SERVER' ? CertAlert.url('/servers/') + row.ownerId : CertAlert.url('/users/') + row.ownerId;
         return '<a href="' + esc(link) + '">' + esc(row.ownerName || row.ownerDn) + '</a>'
             + '<div class="small text-secondary">' + (row.ownerType === 'SERVER' ? 'Server' : 'Person') + '</div>';
     }
@@ -443,7 +443,7 @@
             // One per press, however quickly it is pressed again (FE-7).
             var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
                 return $.ajax({
-                    url: '/api/v1/servers/contacts/bulk',
+                    url: CertAlert.url('/api/v1/servers/contacts/bulk'),
                     method: 'POST',
                     contentType: 'application/json',
                     data: JSON.stringify({serverIds: ids, email: $('#bulk-contact-email').val()})

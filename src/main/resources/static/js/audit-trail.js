@@ -25,7 +25,7 @@
     };
 
     function url(kind, id, page) {
-        return '/api/v1/' + kind + '/' + encodeURIComponent(id) + '/audit?page=' + page + '&size=' + PAGE_SIZE;
+        return CertAlert.url('/api/v1/') + kind + '/' + encodeURIComponent(id) + '/audit?page=' + page + '&size=' + PAGE_SIZE;
     }
 
     /** The placeholder that goes into the expanded row before the history has loaded. */
@@ -70,7 +70,7 @@
         var id = $container.data('audit-id');
         // The quick look lives here; the searchable one is on the details page.
         var html = '<div class="audit-heading">History'
-            + '<a class="ms-2 fw-normal" href="/' + kind + '/' + CertAlert.escapeHtml(id) + '">all records &rarr;</a>'
+            + '<a class="ms-2 fw-normal" href="' + CertAlert.url('/' + kind + '/') + CertAlert.escapeHtml(id) + '">all records &rarr;</a>'
             + '</div>';
         if (page.totalElements === 0) {
             $container.html(html + '<div class="text-secondary">Nothing has happened to this entry yet.</div>');

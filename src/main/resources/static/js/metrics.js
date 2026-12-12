@@ -127,7 +127,7 @@
         if ($('#metrics-page').length === 0) {
             return;
         }
-        $.getJSON('/api/v1/metrics')
+        $.getJSON(CertAlert.url('/api/v1/metrics'))
             .done(function (metrics) {
                 var certificates = metrics.certificates || {};
                 var entries = metrics.entries || {};

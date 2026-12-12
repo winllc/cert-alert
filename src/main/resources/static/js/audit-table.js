@@ -50,7 +50,7 @@
 
         CertAlert.initTable({
             selector: '#audit-table',
-            endpoint: '/api/v1/datatables/audit',
+            endpoint: CertAlert.url('/api/v1/datatables/audit'),
             readFilters: readFilters,
             filterInputs: [kind],
             // Newest first: the recent end is the one being looked at.

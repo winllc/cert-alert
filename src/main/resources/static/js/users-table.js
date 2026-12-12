@@ -83,8 +83,8 @@
 
         var table = CertAlert.initTable({
             selector: '#users-table',
-            endpoint: '/api/v1/datatables/users',
-            statsUrl: '/api/v1/stats/users',
+            endpoint: CertAlert.url('/api/v1/datatables/users'),
+            statsUrl: CertAlert.url('/api/v1/stats/users'),
             readFilters: readFilters,
             filterInputs: [certState, showExpired, withinDays, latestFrom, latestTo, pocName, riskFilter, projectFilter],
             // Soonest to expire first, which is the order the work is in. Column 10 is
@@ -93,7 +93,7 @@
             // so they come last here and not at the top.
             order: [[10, 'asc']],
             detailUrl: function (row) {
-                return '/api/v1/users/' + row.id + '/certificates';
+                return CertAlert.url('/api/v1/users/') + row.id + '/certificates';
             },
             detailSuffix: AuditTrail.placeholder('users'),
             onDetailShown: function (row, $childRow) {
@@ -123,7 +123,7 @@
                     if (type !== 'display') { return value; }
                     var name = value || row.commonName || row.uid;
                     if (!name) { return CertAlert.text(null); }
-                    return '<a class="fw-medium" href="/users/' + row.id + '">'
+                    return '<a class="fw-medium" href="' + CertAlert.url('/users/') + row.id + '">'
                         + CertAlert.escapeHtml(name) + '</a>';
                 }},
                 {data: 'uid', className: 'mono', visible: false, render: renderText},
@@ -132,7 +132,7 @@
                 {data: 'email', render: function (value, type, row) {
                     if (type !== 'display') { return value; }
                     var label = row.displayName || row.commonName || row.uid || '';
-                    var link = ' <a class="text-decoration-none ms-1" href="/servers?pocUserId=' + row.id
+                    var link = ' <a class="text-decoration-none ms-1" href="' + CertAlert.url('/servers?pocUserId=') + row.id
                         + '&pocName=' + encodeURIComponent(label)
                         + '" title="Servers this person is the contact for">'
                         + CertAlert.icon('link') + '</a>';

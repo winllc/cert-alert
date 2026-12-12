@@ -10,7 +10,7 @@
 (function (window, $) {
     'use strict';
 
-    var API = '/api/v1/admin/email-templates';
+    var API = CertAlert.url('/api/v1/admin/email-templates');
     var main = document.getElementById('main-content');
     var canEdit = main.getAttribute('data-can-edit') === 'true';
     var SEARCH_DELAY = 250;
@@ -268,7 +268,7 @@
         }
         var server = current.message ? current.id === 'expiring-server' : $('#preview-message').val() === 'expiring-server';
         searchTimer = window.setTimeout(function () {
-            var request = searching = $.getJSON(server ? '/api/v1/servers/search' : '/api/v1/users/search', {q: term});
+            var request = searching = $.getJSON(server ? CertAlert.url('/api/v1/servers/search') : CertAlert.url('/api/v1/users/search'), {q: term});
             request.done(function (found) {
                 if (request !== searching) {
                     return;

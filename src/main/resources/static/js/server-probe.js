@@ -107,7 +107,7 @@
         $card.find('.probe-idle').addClass('d-none');
 
         $.ajax({
-            url: '/api/v1/servers/' + id + '/probe' + (port ? '?port=' + port : ''),
+            url: CertAlert.url('/api/v1/servers/') + id + '/probe' + (port ? '?port=' + port : ''),
             method: 'POST'
         }).done(function (result) {
             render($card, result);

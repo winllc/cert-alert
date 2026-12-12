@@ -5,10 +5,13 @@
 //
 // Run by AccessibilityScanTest (./gradlew a11yTest), which starts the application in its demo
 // profile with a test license and passes the address. The demo publishes its accounts on the
-// sign-in page; this signs in as the administrator, who sees every page.
+// sign-in page; this signs in as the administrator, who sees every page. ContextPathScanTest
+// runs it again with the application under a context path: <base-url> is then
+// http://host:port/ca, and every path below is from there.
 //
 // Writes <report-dir>/axe-results.json (every violation, any impact) and axe-summary.md, and
-// exits 1 if any page has a serious or critical violation, 2 if a page could not be scanned.
+// exits 1 if any page has a serious or critical violation, throws, or asks the application for
+// something that is not there; 2 if a page could not be scanned.
 
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
@@ -20,6 +23,14 @@ if (!base) {
   console.error('usage: node scan.mjs <base-url> <report-dir> [username] [password]');
   process.exit(2);
 }
+
+// The application's origin, and the path it is served under: '' at the root, '/ca' under a
+// context path of /ca.
+const { origin, pathname } = new URL(base);
+const prefix = pathname.replace(/\/+$/, '');
+// A path below base, or a link as a page wrote it (which already carries the context path).
+const urlOf = (path) => (/^[a-z]+:/.test(path) ? path : base + path);
+const linked = (page, href) => new URL(href, page.url()).href;
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const BLOCKING = new Set(['serious', 'critical']);
@@ -52,6 +63,11 @@ let failedToScan = 0;
 // An uncaught script error on any page: a broken button is not an accessibility violation,
 // and axe would not see it, but a page that throws is not usable by anybody (FE-1).
 const pageErrors = [];
+// A request to the application's host outside the path it is served under, or one it answered
+// 404: a page that did not load what it shows. A script that built its URL from the root of the
+// host instead of from the application (FE-9) does both under a context path. The not-found
+// page is the one 404 asked for.
+const missed = [];
 
 async function settle(page) {
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -62,7 +78,7 @@ async function settle(page) {
 async function scan(page, name, path, exclude = []) {
   try {
     if (path) {
-      await page.goto(base + path, { waitUntil: 'domcontentloaded' });
+      await page.goto(urlOf(path), { waitUntil: 'domcontentloaded' });
     }
     await settle(page);
     const builder = new AxeBuilder({ page }).withTags([...TAGS, ADVISORY]);
@@ -88,7 +104,7 @@ async function scan(page, name, path, exclude = []) {
   } catch (error) {
     failedToScan++;
     console.log(`ERR  ${name} (${path}): ${error.message}`);
-    results.push({ name, url: base + (path || ''), error: error.message, violations: [] });
+    results.push({ name, url: urlOf(path || ''), error: error.message, violations: [] });
   }
 }
 
@@ -100,13 +116,25 @@ try {
     pageErrors.push({ url: page.url(), message: error.message, stack: error.stack });
     console.log(`ERR  page error on ${page.url()}: ${error.message}`);
   });
+  page.on('response', (response) => {
+    const url = new URL(response.url());
+    if (url.origin !== origin) {
+      return;
+    }
+    const outside = prefix !== '' && url.pathname !== prefix && !url.pathname.startsWith(prefix + '/');
+    if (outside || (response.status() === 404 && url.pathname !== prefix + '/no-such-page')) {
+      const request = response.request();
+      missed.push({ page: page.url(), method: request.method(), url: response.url(), status: response.status() });
+      console.log(`ERR  ${request.method()} ${response.url()} answered ${response.status()}${outside ? ', outside ' + prefix : ''} (on ${page.url()})`);
+    }
+  });
 
   // Before signing in: the consent banner, where it is on, and the sign-in page.
   await page.goto(base + '/login', { waitUntil: 'domcontentloaded' });
   if (page.url().includes('/consent')) {
     await scan(page, 'Notice and consent', null);
     await page.click('#consent-agree');
-    await page.waitForURL((url) => !url.pathname.startsWith('/consent'));
+    await page.waitForURL((url) => !url.pathname.startsWith(prefix + '/consent'));
   }
   await scan(page, 'Sign in', '/login');
 
@@ -135,7 +163,7 @@ try {
     const hrefs = await page.$$eval('a[href]', (links) => links.map((a) => a.getAttribute('href')));
     const href = hrefs.find((h) => pattern.test(h));
     if (href) {
-      await scan(page, name, href);
+      await scan(page, name, linked(page, href));
     } else {
       console.log(`skip ${name}: no link found on ${list}`);
     }
@@ -225,7 +253,13 @@ try {
   // (FE-2). The response is rewritten in the browser, so the scan needs no such entry.
   await page.route('**/api/v1/datatables/servers**', async (route) => {
     const response = await route.fetch();
-    const json = await response.json();
+    // Anything but the table's JSON (a 404 page, say) goes through as it came, for the
+    // request checks to report, rather than stopping the scan here.
+    const json = response.ok() ? await response.json().catch(() => null) : null;
+    if (!json) {
+      await route.fulfill({ response });
+      return;
+    }
     if (json.data && json.data[0]) {
       json.data[0].atoStatus = '<b id="fe2-probe">markup</b>';
     }
@@ -258,7 +292,7 @@ try {
   const check = (ok, name, path, id, help, tags = ['wcag2a', 'wcag211']) => {
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`);
     if (!ok) {
-      results.push({ name, url: base + path, violations: [{ id, impact: 'serious', tags, help, nodes: [] }] });
+      results.push({ name, url: urlOf(path), violations: [{ id, impact: 'serious', tags, help, nodes: [] }] });
     }
   };
 
@@ -268,7 +302,7 @@ try {
   await settle(page);
   const projectHref = (await page.$$eval('a[href]', (links) => links.map((a) => a.getAttribute('href'))))
     .find((h) => /\/projects\/\d+$/.test(h));
-  if (projectHref && (await page.goto(base + projectHref, { waitUntil: 'domcontentloaded' }), await page.locator('#project-user-input').count())) {
+  if (projectHref && (await page.goto(linked(page, projectHref), { waitUntil: 'domcontentloaded' }), await page.locator('#project-user-input').count())) {
     await settle(page);
     await page.fill('#project-user-input', '');
     await page.type('#project-user-input', 'de', { delay: 50 });
@@ -278,18 +312,18 @@ try {
       await page.waitForTimeout(300);
       const tabbed = await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('project-suggestion')
         && document.querySelector('#project-user-suggestions').classList.contains('show'));
-      check(tabbed, 'FE-4 Tab from a picker reaches its suggestions, which stay open', projectHref, 'keyboard-picker', 'A suggestion list can be reached from the keyboard');
+      check(tabbed, 'FE-4 Tab from a picker reaches its suggestions, which stay open', page.url(), 'keyboard-picker', 'A suggestion list can be reached from the keyboard');
       await page.keyboard.press('ArrowUp');
       const back = await page.evaluate(() => document.activeElement.id === 'project-user-input'
         && document.querySelector('#project-user-suggestions').classList.contains('show'));
       await page.keyboard.press('ArrowDown');
       const down = await page.evaluate(() => document.activeElement.classList.contains('project-suggestion'));
-      check(back && down, 'FE-4 ArrowUp and ArrowDown move between the box and its suggestions', projectHref, 'keyboard-picker-arrows', 'A suggestion list can be used with the arrow keys');
+      check(back && down, 'FE-4 ArrowUp and ArrowDown move between the box and its suggestions', page.url(), 'keyboard-picker-arrows', 'A suggestion list can be used with the arrow keys');
       await page.keyboard.press('Escape');
       const closed = await page.evaluate(() => !document.querySelector('#project-user-suggestions').classList.contains('show')
         && document.activeElement.id === 'project-user-input'
         && document.activeElement.getAttribute('aria-expanded') === 'false');
-      check(closed, 'FE-4 Escape closes the suggestions and returns to the box', projectHref, 'keyboard-picker-escape', 'Escape closes a suggestion list');
+      check(closed, 'FE-4 Escape closes the suggestions and returns to the box', page.url(), 'keyboard-picker-escape', 'Escape closes a suggestion list');
     } else {
       console.log('skip FE-4: no suggestions for "de"');
     }
@@ -448,6 +482,11 @@ writeFileSync(join(out, 'axe-summary.md'), lines.join('\n') + '\n');
 if (pageErrors.length) {
   writeFileSync(join(out, 'page-errors.json'), JSON.stringify(pageErrors, null, 2));
   console.log(`${pageErrors.length} uncaught page error(s); see ${join(out, 'page-errors.json')}`);
+  process.exit(1);
+}
+if (missed.length) {
+  writeFileSync(join(out, 'missed-requests.json'), JSON.stringify(missed, null, 2));
+  console.log(`${missed.length} request(s) for something the application does not have; see ${join(out, 'missed-requests.json')}`);
   process.exit(1);
 }
 if (failedToScan) {

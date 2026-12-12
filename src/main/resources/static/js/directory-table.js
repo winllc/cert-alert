@@ -57,6 +57,31 @@
         }
     });
 
+    /**
+     * Where the application is, with a trailing slash: '/', or '/ca/' when it is served under
+     * a context path (server.servlet.context-path). The layout renders it into every page.
+     */
+    var base = (function () {
+        var meta = document.querySelector('meta[name="cert-alert-base"]');
+        var value = (meta && meta.getAttribute('content')) || '/';
+        return value.charAt(value.length - 1) === '/' ? value : value + '/';
+    })();
+
+    /**
+     * A path of this application as the browser has to ask for it: '/api/v1/sync' is
+     * '/api/v1/sync' at the root and '/ca/api/v1/sync' under a context path of /ca.
+     *
+     * <p>Every URL a script builds goes through here (FE-9). The server's own links carry the
+     * context path already; a script that wrote '/api/v1/...' as it stands asked the root of
+     * the host, which under a context path is somebody else's - every table empty, every
+     * button answered 404, and a lapsed session sent to a sign-in page that is not there.
+     * Paths are written from the application's root, as the server maps them, and so are the
+     * ones the server hands back to be followed (a job's statusUrl, a notification's link).
+     */
+    function url(path) {
+        return base + String(path).replace(/^\/+/, '');
+    }
+
     /** Whether this copy is a demo, where a refusal means something else entirely. */
     var demo = document.querySelector('meta[name="cert-alert-demo"]') !== null;
 
@@ -82,20 +107,20 @@
             return true;
         }
         if (xhr.status === 401) {
-            window.location.href = '/login';
+            window.location.href = url('/login');
             return true;
         }
         if (xhr.status === 403) {
             // A refusal of something this person may not do, or a session that lapsed (its
             // CSRF token goes with it, so a change is refused before anyone is asked who it
             // is). A cheap read tells the two apart: it is refused only in the second case.
-            $.ajax({url: '/api/v1/notifications/unread-count', type: 'GET', global: false})
+            $.ajax({url: url('/api/v1/notifications/unread-count'), type: 'GET', global: false})
                 .done(function () {
                     sayItIsADemo(xhr, NOT_ALLOWED);
                 })
                 .fail(function (check) {
                     if (check.status === 401 || check.status === 403) {
-                        window.location.href = '/login';
+                        window.location.href = url('/login');
                     } else {
                         sayItIsADemo(xhr, NOT_ALLOWED);
                     }
@@ -111,7 +136,7 @@
      * the run has finished, then resolves with what the job returned, or rejects with
      * something shaped like a failed request ({status, responseJSON.detail}), so callers
      * keep their .done and .fail handlers. A refusal of the request itself (401, 403, a
-     * license) rejects with the request as it was.
+     * license) rejects with the request as it was. start is where to POST, built with url().
      *
      * It stops asking after JOB_WAIT: a run left marked as running by a replica that died
      * would otherwise be asked after every five seconds for as long as the tab stayed open -
@@ -119,7 +144,7 @@
      */
     var JOB_WAIT = 2 * 60 * 60 * 1000;
 
-    function runJob(url) {
+    function runJob(start) {
         var deferred = $.Deferred();
         var delay = 1000;
         var giveUpAt = Date.now() + JOB_WAIT;
@@ -158,14 +183,15 @@
                 });
         }
 
-        $.ajax({url: url, type: 'POST'})
+        $.ajax({url: start, type: 'POST'})
             .done(function (run, textStatus, xhr) {
                 if (xhr.status !== 202 || !run || !run.statusUrl) {
                     // An endpoint that answered straight away.
                     deferred.resolve(run);
                     return;
                 }
-                ask(run.statusUrl);
+                // The server names the run from the application's root.
+                ask(url(run.statusUrl));
             })
             .fail(function (xhr) {
                 deferred.reject(xhr);
@@ -840,6 +866,7 @@
         refreshAll: refreshAll,
         loadStats: loadStats,
         escapeHtml: escapeHtml,
+        url: url,
         handleUnauthorized: handleUnauthorized,
         runJob: runJob,
         JOB_WAIT: JOB_WAIT,

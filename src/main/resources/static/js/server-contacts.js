@@ -16,7 +16,7 @@
     var LOOKS_LIKE_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     function url(serverId, suffix) {
-        return '/api/v1/servers/' + encodeURIComponent(serverId) + '/contacts' + (suffix || '');
+        return CertAlert.url('/api/v1/servers/') + encodeURIComponent(serverId) + '/contacts' + (suffix || '');
     }
 
     /** The placeholder that goes into the expanded row before the contacts have loaded. */
@@ -196,7 +196,7 @@
                 return;
             }
             searchTimer = window.setTimeout(function () {
-                combo.search('/api/v1/users/search', {q: term}, showSuggestions);
+                combo.search(CertAlert.url('/api/v1/users/search'), {q: term}, showSuggestions);
             }, SEARCH_DELAY);
         });
 

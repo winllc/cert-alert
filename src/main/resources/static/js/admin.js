@@ -39,7 +39,7 @@
 
     /** The counts above the table, and how far back the trail actually goes. */
     function loadSummary() {
-        $.getJSON('/api/v1/audit/summary')
+        $.getJSON(CertAlert.url('/api/v1/audit/summary'))
             .done(function (summary) {
                 $('#audit-total').text(summary.total.toLocaleString());
                 $('#audit-last-day').text(summary.lastDay.toLocaleString());
@@ -97,7 +97,7 @@
 
         CertAlert.initTable({
             selector: '#audit-table',
-            endpoint: '/api/v1/datatables/audit',
+            endpoint: CertAlert.url('/api/v1/datatables/audit'),
             readFilters: readFilters,
             filterInputs: [kind, subjectType, actor, subject, from, to],
             // Newest first: the recent end is the one being looked at.
@@ -122,7 +122,7 @@
                 {data: 'subjectName', name: 'subjectName', render: function (value, type, row) {
                     if (type !== 'display') { return value; }
                     var name = value || row.subjectDn;
-                    var path = row.subjectType === 'SERVER' ? '/servers/' : '/users/';
+                    var path = row.subjectType === 'SERVER' ? CertAlert.url('/servers/') : CertAlert.url('/users/');
                     var label = row.subjectId
                         ? '<a href="' + path + row.subjectId + '">' + CertAlert.escapeHtml(name) + '</a>'
                         : CertAlert.escapeHtml(name);
@@ -204,7 +204,7 @@
     var definitions = [];
 
     function load() {
-        return $.getJSON('/api/v1/admin/server-attributes')
+        return $.getJSON(CertAlert.url('/api/v1/admin/server-attributes'))
             .done(function (result) {
                 definitions = result;
                 $('#attribute-definitions').html(result.length
@@ -301,7 +301,7 @@
             // One per press, however quickly it is pressed again (FE-7).
             var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
                 return $.ajax({
-                    url: '/api/v1/admin/server-attributes' + (id ? '/' + id : ''),
+                    url: CertAlert.url('/api/v1/admin/server-attributes') + (id ? '/' + id : ''),
                     type: id ? 'PUT' : 'POST',
                     contentType: 'application/json',
                     data: JSON.stringify(body)
@@ -341,7 +341,7 @@
             if (!window.confirm(warning)) {
                 return;
             }
-            $.ajax({url: '/api/v1/admin/server-attributes/' + id, type: 'DELETE'})
+            $.ajax({url: CertAlert.url('/api/v1/admin/server-attributes/') + id, type: 'DELETE'})
                 .done(function () {
                     message('No longer editable: ' + (attribute ? attribute.ldapAttribute : 'the attribute'));
                     load();
@@ -365,7 +365,7 @@
         if ($('#revocation-admin').length === 0) {
             return;
         }
-        $.getJSON('/api/v1/revocation')
+        $.getJSON(CertAlert.url('/api/v1/revocation'))
             .done(function (status) {
                 if (!status.enabled) {
                     $('#revocation-status').text('Switched off in the configuration');
@@ -387,7 +387,7 @@
         $('#revocation-result').removeClass('text-danger')
             .html('<span class="spinner-border spinner-border-sm me-2" role="status"></span>Asking the authorities…');
 
-        CertAlert.runJob('/api/v1/revocation/check')
+        CertAlert.runJob(CertAlert.url('/api/v1/revocation/check'))
             .done(function (result) {
                 $('#revocation-result').text(
                     result.certificatesChecked + ' certificate(s) across ' + result.entries + ' entr'
