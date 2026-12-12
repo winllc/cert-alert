@@ -553,6 +553,9 @@ cert-alert:
     # Most of the fetched lists held at once, counted as downloaded (a parsed list is several
     # times that on the heap); the least recently used is dropped first. Cleared after a run.
     crl-cache-max-bytes: 67108864
+    # And of the heap they take parsed - 12 to 15 times their download - as estimated from it.
+    # 0 is 15% of the maximum heap.
+    crl-cache-max-heap: 0
     # Counted as it downloads; a list over this is dropped there and then.
     max-crl-bytes: 16777216
     connect-timeout: 10s

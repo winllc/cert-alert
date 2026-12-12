@@ -94,6 +94,15 @@ public class RevocationProperties {
     private long crlCacheMaxBytes = 64L * 1024 * 1024;
 
     /**
+     * How much heap the fetched lists held at once may take, as estimated from their size
+     * (OUT-2): a parsed list takes 12 to 15 times its download, so the limit above, counted as
+     * downloaded, let the default hold most of a default heap. 0, the default, is 15% of the
+     * maximum heap. Like the limit above, a list on its own larger than this is still held
+     * while it is in use.
+     */
+    private long crlCacheMaxHeap = 0;
+
+    /**
      * A CRL larger than this is refused. The download is counted as it arrives and dropped
      * the moment it passes this, so a list - or something posing as one - cannot fill the
      * heap before anything gets to look at its size.
@@ -210,6 +219,14 @@ public class RevocationProperties {
 
     public void setCrlCacheMaxBytes(long crlCacheMaxBytes) {
         this.crlCacheMaxBytes = Math.max(0, crlCacheMaxBytes);
+    }
+
+    public long getCrlCacheMaxHeap() {
+        return crlCacheMaxHeap;
+    }
+
+    public void setCrlCacheMaxHeap(long crlCacheMaxHeap) {
+        this.crlCacheMaxHeap = Math.max(0, crlCacheMaxHeap);
     }
 
     public int getMaxCrlBytes() {

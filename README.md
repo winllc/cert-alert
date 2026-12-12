@@ -4174,6 +4174,7 @@ Revocation, under `cert-alert.revocation`:
 | `allow-unverified-crl` | `true`              | Believe a CRL whose signature could not be checked |
 | `crl-cache-ttl`        | `6h`                | Ceiling on how long a fetched list is reused |
 | `crl-cache-max-bytes`  | `67108864`          | Most of the fetched lists held at once, as downloaded; the least recently used goes first. Nothing is held between runs |
+| `crl-cache-max-heap`   | `0`                 | Most heap the fetched lists held at once may take parsed, estimated at 15 times their download; `0` is 15% of the maximum heap. Whichever limit is passed first drops the least recently used. At most two lists are downloaded and parsed at once |
 | `max-crl-bytes`        | `16777216`          | A larger list is dropped as it downloads     |
 | `connect-timeout`      | `10s`               | Reaching a distribution point or responder   |
 | `read-timeout`         | `30s`               | Each wait for one to answer                  |

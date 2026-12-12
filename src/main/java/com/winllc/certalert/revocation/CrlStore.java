@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,10 +43,15 @@ import org.springframework.stereotype.Component;
  * certificate when one of them is down.
  *
  * <p>What is held is bounded: {@code cert-alert.revocation.crl-cache-max-bytes} of lists as
- * they were downloaded, the least recently used going first once that is passed. A parsed list
- * takes several times its download on the heap, a large PKI's lists can each be many
- * megabytes, and sign-in adds the lists of whatever certificates people present - unbounded,
- * a deployment reading many authorities would hold gigabytes between runs.
+ * they were downloaded, and {@code crl-cache-max-heap} of the heap they take parsed, the least
+ * recently used going first once either is passed. A parsed list takes 12 to 15 times its
+ * download on the heap (OUT-2: 16 MB of DER held about 190-220 MB), a large PKI's lists can
+ * each be many megabytes, and sign-in adds the lists of whatever certificates people present -
+ * unbounded, a deployment reading many authorities would hold gigabytes between runs.
+ *
+ * <p>So is what is being downloaded: no more than {@link #DOWNLOADS_AT_ONCE} lists are read
+ * and parsed at once, since a list being parsed takes its full weight before anything can be
+ * dropped to make room for it, and until it is parsed its size is not known.
  */
 @Component
 public class CrlStore {
@@ -56,6 +62,18 @@ public class CrlStore {
 
     /** How long a distribution point that gave no usable list is left alone. */
     static final Duration RETRY_AFTER = Duration.ofMinutes(2);
+
+    /**
+     * How many bytes of heap a parsed list takes for each byte downloaded: measured at 12.3
+     * to 15 times (OUT-2), and taken at the top of that.
+     */
+    static final int HEAP_PER_BYTE = 15;
+
+    /** The share of the maximum heap held lists may take where none is configured. */
+    static final int DEFAULT_HEAP_PERCENT = 15;
+
+    /** How many lists may be downloading and parsing at once, across every caller. */
+    static final int DOWNLOADS_AT_ONCE = 2;
 
     /**
      * Where a list is downloaded from: a {@link RevocationFetcher}, or a test's stand-in.
@@ -93,6 +111,8 @@ public class CrlStore {
      * a download of its own.
      */
     private final Map<String, CompletableFuture<Held>> held = new ConcurrentHashMap<>();
+    /** Downloads under way, which weigh their full size and more before they can be weighed. */
+    private final Semaphore downloading = new Semaphore(DOWNLOADS_AT_ONCE, true);
 
     @Autowired
     public CrlStore(RevocationProperties properties, FetchPolicy policy, Clock clock) {
@@ -178,15 +198,35 @@ public class CrlStore {
         return total;
     }
 
+    /** The heap the lists held take, as estimated: what {@code crl-cache-max-heap} bounds. */
+    long heldHeap() {
+        long total = 0;
+        for (CompletableFuture<Held> holding : held.values()) {
+            Held answer = holding.getNow(null);
+            if (answer != null) {
+                total += answer.heap();
+            }
+        }
+        return total;
+    }
+
+    /** {@code crl-cache-max-heap}, or where that is 0 a share of the maximum heap. */
+    long heapLimit() {
+        long configured = properties.getCrlCacheMaxHeap();
+        return configured > 0 ? configured : Runtime.getRuntime().maxMemory() / 100 * DEFAULT_HEAP_PERCENT;
+    }
+
     /**
-     * Drops the least recently used lists until what is held fits, keeping the one just
-     * fetched whatever its size: it is about to be used. Failures and downloads under way
-     * weigh nothing and are left alone.
+     * Drops the least recently used lists until what is held fits both limits, keeping the
+     * one just fetched whatever its size: it is about to be used. Failures and downloads under
+     * way are left alone; a download under way is bounded by {@link #DOWNLOADS_AT_ONCE}.
      */
     private void evictBeyondLimit(String keep) {
         long limit = properties.getCrlCacheMaxBytes();
+        long heapLimit = heapLimit();
         long total = heldBytes();
-        while (total > limit) {
+        long heap = heldHeap();
+        while (total > limit || heap > heapLimit) {
             String oldest = null;
             Held oldestHeld = null;
             for (Map.Entry<String, CompletableFuture<Held>> entry : held.entrySet()) {
@@ -204,10 +244,11 @@ public class CrlStore {
             }
             CompletableFuture<Held> holding = held.get(oldest);
             if (holding != null && holding.getNow(null) == oldestHeld && held.remove(oldest, holding)) {
-                log.debug("Dropped the CRL from {} ({} bytes) to keep what is held under {} bytes",
-                        oldest, oldestHeld.bytes, limit);
+                log.debug("Dropped the CRL from {} ({} bytes, about {} on the heap) to keep what is held under "
+                        + "{} bytes and {} on the heap", oldest, oldestHeld.bytes, oldestHeld.heap(), limit, heapLimit);
             }
             total -= oldestHeld.bytes;
+            heap -= oldestHeld.heap();
         }
     }
 
@@ -251,18 +292,38 @@ public class CrlStore {
     }
 
     private Optional<Fetched> download(String url, X509Certificate issuer, Source with, CompletableFuture<Held> mine) {
+        boolean permitted = false;
         try {
+            permitted = downloading.tryAcquire(Math.max(1, with.patience().toNanos()), TimeUnit.NANOSECONDS);
+            if (!permitted) {
+                // Not this list's fault: nothing is remembered against it, and whoever asks
+                // next tries again.
+                log.info("Did not fetch a CRL from {}: {} other lists were downloading for longer than {}",
+                        url, DOWNLOADS_AT_ONCE, with.patience());
+                held.remove(url, mine);
+                mine.complete(new Held(null, clock.instant(), 0));
+                return Optional.empty();
+            }
             byte[] bytes = with.get(url, ACCEPT);
             X509CRL crl = (X509CRL) CertificateFactory.getInstance("X.509")
                     .generateCRL(new ByteArrayInputStream(bytes));
             Held fetched = new Held(crl, keepUntil(crl, clock.instant()), bytes.length);
+            // Checked before anybody else is handed it.
+            Fetched answer = verify(fetched, url, issuer);
             mine.complete(fetched);
-            log.info("Fetched a CRL from {}: {} entries, next update {}",
+            log.info("Fetched a CRL from {}: {} entries, {} bytes (about {} MB on the heap), next update {}",
                     url,
                     crl.getRevokedCertificates() == null ? 0 : crl.getRevokedCertificates().size(),
+                    bytes.length,
+                    fetched.heap() / (1024 * 1024),
                     crl.getNextUpdate());
             evictBeyondLimit(url);
-            return Optional.of(verify(fetched, url, issuer));
+            return Optional.of(answer);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            held.remove(url, mine);
+            mine.complete(new Held(null, clock.instant(), 0));
+            return Optional.empty();
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
             // One unreachable distribution point is not the end of the check; the next one
             // in the certificate may answer, and an unanswered question reads as unknown.
@@ -274,6 +335,9 @@ public class CrlStore {
             }
             return Optional.empty();
         } finally {
+            if (permitted) {
+                downloading.release();
+            }
             // Whatever went wrong, nobody waiting on this is left waiting.
             mine.complete(new Held(null, clock.instant().plus(RETRY_AFTER), 0));
         }
@@ -377,6 +441,11 @@ public class CrlStore {
 
         boolean reusableAt(Instant now) {
             return now.isBefore(until);
+        }
+
+        /** The heap the parsed list takes, as estimated from its download. */
+        long heap() {
+            return bytes * HEAP_PER_BYTE;
         }
 
         void used() {
