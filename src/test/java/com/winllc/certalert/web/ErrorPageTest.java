@@ -29,6 +29,7 @@ import org.springframework.web.context.WebApplicationContext;
 @SpringBootTest
 @ActiveProfiles("test")
 @WithMockUser(roles = "USER")
+@org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
 class ErrorPageTest {
 
     @Autowired
@@ -138,6 +139,44 @@ class ErrorPageTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{"))
                 .andExpect(status().isBadRequest());
+    }
+
+    /**
+     * What a rejected request is logged with stays on one line: a parameter is decoded before
+     * it is converted, so the conversion's message carries any line break the caller encoded,
+     * and on the plain console pattern that break started a log line of the caller's own.
+     */
+    @Test
+    void aRejectedRequestCannotForgeALogLine(org.springframework.boot.test.system.CapturedOutput output) throws Exception {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
+                org.slf4j.LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ch.qos.logback.classic.Level was = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        try {
+            // A number is stripped of whitespace before it is parsed, but not of a terminal escape.
+            mockMvc.perform(get("/api/v1/certificates")
+                            .param("page", "1\u001b[31m")
+                            .accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isBadRequest());
+            // A date is not stripped at all.
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/datatables/users")
+                            .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                            .param("latestExpiryFrom", "2026-01-01\r\nFORGED-LINE level=ERROR")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"draw\":1,\"start\":0,\"length\":10,\"search\":{\"value\":\"\",\"regex\":false},"
+                                    + "\"order\":[],\"columns\":[{\"data\":\"uid\",\"name\":\"\",\"searchable\":true,"
+                                    + "\"orderable\":true,\"search\":{\"value\":\"\",\"regex\":false}}]}")
+                            .accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isBadRequest());
+        } finally {
+            logger.setLevel(was);
+        }
+        org.assertj.core.api.Assertions.assertThat(output.getOut())
+                .contains("Unreadable request to /api/v1/certificates")
+                .contains("Unreadable request to /api/v1/datatables/users");
+        org.assertj.core.api.Assertions.assertThat(output.getOut().lines())
+                .noneMatch(line -> line.startsWith("FORGED-LINE"))
+                .noneMatch(line -> line.contains("\u001b"));
     }
 
     /** WEB-10: a page whose first row does not fit an offset failed in the data layer as a 500. */

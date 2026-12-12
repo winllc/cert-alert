@@ -1,5 +1,6 @@
 package com.winllc.certalert.web;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.audit.AccessDenials;
 import com.winllc.certalert.license.LicenseRequiredException;
 import com.winllc.certalert.service.AlreadyExistsException;
@@ -89,7 +90,8 @@ public class GlobalExceptionHandler {
         if (!UniqueViolations.is(e)) {
             return handleUnexpected(e, request, response);
         }
-        log.debug("Unique constraint refused a write to {}: {}", request.getRequestURI(), e.toString());
+        log.debug("Unique constraint refused a write to {}: {}",
+                LogSafe.oneLine(request.getRequestURI()), LogSafe.oneLine(e.toString()));
         return respond(request, HttpStatus.CONFLICT, "Already exists",
                 "That already exists. Reload to see it.");
     }
@@ -184,7 +186,7 @@ public class GlobalExceptionHandler {
         org.springframework.beans.TypeMismatchException.class
     })
     public Object handleUnreadable(Exception e, HttpServletRequest request) {
-        log.debug("Unreadable request to {}: {}", request.getRequestURI(), e.toString());
+        log.debug("Unreadable request to {}: {}", LogSafe.oneLine(request.getRequestURI()), LogSafe.oneLine(e.toString()));
         return respond(request, HttpStatus.BAD_REQUEST, "Invalid request",
                 "The request could not be read: check its body and its parameters");
     }
@@ -227,12 +229,12 @@ public class GlobalExceptionHandler {
             // the connection without ending the response, so the client sees a failed
             // download. (Tomcat appends what it can of its error page first.)
             log.error("Failed after the answer to {} had begun; ending the connection",
-                    request.getRequestURI().replace('\n', '_').replace('\r', '_'), e);
+                    LogSafe.oneLine(request.getRequestURI()), e);
             throw e;
         }
         if (e instanceof ErrorResponse framework) {
             HttpStatus status = HttpStatus.valueOf(framework.getStatusCode().value());
-            log.debug("{} while serving {}: {}", status, request.getRequestURI(), e.getMessage());
+            log.debug("{} while serving {}: {}", status, LogSafe.oneLine(request.getRequestURI()), LogSafe.oneLine(e.getMessage()));
             String title = framework.getBody().getTitle();
             // A reason the application gave - "a rehearsal is already running" - is the
             // point of the refusal, and was written to be read. Spring's own descriptions are
@@ -243,7 +245,7 @@ public class GlobalExceptionHandler {
             return respond(request, status, title != null ? title : status.getReasonPhrase(), detail);
         }
 
-        log.error("Unhandled exception while serving {}", request.getRequestURI(), e);
+        log.error("Unhandled exception while serving {}", LogSafe.oneLine(request.getRequestURI()), e);
         return respond(request, HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", null);
     }
 
