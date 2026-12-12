@@ -701,7 +701,8 @@ try {
       connection-init-sql: SET TIME ZONE 'UTC'
 ```
 **15. Recommended remediation** - A Hikari setting cannot be made conditional on the database. Instead:
-- Document `options=-c TimeZone=UTC` in the JDBC URL guidance, or check the session time zone at startup and fail if it is not UTC.
+- Check the session time zone at startup and fail if it is not UTC.
+- *Correction during remediation:* `options=-c TimeZone=UTC` on the JDBC URL does **not** work. pgjdbc 42.7 sends the JVM's zone as its own `TimeZone` startup parameter, and PostgreSQL applies that after `options`. This was verified against PostgreSQL with a JVM in America/New_York: `SHOW TimeZone` still answered America/New_York. The remedies that work are the postgres profile, `SPRING_DATASOURCE_HIKARI_CONNECTION_INIT_SQL="SET TIME ZONE 'UTC'"`, or a JVM in UTC.
 - Longer term, contract-migrate the four columns to TIMESTAMPTZ. With the session in UTC, `ALTER … TYPE timestamptz` still rewrites the table, so do it as expand/contract.
 
 **16. Proposed code change**

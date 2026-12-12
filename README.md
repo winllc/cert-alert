@@ -568,6 +568,13 @@ Flyway owns the schema and migrates on startup. Hibernate is set to `validate`, 
 mapping that drifts from the migrations fails at boot rather than silently altering
 tables.
 
+PostgreSQL sessions must be in UTC, which the postgres profile sees to. Without the profile,
+the driver gives each session the JVM's time zone, and on a host not in UTC the application
+refuses to start, naming the zone it found: use the profile, or set
+`SPRING_DATASOURCE_HIKARI_CONNECTION_INIT_SQL="SET TIME ZONE 'UTC'"`, or run the JVM with
+`-Duser.timezone=UTC`. (`options=-c TimeZone=UTC` on the URL does not help: the driver's own
+time zone parameter overrides it.)
+
 #### Faster search on a large directory
 
 The people and servers tables search every visible column for the term typed, which no
@@ -4319,6 +4326,15 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### PostgreSQL without the postgres profile must be in UTC
+
+- **On PostgreSQL, the application now refuses to start when the session time zone is not
+  UTC.** The postgres profile (the chart, the compose bundle and the release bundle) already
+  puts every session in UTC, and the image's JVM is in UTC, so this only stops a deployment
+  that points at PostgreSQL without the profile from a host in another zone. Four revocation
+  timestamps were stored shifted by that zone's offset there. The message names the zone and
+  the remedies; see "Against a real directory and PostgreSQL".
 
 ### The audit log's text search has a window; post-quantum entities come a page at a time
 
