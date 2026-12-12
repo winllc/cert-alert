@@ -72,6 +72,9 @@ jobs:
       SPRING_DATASOURCE_USERNAME: certalert
       SPRING_DATASOURCE_PASSWORD: certalert
       SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      # PostgresMigrationTest runs only when this is set: the PostgreSQL-only migrations
+      # (CREATE INDEX CONCURRENTLY, V42 and V43) are checked nowhere else.
+      CERT_ALERT_TEST_POSTGRES_URL: jdbc:postgresql://localhost:5432/certalert?user=certalert&password=certalert
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -87,6 +90,12 @@ jobs:
 
       - name: Test on PostgreSQL
         run: ./gradlew test --no-daemon
+
+      - name: Check the PostgreSQL-only migrations were tested, not skipped
+        run: |
+          report=build/test-results/test/TEST-com.winllc.certalert.config.PostgresMigrationTest.xml
+          test -f "$report" || { echo "PostgresMigrationTest did not run"; exit 1; }
+          grep -q 'skipped="0"' "$report" || { echo "PostgresMigrationTest was skipped"; exit 1; }
 
       - name: Upload test report
         if: failure()
@@ -283,7 +292,10 @@ jobs:
     # provenance attached as attestations.
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: build
+    # Nothing is published, and so nothing released, from a pipeline any of the checks failed:
+    # the PostgreSQL suite, the accessibility gate, the chart and the customer bundle as well
+    # as the build.
+    needs: [build, test-postgres, a11y, helm, release-bundle]
 
     # For the release job, which signs and uploads what this one built.
     outputs:
