@@ -97,7 +97,7 @@ try {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
   const page = await context.newPage();
   page.on('pageerror', (error) => {
-    pageErrors.push({ url: page.url(), message: error.message });
+    pageErrors.push({ url: page.url(), message: error.message, stack: error.stack });
     console.log(`ERR  page error on ${page.url()}: ${error.message}`);
   });
 
@@ -253,6 +253,158 @@ try {
       results.push({ name: 'Servers, directory values', url: base + '/servers', violations: [{ id: 'markup-in-cell', impact: 'critical', tags: ['wcag2a', 'wcag411'], help: 'Directory values are escaped before they are shown', nodes: [] }] });
     }
   }
+
+  // The W3.6 behaviours, each failing the scan when it regresses.
+  const check = (ok, name, path, id, help, tags = ['wcag2a', 'wcag211']) => {
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`);
+    if (!ok) {
+      results.push({ name, url: base + path, violations: [{ id, impact: 'serious', tags, help, nodes: [] }] });
+    }
+  };
+
+  // FE-4: a project's person picker from the keyboard - Tab or ArrowDown reaches the
+  // suggestions, which stay open, and Escape closes them again.
+  await page.goto(base + '/projects', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  const projectHref = (await page.$$eval('a[href]', (links) => links.map((a) => a.getAttribute('href'))))
+    .find((h) => /\/projects\/\d+$/.test(h));
+  if (projectHref && (await page.goto(base + projectHref, { waitUntil: 'domcontentloaded' }), await page.locator('#project-user-input').count())) {
+    await settle(page);
+    await page.fill('#project-user-input', '');
+    await page.type('#project-user-input', 'de', { delay: 50 });
+    const listed = await page.waitForSelector('#project-user-suggestions .project-suggestion', { timeout: 10000 }).then(() => true, () => false);
+    if (listed) {
+      await page.keyboard.press('Tab');
+      await page.waitForTimeout(300);
+      const tabbed = await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('project-suggestion')
+        && document.querySelector('#project-user-suggestions').classList.contains('show'));
+      check(tabbed, 'FE-4 Tab from a picker reaches its suggestions, which stay open', projectHref, 'keyboard-picker', 'A suggestion list can be reached from the keyboard');
+      await page.keyboard.press('ArrowUp');
+      const back = await page.evaluate(() => document.activeElement.id === 'project-user-input'
+        && document.querySelector('#project-user-suggestions').classList.contains('show'));
+      await page.keyboard.press('ArrowDown');
+      const down = await page.evaluate(() => document.activeElement.classList.contains('project-suggestion'));
+      check(back && down, 'FE-4 ArrowUp and ArrowDown move between the box and its suggestions', projectHref, 'keyboard-picker-arrows', 'A suggestion list can be used with the arrow keys');
+      await page.keyboard.press('Escape');
+      const closed = await page.evaluate(() => !document.querySelector('#project-user-suggestions').classList.contains('show')
+        && document.activeElement.id === 'project-user-input'
+        && document.activeElement.getAttribute('aria-expanded') === 'false');
+      check(closed, 'FE-4 Escape closes the suggestions and returns to the box', projectHref, 'keyboard-picker-escape', 'Escape closes a suggestion list');
+    } else {
+      console.log('skip FE-4: no suggestions for "de"');
+    }
+  } else {
+    console.log('skip FE-4: no project, or no picker on it');
+  }
+
+  // FE-11: an audit row opens its detail from the keyboard.
+  await page.goto(base + '/admin/audit', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  if (await page.locator('#audit-log button.audit-open').count()) {
+    await page.locator('#audit-log button.audit-open').first().focus();
+    await page.keyboard.press('Enter');
+    const opened = await page.waitForSelector('#audit-detail.show', { timeout: 10000 }).then(() => true, () => false);
+    check(opened, 'FE-11 Enter on an audit row opens its detail', '/admin/audit', 'keyboard-audit-row', 'An audit event opens from the keyboard');
+    await page.keyboard.press('Escape');
+  } else {
+    check(false, 'FE-11 the audit rows have a button to open them', '/admin/audit', 'keyboard-audit-row', 'An audit event opens from the keyboard');
+  }
+
+  // FE-5: an answer to an older search that arrives after a newer one is not shown.
+  await page.goto(base + '/admin/audit', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  await page.route('**/api/v1/admin/audit/events?**', async (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q');
+    if (q === 'a') {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await route.fulfill({ json: { content: [{ seq: 999999, time: new Date().toISOString(), severity: 'info', action: 'fe5.stale-answer',
+        outcome: 'success', actorType: 'system' }], totalElements: 1, last: true } }).catch(() => {});
+    } else {
+      await route.continue();
+    }
+  });
+  await page.type('#f-q', 'a');
+  await page.waitForTimeout(600);
+  await page.type('#f-q', 'dmin');
+  await page.waitForTimeout(3000);
+  const stale = await page.evaluate(() => document.querySelector('#audit-log tbody').textContent.includes('fe5.stale-answer'));
+  await page.unroute('**/api/v1/admin/audit/events?**');
+  check(!stale, 'FE-5 an older search answering late does not replace a newer one', '/admin/audit', 'stale-response', 'Results match the search shown', ['wcag2a', 'wcag332']);
+
+  // FE-6: the search box of a column shown after the table was built searches it.
+  await page.goto(base + '/users', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  const uidIndex = await page.evaluate(() => {
+    const api = window.DataTable && DataTable.tables({ api: true }).table(0);
+    const index = api ? api.columns().dataSrc().toArray().indexOf('uid') : -1;
+    if (index >= 0) {
+      api.column(index).visible(true);
+    }
+    return index;
+  });
+  if (uidIndex >= 0) {
+    const searched = page.waitForRequest((request) => request.url().includes('/api/v1/datatables/users')
+      && (() => { try { return JSON.parse(request.postData()).columns[uidIndex].search.value === 'fe6probe'; } catch (e) { return false; } })(),
+    { timeout: 5000 }).then(() => true, () => false);
+    await page.locator('tfoot input[aria-label="Filter by UID"]').fill('fe6probe');
+    check(await searched, 'FE-6 a column shown later is searched by its box', '/users', 'column-search', 'Each column search box filters its column', ['wcag2a', 'wcag412']);
+  } else {
+    console.log('skip FE-6: no UID column');
+  }
+
+  // FE-7: a double click on Create token sends one request.
+  await page.goto(base + '/admin/integrations', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  if (await page.locator('#api-token-form').count()) {
+    const toggle = page.locator('#api-token-new');
+    if (await toggle.count()) {
+      await toggle.click();
+      await page.waitForTimeout(400);
+    }
+    await page.fill('#api-token-name', 'fe7-probe');
+    const scope = page.locator('#api-token-scopes input[type=checkbox]').first();
+    if (await scope.count()) {
+      await scope.check();
+    }
+    let posts = 0;
+    const count = (request) => {
+      if (request.method() === 'POST' && /\/api\/v1\/admin\/api-tokens$|\/tokens$/.test(new URL(request.url()).pathname)) {
+        posts++;
+      }
+    };
+    page.on('request', count);
+    await page.locator('#api-token-form [type=submit]').dblclick();
+    await page.waitForTimeout(2000);
+    page.off('request', count);
+    check(posts === 1, `FE-7 a double click creates one token (${posts} request(s))`, '/admin/integrations', 'double-submit', 'A form sends once per press', ['wcag2a', 'wcag326']);
+  } else {
+    console.log('skip FE-7: no token form');
+  }
+
+  // FE-3: a refused change keeps a signed-in person where they are and says so. The demo
+  // says it is a demo instead, so the page is served without its demo marker for this.
+  await page.route('**/projects', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/<meta name="cert-alert-demo"[^>]*>/, '');
+    await route.fulfill({ response, body });
+  });
+  await page.route('**/api/v1/projects/*', (route) => route.request().method() === 'DELETE'
+    ? route.fulfill({ status: 403, json: { title: 'Forbidden', status: 403 } })
+    : route.continue());
+  await page.goto(base + '/projects', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  if (await page.locator('.project-delete').count()) {
+    await page.locator('.project-delete').first().click();
+    const said = await page.waitForFunction(() => {
+      const notice = document.getElementById('demo-notice');
+      return notice && notice.classList.contains('is-shown') && /not allowed/.test(notice.textContent);
+    }, null, { timeout: 10000 }).then(() => true, () => false);
+    check(said && !page.url().includes('/login'), 'FE-3 a refusal while signed in is said, not sent to sign in', '/projects', 'refusal-stays', 'A refused change says why and keeps the page', ['wcag2a', 'wcag331']);
+  } else {
+    console.log('skip FE-3: no project to delete');
+  }
+  await page.unroute('**/projects');
+  await page.unroute('**/api/v1/projects/*');
 
   // Keyboard: the skip link is the first thing Tab reaches, and it moves focus to the main region.
   await page.goto(base + '/users', { waitUntil: 'domcontentloaded' });

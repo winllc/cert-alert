@@ -42,6 +42,9 @@ class LayoutTest {
     private DirectoryUserRepository users;
 
     @Autowired
+    private com.winllc.certalert.service.ProjectService projectService;
+
+    @Autowired
     private DirectoryServerRepository servers;
 
     private MockMvc mockMvc;
@@ -184,6 +187,28 @@ class LayoutTest {
         assertThat(page("/users", admin())).doesNotContain("id=\"changelog-status\"");
     }
 
+    @Test
+    void projectChangesAreOfferedOnlyToThoseWhoMayMakeThem() throws Exception {
+        Long project = projectService.create("Layout " + System.nanoTime(), null, "root").getId();
+        projectService.addMember(project, users.findByDn("uid=alice,ou=people").orElseThrow().getId());
+
+        // Administrators may (contact-editors is ADMIN by default).
+        assertThat(page("/projects", admin()))
+                .contains("id=\"project-new\"", "id=\"project-create-card\"", "data-editable=\"true\"");
+        assertThat(page("/projects/" + project, admin()))
+                .contains("id=\"project-user-input\"", "id=\"project-server-input\"", "project-remove-user");
+
+        // A reader and an auditor may not: no button that only leads to a refusal (FE-3).
+        for (RequestPostProcessor who : List.of(reader(), auditor())) {
+            assertThat(page("/projects", who))
+                    .doesNotContain("id=\"project-new\"", "id=\"project-create-card\"")
+                    .contains("data-editable=\"false\"");
+            assertThat(page("/projects/" + project, who))
+                    .doesNotContain("id=\"project-user-input\"", "id=\"project-server-input\"",
+                            "project-remove-user", "Find a person below");
+        }
+    }
+
     private String page(String path, RequestPostProcessor who) throws Exception {
         return mockMvc.perform(get(path).with(who))
                 .andExpect(status().isOk())
@@ -196,5 +221,9 @@ class LayoutTest {
 
     private RequestPostProcessor reader() {
         return SecurityMockMvcRequestPostProcessors.user("reader").roles("USER");
+    }
+
+    private RequestPostProcessor auditor() {
+        return SecurityMockMvcRequestPostProcessors.user("auditor").roles("USER", "AUDITOR");
     }
 }

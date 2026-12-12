@@ -343,10 +343,17 @@
         $card.removeClass('d-none');
     }
 
+    /** The page last asked for: an answer for another arrived too late to show (FE-5). */
+    var pageRequest = null;
+
     function loadPage(page) {
         var $body = $('#notifications-body');
-        $.getJSON('/api/v1/notifications', {page: page, size: 20})
+        var request = pageRequest = $.getJSON('/api/v1/notifications', {page: page, size: 20});
+        request
             .done(function (result) {
+                if (request !== pageRequest) {
+                    return;
+                }
                 if (result.totalElements === 0) {
                     $body.html('<tr><td colspan="7" class="text-secondary">'
                         + 'Nothing to report. Notifications about certificates you are the point of contact for '

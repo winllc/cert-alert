@@ -192,8 +192,12 @@
             + '<td>' + (attribute.multiValued ? 'Several' : 'One') + '</td>'
             + '<td>' + choices + '</td>'
             + '<td class="text-end">'
-            + '<button type="button" class="btn btn-sm attribute-edit me-1">Edit</button>'
-            + '<button type="button" class="btn btn-sm btn-ghost-danger attribute-delete">Stop editing</button>'
+            // Only where the form to edit with is on the page: an auditor reads these, and
+            // the buttons led only to a refusal (FE-3).
+            + (document.getElementById('attribute-form')
+                ? '<button type="button" class="btn btn-sm attribute-edit me-1">Edit</button>'
+                    + '<button type="button" class="btn btn-sm btn-ghost-danger attribute-delete">Stop editing</button>'
+                : '')
             + '</td></tr>';
     }
 
@@ -294,12 +298,19 @@
                     .map(function (line) { return line.trim(); })
                     .filter(Boolean)
             };
-            $.ajax({
-                url: '/api/v1/admin/server-attributes' + (id ? '/' + id : ''),
-                type: id ? 'PUT' : 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify(body)
-            })
+            // One per press, however quickly it is pressed again (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: '/api/v1/admin/server-attributes' + (id ? '/' + id : ''),
+                    type: id ? 'PUT' : 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify(body)
+                });
+            });
+            if (!sent) {
+                return;
+            }
+            sent
                 .done(function (saved) {
                     message((id ? 'Saved ' : 'Now editable: ') + saved.ldapAttribute);
                     reset();

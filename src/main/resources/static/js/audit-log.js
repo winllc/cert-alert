@@ -79,6 +79,9 @@
             + '<span title="' + esc(row.targetId || '') + '">' + esc(label) + '</span>';
     }
 
+    /** The page being fetched: an answer to any other is out of date when it arrives (FE-5). */
+    var loading = null;
+
     function load() {
         var params = filterQuery();
         params.set('page', page);
@@ -86,15 +89,26 @@
         if (pageStarts[page] != null) {
             params.set('before', pageStarts[page]);
         }
-        $.getJSON(API + '/events?' + params.toString())
+        if (loading) {
+            loading.abort();
+        }
+        var request = loading = $.getJSON(API + '/events?' + params.toString());
+        request
             .done(function (result) {
+                if (request !== loading) {
+                    return;
+                }
                 lastPage = result.last;
                 if (!result.last && result.content.length) {
                     pageStarts[page + 1] = result.content[result.content.length - 1].seq;
                 }
                 var rows = result.content.map(function (row) {
+                    // The time opens the event: a button, so the keyboard reaches it (FE-11); the
+                    // rest of the row still answers a click.
                     return '<tr class="audit-row" data-seq="' + esc(row.seq) + '" style="cursor:pointer">'
-                        + '<td class="mono audit-when">' + when(row.time) + '</td>'
+                        + '<td class="mono audit-when"><button type="button" class="btn btn-link p-0 mono audit-open"'
+                        + ' data-seq="' + esc(row.seq) + '">' + when(row.time)
+                        + '<span class="visually-hidden">: event ' + esc(row.seq) + ', details</span></button></td>'
                         + '<td><span class="badge ' + (SEVERITY_BADGE[row.severity] || 'bg-secondary-lt') + '">'
                         + esc(row.severity) + '</span></td>'
                         + '<td class="mono">' + esc(row.action) + '</td>'
@@ -117,6 +131,9 @@
                     .parent().toggleClass('disabled', lastPage);
             })
             .fail(function (xhr) {
+                if (request !== loading || xhr.statusText === 'abort') {
+                    return;
+                }
                 if (xhr.status === 400) {
                     var problem = xhr.responseJSON || {};
                     $('#audit-log tbody').html('<tr><td colspan="7" class="text-danger">'
@@ -333,13 +350,21 @@
         $('#audit-verify').on('click', verify);
         $('#audit-token-form').on('submit', function (event) {
             event.preventDefault();
+            // One token per press: a second would replace the secret shown before it was
+            // seen, and stay active (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: API + '/tokens',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({name: $('#audit-token-name').val()})
+                });
+            });
+            if (!sent) {
+                return;
+            }
             $('#audit-token-message').text('');
-            $.ajax({
-                url: API + '/tokens',
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({name: $('#audit-token-name').val()})
-            }).done(function (created) {
+            sent.done(function (created) {
                 $('#audit-token-secret').val(created.secret);
                 $('#audit-token-created').removeClass('d-none');
                 $('#audit-token-name').val('');

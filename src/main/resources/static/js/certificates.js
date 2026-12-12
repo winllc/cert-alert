@@ -380,12 +380,19 @@
         });
         $('#saved-view-save').on('click', function () {
             $('#saved-view-message').text('');
-            $.ajax({
-                url: VIEWS,
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({page: 'certificates', name: $('#saved-view-name').val(), query: filterQuery()})
-            }).done(function (view) {
+            // One per press, however quickly it is pressed again (FE-7).
+            var sent = CertAlert.whileSending($(this), function () {
+                return $.ajax({
+                    url: VIEWS,
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({page: 'certificates', name: $('#saved-view-name').val(), query: filterQuery()})
+                });
+            });
+            if (!sent) {
+                return;
+            }
+            sent.done(function (view) {
                 $('#saved-view-message').text('Saved "' + view.name + '".');
                 loadViews(view.id);
             }).fail(function (xhr) {
@@ -433,12 +440,19 @@
             event.preventDefault();
             var ids = Object.keys(selected).map(Number);
             $('#bulk-contact-message').text('');
-            $.ajax({
-                url: '/api/v1/servers/contacts/bulk',
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({serverIds: ids, email: $('#bulk-contact-email').val()})
-            }).done(function (result) {
+            // One per press, however quickly it is pressed again (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: '/api/v1/servers/contacts/bulk',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({serverIds: ids, email: $('#bulk-contact-email').val()})
+                });
+            });
+            if (!sent) {
+                return;
+            }
+            sent.done(function (result) {
                 var said = 'Added to ' + result.added + ' server' + (result.added === 1 ? '' : 's') + '.';
                 if (result.alreadyContact.length) {
                     said += ' Already a contact on ' + result.alreadyContact.length + '.';
@@ -459,21 +473,28 @@
             event.preventDefault();
             var frequency = $('#report-frequency').val();
             $('#report-message').text('');
-            $.ajax({
-                url: REPORTS,
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({
-                    name: $('#report-name').val(),
-                    query: filterQuery(),
-                    format: $('#report-format').val(),
-                    recipients: [$('#report-recipients').val()],
-                    frequency: frequency,
-                    dayOfWeek: frequency === 'WEEKLY' ? 1 : null,
-                    dayOfMonth: frequency === 'MONTHLY' ? 1 : null,
-                    hourUtc: Number($('#report-hour').val())
-                })
-            }).done(function () {
+            // One per press, however quickly it is pressed again (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: REPORTS,
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({
+                        name: $('#report-name').val(),
+                        query: filterQuery(),
+                        format: $('#report-format').val(),
+                        recipients: [$('#report-recipients').val()],
+                        frequency: frequency,
+                        dayOfWeek: frequency === 'WEEKLY' ? 1 : null,
+                        dayOfMonth: frequency === 'MONTHLY' ? 1 : null,
+                        hourUtc: Number($('#report-hour').val())
+                    })
+                });
+            });
+            if (!sent) {
+                return;
+            }
+            sent.done(function () {
                 $('#report-message').text('Scheduled.');
                 $('#report-name').val('');
                 loadReports();

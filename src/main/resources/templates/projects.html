@@ -20,7 +20,7 @@
                         </div>
                     </div>
                     <!--/* The one thing to do here; its form is folded until wanted. */-->
-                    <div class="col-auto ms-auto">
+                    <div class="col-auto ms-auto" th:if="${mayEditProjects}">
                         <button type="button" class="btn btn-primary" id="project-new" data-bs-toggle="collapse"
                                 data-bs-target="#project-create-card" aria-expanded="false"
                                 aria-controls="project-create-card">
@@ -33,7 +33,7 @@
 
         <div class="page-body">
             <div class="container-xl">
-                <div class="card mb-3 collapse" id="project-create-card">
+                <div class="card mb-3 collapse" id="project-create-card" th:if="${mayEditProjects}">
                     <div class="card-body">
                         <div class="row g-2 align-items-end">
                             <div class="col-12 col-md-3">
@@ -66,7 +66,7 @@
                                 <th><span class="visually-hidden">Actions</span></th>
                             </tr>
                             </thead>
-                            <tbody id="projects-body">
+                            <tbody id="projects-body" th:data-editable="${mayEditProjects}">
                             <tr><td colspan="6" class="text-secondary">Loading…</td></tr>
                             </tbody>
                         </table>

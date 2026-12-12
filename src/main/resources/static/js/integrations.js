@@ -132,10 +132,17 @@
         });
     }
 
+    var deliveriesRequest = null;
+
     function loadDeliveries(id, name) {
         $('#webhook-deliveries-title').text('Deliveries to ' + name);
         $('#webhook-deliveries-card').removeClass('d-none');
-        $.getJSON(WEBHOOKS + '/' + encodeURIComponent(id) + '/deliveries').done(function (rows) {
+        // The webhook last asked about: an answer about another arrived too late (FE-5).
+        var request = deliveriesRequest = $.getJSON(WEBHOOKS + '/' + encodeURIComponent(id) + '/deliveries');
+        request.done(function (rows) {
+            if (request !== deliveriesRequest) {
+                return;
+            }
             $('#webhook-deliveries tbody').html(rows.length ? rows.map(function (row) {
                 var badge = {DELIVERED: 'bg-green-lt', PENDING: 'bg-yellow-lt', SENDING: 'bg-blue-lt', FAILED: 'bg-red-lt'}[row.state];
                 return '<tr><td>' + when(row.createdAt) + '</td><td class="mono">' + esc(row.eventType) + '</td>'
@@ -161,17 +168,24 @@
             event.preventDefault();
             $('#api-token-message').text('');
             var expires = $('#api-token-expires').val();
-            $.ajax({
-                url: TOKENS,
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({
-                    name: $('#api-token-name').val(),
-                    scopes: checked('#api-token-scopes'),
-                    // The end of the day chosen, in UTC.
-                    expiresAt: expires ? expires + 'T23:59:59Z' : null
-                })
-            }).done(function (created) {
+            // One per press, however quickly it is pressed again (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: TOKENS,
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({
+                        name: $('#api-token-name').val(),
+                        scopes: checked('#api-token-scopes'),
+                        // The end of the day chosen, in UTC.
+                        expiresAt: expires ? expires + 'T23:59:59Z' : null
+                    })
+                });
+            });
+            if (!sent) {
+                return;
+            }
+            sent.done(function (created) {
                 $('#api-token-secret').val(created.secret);
                 $('#api-token-created').removeClass('d-none');
                 $('#api-token-copy').text('Copy');
@@ -199,17 +213,24 @@
         $('#webhook-form').on('submit', function (event) {
             event.preventDefault();
             $('#webhook-message').text('');
-            $.ajax({
-                url: WEBHOOKS,
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({
-                    name: $('#webhook-name').val(),
-                    url: $('#webhook-url').val(),
-                    format: $('#webhook-format').val(),
-                    events: checked('#webhook-events')
-                })
-            }).done(function (created) {
+            // One per press, however quickly it is pressed again (FE-7).
+            var sent = CertAlert.whileSending($(this).find('[type=submit]'), function () {
+                return $.ajax({
+                    url: WEBHOOKS,
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({
+                        name: $('#webhook-name').val(),
+                        url: $('#webhook-url').val(),
+                        format: $('#webhook-format').val(),
+                        events: checked('#webhook-events')
+                    })
+                });
+            });
+            if (!sent) {
+                return;
+            }
+            sent.done(function (created) {
                 $('#webhook-secret').val(created.secret);
                 $('#webhook-created').removeClass('d-none');
                 $('#webhook-copy').text('Copy');

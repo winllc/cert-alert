@@ -43,6 +43,7 @@ public class CurrentUserAdvice {
     private final ObjectProvider<com.winllc.certalert.security.EnsSecurityProperties> ens;
     private final ObjectProvider<AllowedBaseDnService> allowedBaseDns;
     private final com.winllc.certalert.ldap.ChangelogProperties changelog;
+    private final com.winllc.certalert.security.SecurityProperties securityProperties;
 
     public CurrentUserAdvice(
             Licensing licensing,
@@ -50,13 +51,15 @@ public class CurrentUserAdvice {
             ObjectProvider<DemoAccounts> demoAccounts,
             ObjectProvider<com.winllc.certalert.security.EnsSecurityProperties> ens,
             ObjectProvider<AllowedBaseDnService> allowedBaseDns,
-            com.winllc.certalert.ldap.ChangelogProperties changelog) {
+            com.winllc.certalert.ldap.ChangelogProperties changelog,
+            com.winllc.certalert.security.SecurityProperties securityProperties) {
         this.licensing = licensing;
         this.demoProperties = demoProperties;
         this.demoAccounts = demoAccounts;
         this.ens = ens;
         this.allowedBaseDns = allowedBaseDns;
         this.changelog = changelog;
+        this.securityProperties = securityProperties;
     }
 
     /**
@@ -140,6 +143,22 @@ public class CurrentUserAdvice {
     @ModelAttribute("isAuditor")
     public boolean isAuditor() {
         return ReadOnlyRoleFilter.isReadOnly(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    /**
+     * Whether the project pages offer their changes - create, delete, add and remove - to
+     * this person: the same rule the API applies to them (cert-alert.security.contact-editors,
+     * and never an auditor). Offered to anyone else, a button only led to a refusal (FE-3).
+     */
+    @ModelAttribute("mayEditProjects")
+    public boolean mayEditProjects() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated() || isAuditor()) {
+            return false;
+        }
+        return securityProperties.getContactEditors()
+                        == com.winllc.certalert.security.SecurityProperties.ContactEditors.AUTHENTICATED
+                || isAdmin();
     }
 
     /** May read what administrators read: the administration page, the audit log, the license. */

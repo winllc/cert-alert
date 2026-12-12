@@ -93,8 +93,14 @@
     function load($container, page) {
         var kind = $container.data('audit-kind');
         var id = $container.data('audit-id');
-        $.getJSON(url(kind, id, page))
+        // The page last asked for: an answer for another arrived too late to show (FE-5).
+        var request = $.getJSON(url(kind, id, page));
+        $container.data('audit-request', request);
+        request
             .done(function (result) {
+                if ($container.data('audit-request') !== request) {
+                    return;
+                }
                 $container.data('audit-page', result.page);
                 render($container, result);
                 $container.find('.audit-previous').on('click', function () {

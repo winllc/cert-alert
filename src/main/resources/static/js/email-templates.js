@@ -140,8 +140,15 @@
         loadVersions();
     }
 
+    var opening = null;
+
     function open(id, focus) {
-        return $.getJSON(API + '/' + encodeURIComponent(id)).done(function (template) {
+        // The template last asked for: another that answers later is not shown over it (FE-5).
+        var request = opening = $.getJSON(API + '/' + encodeURIComponent(id));
+        return request.done(function (template) {
+            if (request !== opening) {
+                return;
+            }
             show(template);
             say('');
             if (focus) {
@@ -251,6 +258,8 @@
         $('#preview-entry-group').addClass('d-none');
     }
 
+    var searching = null;
+
     function search() {
         var term = $('#preview-search').val().trim();
         window.clearTimeout(searchTimer);
@@ -259,7 +268,11 @@
         }
         var server = current.message ? current.id === 'expiring-server' : $('#preview-message').val() === 'expiring-server';
         searchTimer = window.setTimeout(function () {
-            $.getJSON(server ? '/api/v1/servers/search' : '/api/v1/users/search', {q: term}).done(function (found) {
+            var request = searching = $.getJSON(server ? '/api/v1/servers/search' : '/api/v1/users/search', {q: term});
+            request.done(function (found) {
+                if (request !== searching) {
+                    return;
+                }
                 $('#preview-entry').html(found.length
                     ? found.map(function (entry) {
                         var label = server

@@ -67,7 +67,7 @@
             html += '<div class="contacts-add">'
                 + '<div class="contacts-search">'
                 + '<input type="text" class="form-control form-control-sm contact-input" autocomplete="off"'
-                + ' placeholder="Find a person, or type an email address">'
+                + ' placeholder="Find a person, or type an email address" aria-label="Find a person, or type an email address">'
                 + '<div class="contact-suggestions dropdown-menu"></div>'
                 + '</div>'
                 + '<button type="button" class="btn btn-sm btn-primary contact-add">Add</button>'
@@ -157,8 +157,10 @@
             return;
         }
 
+        var combo = CertAlert.combobox($input, $suggestions);
+
         function closeSuggestions() {
-            $suggestions.removeClass('show').empty();
+            combo.close();
         }
 
         function showSuggestions(people) {
@@ -166,7 +168,7 @@
                 closeSuggestions();
                 return;
             }
-            $suggestions.html(people.map(function (person) {
+            combo.open(people.map(function (person) {
                 var subtitle = [person.email, person.dutyOrganization].filter(Boolean).join(' · ');
                 return '<button type="button" class="dropdown-item contact-suggestion"'
                     + ' data-user-id="' + CertAlert.escapeHtml(person.id) + '">'
@@ -174,14 +176,16 @@
                     + (subtitle ? '<span class="text-secondary d-block small">'
                         + CertAlert.escapeHtml(subtitle) + '</span>' : '')
                     + '</button>';
-            }).join('')).addClass('show');
-
-            $suggestions.find('.contact-suggestion').on('click', function () {
-                closeSuggestions();
-                $input.val('');
-                add($container, serverId, {userId: Number($(this).data('user-id'))});
-            });
+            }).join(''));
         }
+
+        // Enter on a suggestion clicks it, like the mouse does.
+        $suggestions.on('click', '.contact-suggestion', function () {
+            var userId = Number($(this).data('user-id'));
+            closeSuggestions();
+            $input.val('');
+            add($container, serverId, {userId: userId});
+        });
 
         $input.on('input', function () {
             var term = $input.val().trim();
@@ -192,9 +196,7 @@
                 return;
             }
             searchTimer = window.setTimeout(function () {
-                $.getJSON('/api/v1/users/search', {q: term})
-                    .done(showSuggestions)
-                    .fail(closeSuggestions);
+                combo.search('/api/v1/users/search', {q: term}, showSuggestions);
             }, SEARCH_DELAY);
         });
 
@@ -220,10 +222,6 @@
                 event.preventDefault();
                 submit();
             }
-        });
-        $input.on('blur', function () {
-            // Long enough for a click on a suggestion to land first.
-            window.setTimeout(closeSuggestions, 150);
         });
     }
 
