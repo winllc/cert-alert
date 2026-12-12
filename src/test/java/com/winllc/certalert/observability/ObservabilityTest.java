@@ -53,6 +53,9 @@ class ObservabilityTest {
     @Autowired
     private EnsMetrics metrics;
 
+    @Autowired
+    private org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups healthGroups;
+
     @Test
     void prometheusIsOpenOnTheManagementPortWithTheEnsMetrics() throws Exception {
         jobs.run("test job", () -> Map.of("done", 1), result -> result);
@@ -140,6 +143,21 @@ class ObservabilityTest {
         assertThat(readiness.body()).doesNotContain("auditLog");
 
         assertThat(get(managementPort, "/actuator/loggers").statusCode()).isIn(401, 302, 403);
+    }
+
+    /**
+     * OPS-1: the database is shared by every replica, so a slow one would fail every
+     * replica's readiness probe at once and the load balancer would answer nothing. It stays
+     * in the aggregate health for monitoring, and out of readiness.
+     */
+    @Test
+    void readinessDoesNotWaitOnTheSharedDatabase() {
+        var readiness = healthGroups.get("readiness");
+
+        assertThat(readiness.isMember("db")).isFalse();
+        assertThat(readiness.isMember("auditLog")).isTrue();
+        assertThat(readiness.isMember("readinessState")).isTrue();
+        assertThat(healthGroups.getPrimary().isMember("db")).isTrue();
     }
 
     private HttpResponse<String> get(int on, String path) throws Exception {
