@@ -68,8 +68,7 @@ public class CertificateRefreshPageProcessor {
      */
     @Transactional
     public RefreshPage refreshPage(Instant horizon, long afterId, Instant now, int pageSize) {
-        List<CachedCertificate> stale = certificateRepository.findStale(
-                CertificateStatus.EXPIRED, horizon, afterId, PageRequest.of(0, pageSize));
+        List<CachedCertificate> stale = certificateRepository.findStale(horizon, afterId, PageRequest.of(0, pageSize));
         if (stale.isEmpty()) {
             return new RefreshPage(0, 0, afterId);
         }

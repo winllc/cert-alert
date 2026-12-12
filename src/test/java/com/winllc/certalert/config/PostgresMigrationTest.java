@@ -44,7 +44,9 @@ class PostgresMigrationTest {
                     "idx_notification_address", "idx_notification_kind",
                     "idx_directory_user_lower_dn", "idx_directory_server_lower_dn",
                     "idx_cached_certificate_lower_key_algorithm", "idx_cached_certificate_lower_hash_algorithm",
-                    "idx_cached_certificate_lower_pqc_key");
+                    "idx_cached_certificate_lower_pqc_key",
+                    // V49: the refresh's walk over the certificates that are not expired (SYNC-13).
+                    "idx_cached_certificate_open_id");
             // V48: an endpoint test's checks have room to be kept whole (OUT-10).
             assertThat(jdbc.queryForObject(
                     "SELECT data_type || '(' || character_maximum_length || ')' FROM information_schema.columns "

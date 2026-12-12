@@ -18,17 +18,29 @@ public interface CachedCertificateRepository
      * Certificates whose cached status may have gone stale simply because time passed:
      * anything not already expired whose notAfter has come inside the warning window.
      * Ordered by id so the re-evaluation job can walk the whole set in stable pages.
+     *
+     * <p>The statuses are named, as literals, rather than "not EXPIRED" bound as a parameter.
+     * Expired certificates pile up - an entry goes on publishing the one it renewed away from -
+     * and every hourly walk read all of them to throw them away: an inequality on the leading
+     * column cannot be a range of {@code idx_cached_certificate_status_expiry}, and a bound
+     * parameter tells PostgreSQL nothing about which rows a reused (generic) plan may skip.
+     * Named statuses are a range of that index, and let PostgreSQL use
+     * {@code idx_cached_certificate_open_id} (V49), which holds only the certificates that are
+     * not expired, in the id order this walk reads them in. A status added to
+     * {@link CertificateStatus} must be added here too; a test checks that every status but
+     * EXPIRED is named.
      */
     @Query("""
             select c from CachedCertificate c
-            where c.status <> :expired
+            where c.status in (com.winllc.certalert.domain.CertificateStatus.NONE,
+                               com.winllc.certalert.domain.CertificateStatus.VALID,
+                               com.winllc.certalert.domain.CertificateStatus.EXPIRING_SOON)
               and c.notAfter is not null
               and c.notAfter <= :horizon
               and c.id > :afterId
             order by c.id
             """)
     List<CachedCertificate> findStale(
-            @Param("expired") CertificateStatus expired,
             @Param("horizon") Instant horizon,
             @Param("afterId") long afterId,
             Pageable pageable);
