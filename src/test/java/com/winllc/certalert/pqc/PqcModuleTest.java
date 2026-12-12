@@ -97,6 +97,12 @@ class PqcModuleTest {
     private AuditStore audit;
 
     @Autowired
+    private com.winllc.certalert.export.ExportSlots exportSlots;
+
+    @Autowired
+    private com.winllc.certalert.export.ExportProperties exportProperties;
+
+    @Autowired
     private PqcEndpointTestService endpointTests;
 
     @Autowired
@@ -462,6 +468,51 @@ class PqcModuleTest {
         mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("aud").roles("USER", "AUDITOR")).with(csrf())
                         .contentType("application/json").content("{\"framework\":\"nist-ir-8547\"}"))
                 .andExpect(status().isForbidden());
+    }
+
+    /**
+     * The report and both post-quantum files share the inventory export's limit on how many
+     * are written at once: with every slot taken, each is refused with 429 and when to ask
+     * again, and none is audited.
+     */
+    @Test
+    void theReportAndItsFilesWaitForAFreeExportSlot() throws Exception {
+        long head = audit.headSeq();
+        org.springframework.test.web.servlet.ResultMatcher refused = result -> {
+            assertThat(result.getResponse().getStatus()).isEqualTo(429);
+            assertThat(result.getResponse().getHeader("Retry-After"))
+                    .isEqualTo(String.valueOf(com.winllc.certalert.export.ExportSlots.RETRY_AFTER_SECONDS));
+            assertThat(result.getResponse().getHeader("Content-Disposition")).isNull();
+        };
+        whileEverySlotIsTaken(exportProperties.getMaxConcurrent(), () -> {
+            mockMvc.perform(post("/api/v1/pqc/export/report").with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(refused);
+            mockMvc.perform(post("/api/v1/pqc/export/certificates").with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(refused);
+            mockMvc.perform(post("/api/v1/pqc/export/entities").with(user("reader").roles("USER")).with(csrf()))
+                    .andExpect(refused);
+        });
+        assertThat(audit.after(head, 100)).noneMatch(event -> event.action().equals("inventory.exported"));
+    }
+
+    /** Takes every export slot, one at a time on this thread, then does what it was given. */
+    private void whileEverySlotIsTaken(int left, MockMvcAction then) throws Exception {
+        if (left == 0) {
+            then.run();
+            return;
+        }
+        exportSlots.write(() -> {
+            try {
+                whileEverySlotIsTaken(left - 1, then);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface MockMvcAction {
+        void run() throws Exception;
     }
 
     /**

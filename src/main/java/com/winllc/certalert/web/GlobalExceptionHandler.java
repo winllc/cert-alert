@@ -104,6 +104,19 @@ public class GlobalExceptionHandler {
         return respond(request, HttpStatus.CONFLICT, e.getTitle(), e.getMessage());
     }
 
+    /**
+     * As many exports as may be written at once are being written (see ExportSlots). Said with
+     * when to ask again, as a token over its rate is told.
+     */
+    @ExceptionHandler(com.winllc.certalert.export.ExportSlots.BusyException.class)
+    public Object handleExportsBusy(
+            com.winllc.certalert.export.ExportSlots.BusyException e,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        response.setHeader("Retry-After", String.valueOf(com.winllc.certalert.export.ExportSlots.RETRY_AFTER_SECONDS));
+        return respond(request, HttpStatus.TOO_MANY_REQUESTS, "Busy", e.getMessage());
+    }
+
     /** Too many jobs started by hand are already waiting to run (see JobRuns). */
     @ExceptionHandler(java.util.concurrent.RejectedExecutionException.class)
     public Object handleBusy(java.util.concurrent.RejectedExecutionException e, HttpServletRequest request) {

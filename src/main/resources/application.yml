@@ -781,6 +781,10 @@ cert-alert:
     max-rows: 200000
     report-max-rows: 50000
     max-reports-per-user: 20
+    # How many downloads (the inventory export, the post-quantum files and PDF) one replica
+    # writes at once; one more is answered 429 with Retry-After. Each holds a database
+    # connection while it writes.
+    max-concurrent: 2
     # Domains a scheduled report may be sent to (example.gov, or *.mil). Required: while it is
     # empty no report can be scheduled or sent.
     report-recipient-domains: []

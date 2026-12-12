@@ -140,6 +140,7 @@ paths:
             text/csv: { schema: { type: string } }
             application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/ExportsBusy" }
 
   /api/v1/certificates/{id}:
     get:
@@ -709,6 +710,7 @@ paths:
           content:
             text/csv: { schema: { type: string } }
             application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+        "429": { $ref: "#/components/responses/ExportsBusy" }
 
   /api/v1/pqc/export/entities:
     post:
@@ -726,6 +728,7 @@ paths:
           content:
             text/csv: { schema: { type: string } }
             application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: { schema: { type: string, format: binary } }
+        "429": { $ref: "#/components/responses/ExportsBusy" }
 
   /api/v1/pqc/export/report:
     post:
@@ -756,6 +759,7 @@ paths:
           description: The PDF
           content:
             application/pdf: { schema: { type: string, format: binary } }
+        "429": { $ref: "#/components/responses/ExportsBusy" }
 
   /api/v1/admin/pqc/policy:
     get:
@@ -1665,6 +1669,17 @@ components:
                   problems: { type: array, items: { type: string } }
     TooManyRequests:
       description: The token is over its rate
+      headers:
+        Retry-After:
+          description: Seconds until it may try again
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ExportsBusy:
+      description: |
+        As many exports as one replica writes at once (`cert-alert.exports.max-concurrent`, 2)
+        are being written. Nothing was exported or audited; ask again after `Retry-After`.
       headers:
         Retry-After:
           description: Seconds until it may try again

@@ -18,6 +18,12 @@ public class ExportProperties {
     private int maxReportsPerUser = 20;
 
     /**
+     * How many downloads this replica writes at once (see {@link ExportSlots}); one more is
+     * answered 429 with {@code Retry-After}. At least one.
+     */
+    private int maxConcurrent = 2;
+
+    /**
      * The domains a scheduled report may be sent to ({@code example.gov}, or {@code *.mil} for
      * any below it). Empty allows any address.
      */
@@ -45,6 +51,14 @@ public class ExportProperties {
 
     public void setMaxReportsPerUser(int maxReportsPerUser) {
         this.maxReportsPerUser = maxReportsPerUser;
+    }
+
+    public int getMaxConcurrent() {
+        return maxConcurrent;
+    }
+
+    public void setMaxConcurrent(int maxConcurrent) {
+        this.maxConcurrent = maxConcurrent;
     }
 
     public List<String> getReportRecipientDomains() {

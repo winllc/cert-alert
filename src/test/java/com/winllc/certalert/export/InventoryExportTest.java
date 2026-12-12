@@ -79,6 +79,9 @@ class InventoryExportTest {
     private ExportProperties properties;
 
     @Autowired
+    private ExportSlots slots;
+
+    @Autowired
     private AuditStore audit;
 
     @Autowired
@@ -253,6 +256,46 @@ class InventoryExportTest {
                 .andExpect(header().string("X-CertAlert-Truncated", "true"))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(csv.lines()).hasSize(2);
+    }
+
+    /**
+     * Only so many exports are written at once. One more is refused straight away with 429
+     * and when to ask again - not counted, not audited, no file - and once a slot is free the
+     * same request goes through.
+     */
+    @Test
+    void anExportPastTheConcurrentLimitIsToldToComeBackLater() throws Exception {
+        long head = audit.headSeq();
+        whileEverySlotIsTaken(properties.getMaxConcurrent(), () ->
+                mockMvc.perform(post("/api/v1/certificates/export").param("format", "csv").with(reader("r")).with(csrf()))
+                        .andExpect(status().isTooManyRequests())
+                        .andExpect(header().string("Retry-After", String.valueOf(ExportSlots.RETRY_AFTER_SECONDS)))
+                        .andExpect(header().doesNotExist("Content-Disposition"))
+                        .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("try again"))));
+        assertThat(audit.after(head, 100)).noneMatch(event -> event.action().equals("inventory.exported"));
+
+        mockMvc.perform(post("/api/v1/certificates/export").param("format", "csv").with(reader("r")).with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    /** Takes every export slot, one at a time on this thread, then does what it was given. */
+    private void whileEverySlotIsTaken(int left, MockMvcAction then) throws Exception {
+        if (left == 0) {
+            then.run();
+            return;
+        }
+        slots.write(() -> {
+            try {
+                whileEverySlotIsTaken(left - 1, then);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface MockMvcAction {
+        void run() throws Exception;
     }
 
     @Test

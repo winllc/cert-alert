@@ -3404,6 +3404,13 @@ query string or a form body).
 
 - Streamed from a database cursor, so a large export does not sit in memory; capped at
   `cert-alert.exports.max-rows` (200,000), with `X-CertAlert-Truncated: true` when it was.
+- **A few at a time.** Each replica writes at most `cert-alert.exports.max-concurrent`
+  (`CERT_ALERT_EXPORTS_MAX_CONCURRENT`, 2) of these downloads at once — the inventory export
+  and the post-quantum CSV, Excel and PDF files together. One more is refused straight away
+  with `429 Too Many Requests` and `Retry-After: 30`, and is not audited; asked again once one
+  has finished, it goes through. Each export holds a database connection for as long as it
+  writes, and several 200,000-row files or PDF reports at once would otherwise take the
+  connection pool and the processor from everything else.
 - **Formula injection guard.** Any text cell that starts with a tab or a carriage return, or
   whose first character after any white space is `=`, `+`, `-` or `@`, is written with a
   leading apostrophe, in CSV and in Excel: a certificate's
@@ -4438,6 +4445,16 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### Exports: a few at a time
+
+- **Each replica now writes at most two exports at once** — the inventory export and the
+  post-quantum CSV, Excel and PDF files together. A third asked for while two are being
+  written is answered `429 Too Many Requests` with `Retry-After: 30`, and is not recorded as
+  `inventory.exported`. A script that starts several exports side by side waits and retries,
+  or the limit is raised with `cert-alert.exports.max-concurrent`
+  (`CERT_ALERT_EXPORTS_MAX_CONCURRENT`; the Helm chart takes it in `extraEnv`). Raise
+  `database.poolSize` with it: each export holds a connection while it writes.
 
 ### Audit delivery: no backlog for stdout and the file; the pull API says what was pruned
 

@@ -26,6 +26,9 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>The response is always a file: its type is a constant for the format, set before the
  * body, never HTML whatever the filters say; {@code attachment}, and not to be sniffed.
+ *
+ * <p>Only so many are written at once ({@link ExportSlots}); one more is refused with 429
+ * before anything is counted, audited or sent.
  */
 @RestController
 public class CertificateExportController {
@@ -35,13 +38,19 @@ public class CertificateExportController {
     private final CertificateExport export;
     private final CertificateInventory inventory;
     private final ExportProperties properties;
+    private final ExportSlots slots;
     private final AuditLog audit;
 
     public CertificateExportController(
-            CertificateExport export, CertificateInventory inventory, ExportProperties properties, AuditLog audit) {
+            CertificateExport export,
+            CertificateInventory inventory,
+            ExportProperties properties,
+            ExportSlots slots,
+            AuditLog audit) {
         this.export = export;
         this.inventory = inventory;
         this.properties = properties;
+        this.slots = slots;
         this.audit = audit;
     }
 
@@ -54,6 +63,15 @@ public class CertificateExportController {
             HttpServletResponse response) throws IOException {
         CertificateExport.Format chosen = CertificateExport.Format.of(format);
         Sort order = CertificateInventory.sort(sort);
+        slots.write(() -> write(filter, chosen, order, authentication, response));
+    }
+
+    private void write(
+            CertificateFilter filter,
+            CertificateExport.Format chosen,
+            Sort order,
+            Authentication authentication,
+            HttpServletResponse response) throws IOException {
         long matching = inventory.count(filter);
         long limit = Math.min(matching, properties.getMaxRows());
         audit.record(AuditRecord.of(AuditRecord.Category.DATA, "inventory.exported")
