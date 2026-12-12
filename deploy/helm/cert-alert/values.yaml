@@ -376,7 +376,8 @@ x509:
   # pass the path in extraEnv.
 
 # A trust store for outbound TLS: an ldaps:// directory, SMTP server or Splunk whose
-# certificate comes from a private CA. Added to JAVA_OPTS as -Djavax.net.ssl.trustStore*.
+# certificate comes from a private CA. Its path and type are added to JAVA_OPTS; its password,
+# if it has one, is given as CERT_ALERT_CA_TRUSTSTORE_PASSWORD and never on the command line.
 caTruststore:
   existingSecret: ""
   key: ca-truststore.p12

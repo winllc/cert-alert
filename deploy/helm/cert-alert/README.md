@@ -142,9 +142,9 @@ The license screen shows the installation id; after the first sign-in it is also
 | `tls.truststore.existingSecret` | `""` | `CERT_ALERT_TRUSTSTORE` | The CAs whose client certificates are accepted; required with TLS |
 | `tls.truststore.key` / `.type` | `truststore.p12` / `PKCS12` | `CERT_ALERT_TRUSTSTORE_TYPE` | |
 | `tls.truststore.password` | `""` | `CERT_ALERT_TRUSTSTORE_PASSWORD` | Or `passwordExistingSecret` + `passwordExistingSecretKey` (`truststore-password`) |
-| `caTruststore.existingSecret` | `""` | `JAVA_OPTS` | Trust store for a private-CA `ldaps://` directory, SMTP or Splunk |
+| `caTruststore.existingSecret` | `""` | `JAVA_OPTS` | Trust store for a private-CA `ldaps://` directory, SMTP or Splunk (its path and type) |
 | `caTruststore.key` / `.type` | `ca-truststore.p12` / `PKCS12` | | |
-| `caTruststore.password` | `""` | | Or `passwordExistingSecret` + `passwordExistingSecretKey` (`ca-truststore-password`) |
+| `caTruststore.password` | `""` | `CERT_ALERT_CA_TRUSTSTORE_PASSWORD` | Or `passwordExistingSecret` + `passwordExistingSecretKey` (`ca-truststore-password`). Never put in `JAVA_OPTS` |
 | `x509.source` | `servlet` | `ENS_X509_SOURCE` | `servlet`: from the pod's TLS handshake. `header`: forwarded by a TLS-terminating ingress |
 | `x509.header` | `""` (`X-SSL-Client-Cert`) | `ENS_X509_HEADER` | ingress-nginx sends `ssl-client-cert` |
 | `x509.trustedProxies` | `""` (loopback) | `ENS_X509_TRUSTED_PROXIES` | The ingress controller's (or router's) pod network, e.g. `10.42.0.0/16`: where the header is accepted from, and in any source mode the proxies whose `X-Forwarded-For` hops are followed for the client's address in the audit trail. List only the proxy. Required in header mode; empty behind an ingress records the controller's address |

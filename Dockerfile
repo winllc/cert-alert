@@ -210,4 +210,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --retries=3 \
 # Without them `sh -c` takes those arguments as its own positional parameters and drops
 # them, so every such argument was accepted in silence and did nothing. The -- becomes the
 # shell's $0, leaving the real arguments as "$@".
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar \"$@\"", "--"]
+#
+# JAVA_OPTS is split at spaces into its flags, and nothing more: set -f stops the shell from
+# expanding a * or ? in it into file names. It holds JVM flags only - no secret, since the
+# command line is readable by anyone who can list the container's processes. The outbound
+# trust store's password goes in CERT_ALERT_CA_TRUSTSTORE_PASSWORD, which the application
+# reads itself.
+ENTRYPOINT ["sh", "-c", "set -f; exec java $JAVA_OPTS -jar /app/app.jar \"$@\"", "--"]

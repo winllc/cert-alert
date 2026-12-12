@@ -4359,6 +4359,14 @@ Read these before upgrading. They apply to the compose bundle, the Helm chart an
 - **The default H2 file database no longer opens a TCP listener** (`AUTO_SERVER=TRUE` is gone from
   the default URL), so a second process can no longer open the file while the application runs.
   The source tree's `docker-compose.yml` now really runs on its PostgreSQL service.
+- **The outbound trust store's password is no longer on the `java` command line**, where anyone
+  able to list the container's processes could read it. The Helm chart now passes
+  `caTruststore.password` as `CERT_ALERT_CA_TRUSTSTORE_PASSWORD`, which the application reads
+  itself; nothing to change there. In the release bundle, move
+  `-Djavax.net.ssl.trustStorePassword=...` out of `JAVA_OPTS` into
+  `CERT_ALERT_CA_TRUSTSTORE_PASSWORD` in `.env` (a password left in `JAVA_OPTS` still works, and
+  wins). `JAVA_OPTS` is now split at spaces and nothing else: a `*` or `?` in it is passed as it
+  is rather than matched against file names.
 
 ### The audit file has a total size; the bundle has a memory limit
 

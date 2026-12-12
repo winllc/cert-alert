@@ -9,6 +9,8 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 public class CertAlertApplication {
 
     public static void main(String[] args) {
+        // First, before any TLS connection reads the trust store's password.
+        OutboundTrustStorePassword.apply();
         SpringApplication.run(CertAlertApplication.class, args);
     }
 }

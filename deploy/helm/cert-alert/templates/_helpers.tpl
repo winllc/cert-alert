@@ -320,14 +320,15 @@ true
 {{- end -}}
 {{- end }}
 
-{{/* JAVA_OPTS, with the outbound trust store's options when one is given. */}}
+{{/*
+JAVA_OPTS, with the outbound trust store and its type when one is given. Never its password:
+the command line can be read by anyone who can list the pod's processes. That goes in
+CERT_ALERT_CA_TRUSTSTORE_PASSWORD, which the application reads itself.
+*/}}
 {{- define "cert-alert.javaOpts" -}}
 {{- $opts := .Values.javaOpts -}}
 {{- if .Values.caTruststore.existingSecret -}}
 {{- $opts = printf "%s -Djavax.net.ssl.trustStore=/etc/cert-alert/ca/%s -Djavax.net.ssl.trustStoreType=%s" $opts .Values.caTruststore.key .Values.caTruststore.type -}}
-{{- if or .Values.caTruststore.password .Values.caTruststore.passwordExistingSecret -}}
-{{- $opts = printf "%s -Djavax.net.ssl.trustStorePassword=$(CA_TRUSTSTORE_PASSWORD)" $opts -}}
-{{- end -}}
 {{- end -}}
 {{- trim $opts -}}
 {{- end }}

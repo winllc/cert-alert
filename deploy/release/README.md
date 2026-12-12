@@ -35,7 +35,7 @@ as `cert-alert-@VERSION@.tgz`).
   `PATH`). Rootful or rootless - see [Podman](#podman) below. About 3 GB of disk.
 - A service account on your directory that can read people, servers and their
   certificates. If the directory's certificate comes from a private CA, see `JAVA_OPTS`
-  in `env.template`.
+  and `CERT_ALERT_CA_TRUSTSTORE_PASSWORD` in `env.template`.
 - Optional: an SMTP server for email, and a keystore if users will sign in with client
   certificates (TLS).
 

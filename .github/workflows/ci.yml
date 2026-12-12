@@ -251,6 +251,24 @@ jobs:
           helm template cert-alert "$CHART" -f "$CHART/ci/embedded-db-values.yaml" \
             --set database.password= --set database.existingSecret=db-credentials >/dev/null
 
+      - name: No password on the java command line
+        run: |
+          out=$(helm template cert-alert "$CHART" -f "$CHART/ci/default-values.yaml" \
+            --set caTruststore.existingSecret=private-ca --set caTruststore.password='a b*c')
+          # The trust store is given in JAVA_OPTS; its password only as an environment variable.
+          echo "$out" | grep -q 'Djavax.net.ssl.trustStore=/etc/cert-alert/ca/ca-truststore.p12'
+          echo "$out" | grep -q 'name: CERT_ALERT_CA_TRUSTSTORE_PASSWORD'
+          if echo "$out" | grep -q 'trustStorePassword'; then
+            echo "::error::a trust store password is on the java command line"
+            exit 1
+          fi
+          # The image's entrypoint splits JAVA_OPTS at spaces and expands nothing in it.
+          cd "$(mktemp -d)" && touch -- -Dglob=matched
+          JAVA_OPTS='-Da=1 -Dglob=*' sh -c 'set -f; exec printf "%s\n" $JAVA_OPTS "$@"' -- --x \
+            > split.txt
+          printf '%s\n' '-Da=1' '-Dglob=*' '--x' | diff - split.txt
+          grep -q 'set -f; exec java $JAVA_OPTS' "$GITHUB_WORKSPACE/Dockerfile"
+
       - name: Render and validate
         run: |
           for values in "$CHART"/ci/*.yaml; do
