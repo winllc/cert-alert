@@ -48,6 +48,11 @@ public class ServerProbeService {
 
     private static final Logger log = LoggerFactory.getLogger(ServerProbeService.class);
 
+    /** The subject alternative name types: dNSName and iPAddress (RFC 5280). */
+    private static final int DNS_NAME = 2;
+
+    private static final int IP_ADDRESS = 7;
+
     private final DirectoryServerRepository servers;
     private final TlsEndpointProbe probe;
     private final AuditService audit;
@@ -262,7 +267,7 @@ public class ServerProbeService {
         if (leaf.getNotBefore().toInstant().isAfter(now)) {
             findings.add(ProbeFinding.NOT_YET_VALID);
         }
-        if (!hostMatches(address.host(), leaf, names)) {
+        if (!hostMatches(address.host(), leaf)) {
             findings.add(ProbeFinding.NAME_MISMATCH);
         }
         boolean selfSigned = leaf.getSubjectX500Principal().equals(leaf.getIssuerX500Principal());
@@ -325,13 +330,25 @@ public class ServerProbeService {
      * <p>Subject alternative names decide it, with the common name as the fallback for a
      * certificate old enough not to carry any. A wildcard covers one label and not a dot,
      * so {@code *.example.gov} is good for {@code web01.example.gov} and not for
-     * {@code web01.eu.example.gov}. An address is compared literally: a certificate naming
-     * an IP is unusual, and a name never matches one.
+     * {@code web01.eu.example.gov}.
+     *
+     * <p>An address is good only for an iPAddress name holding the same address, compared as
+     * addresses: a URL's IPv6 host keeps its brackets ({@code [2001:db8::1]}), and the JDK
+     * writes the certificate's address out in full ({@code 2001:db8:0:0:0:0:0:1}), so as
+     * strings no IPv6 endpoint ever matched. A DNS name never matches an address, even one
+     * that reads as the address, and the common name is not read for one. Recognised as an
+     * address by its shape alone, so nothing here looks a name up.
      */
-    static boolean hostMatches(String host, X509Certificate leaf, List<String> names) {
+    static boolean hostMatches(String host, X509Certificate leaf) {
+        List<String> dnsNames = subjectAlternativeNames(leaf, DNS_NAME);
+        List<String> addresses = subjectAlternativeNames(leaf, IP_ADDRESS);
+        InetAddress wantedAddress = AddressRange.literal(host);
+        if (wantedAddress != null) {
+            return addresses.stream().map(AddressRange::literal).anyMatch(wantedAddress::equals);
+        }
         String wanted = host.toLowerCase(Locale.ROOT);
-        List<String> candidates = new ArrayList<>(names);
-        if (candidates.isEmpty()) {
+        List<String> candidates = new ArrayList<>(dnsNames);
+        if (dnsNames.isEmpty() && addresses.isEmpty()) {
             commonNameOf(leaf).ifPresent(candidates::add);
         }
         for (String name : candidates) {
@@ -367,20 +384,25 @@ public class ServerProbeService {
         return Optional.empty();
     }
 
+    /** The names an endpoint answers to, as the certificate gives them: DNS names and addresses. */
     private static List<String> dnsNames(X509Certificate leaf) {
+        return subjectAlternativeNames(leaf, DNS_NAME, IP_ADDRESS);
+    }
+
+    private static List<String> subjectAlternativeNames(X509Certificate leaf, Integer... types) {
         try {
             Collection<List<?>> names = leaf.getSubjectAlternativeNames();
             if (names == null) {
                 return List.of();
             }
-            List<String> dns = new ArrayList<>();
+            List<Integer> wanted = List.of(types);
+            List<String> found = new ArrayList<>();
             for (List<?> entry : names) {
-                // 2 is dNSName, 7 is iPAddress: both are names an endpoint answers to.
-                if (entry.size() >= 2 && (Integer.valueOf(2).equals(entry.get(0)) || Integer.valueOf(7).equals(entry.get(0)))) {
-                    dns.add(String.valueOf(entry.get(1)));
+                if (entry.size() >= 2 && wanted.contains(entry.get(0))) {
+                    found.add(String.valueOf(entry.get(1)));
                 }
             }
-            return dns;
+            return found;
         } catch (CertificateParsingException e) {
             log.debug("Could not read the names from the presented certificate", e);
             return List.of();
