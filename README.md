@@ -3687,7 +3687,7 @@ What is still each replica's own, and why that is acceptable:
 | State | Per replica | Effect with two |
 |---|---|---|
 | Repeated sign-in failures for one name (the `ALERT` after five) | counted per replica | an attacker spread across replicas needs up to five per replica before the alert |
-| Collapsed `access.denied` and certificate sign-in failures | one event a minute per replica | up to one per replica a minute |
+| Collapsed `access.denied` and sign-in failures | one event a minute per replica | up to one per replica a minute |
 | License mode changes (`license.mode-changed`) | each replica notices its own | recorded once by each replica that notices |
 | `ens_certalert_job_last_success_seconds` | set where the job ran | the PrometheusRule takes the `max` across replicas |
 | Directory groups, CRLs, sign-in revocation answers | caches | each replica fills its own |
@@ -3953,8 +3953,8 @@ the documentation site: [audit-logging.md](https://github.com/winllc/ens-apps-do
 
 | Category | Actions |
 |---|---|
-| authentication | `auth.login` (success and failure; `details.method` `x509` or `ldap`; a certificate sign-in once per session, and for requests without a session - a script with a certificate - once a minute per person and address; the attempted name as an `anonymous` actor on failure, `alert` severity after repeated failures for one name; a published client certificate refused as revoked, expired or not yet valid carries that as its reason and `details.fingerprint`, and a revoked one is `alert`), `auth.logout` |
-| authorization | `access.denied` for every 403: a role refused, `license_required`, `license_read_only`, `feature_not_licensed`, a CSRF failure — with method, path and reason code; the first is recorded at once, and identical refusals within the next 60 s are one more event with `details.count` |
+| authentication | `auth.login` (success and failure; `details.method` `x509` or `ldap`; a certificate sign-in once per session, and for requests without a session - a script with a certificate - once a minute per person and address; the attempted name as an `anonymous` actor on failure, `alert` severity after repeated failures for one name; a failure other than by certificate is recorded at once the first time in a minute for a name, address and reason, and repeats within that minute are one more event with `details.count`, while the first `alert` is still recorded at once; a published client certificate refused as revoked, expired or not yet valid carries that as its reason and `details.fingerprint`, and a revoked one is `alert`), `auth.logout` |
+| authorization | `access.denied` for every 403: a role refused, `license_required`, `license_read_only`, `feature_not_licensed`, a CSRF failure — with method, path and reason code; the first is recorded at once, and identical refusals within the next 60 s are one more event with `details.count`. Refusals for somebody not signed in are collapsed by source address and reason whatever the path (`details.anyPath` when the paths differed), in at most 1,000 windows, and past that one per reason |
 | account | `project.admin-added`, `project.admin-removed` (the one role this application grants) |
 | configuration | `settings.changed` (the round-up's lead days, `<field>.old`/`.new`), `server-attribute.defined`, `.changed`, `.retired`; `email-template.changed`, `.reverted`, `.reset` (with the version written) and `.test-sent` |
 | license | `license.installed`, `license.rejected` (with the reason), `license.mode-changed` (FULL / READ_ONLY / UNLICENSED, checked at startup, on every request and every minute), `license.limit-exceeded` (at most hourly, with the count refused) |

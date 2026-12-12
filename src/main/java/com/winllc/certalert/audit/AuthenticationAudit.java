@@ -51,15 +51,18 @@ public class AuthenticationAudit {
     private final AuditLog audit;
     private final java.time.Clock clock;
     private final FailureCollapser certificateFailures;
+    private final AccessDenials denials;
     private final org.springframework.beans.factory.ObjectProvider<EnsMetrics> metrics;
 
     public AuthenticationAudit(
             AuditLog audit,
             java.time.Clock clock,
+            AccessDenials denials,
             org.springframework.beans.factory.ObjectProvider<EnsMetrics> metrics) {
         this.audit = audit;
         this.clock = clock;
         this.certificateFailures = new FailureCollapser(audit, clock);
+        this.denials = denials;
         this.metrics = metrics;
     }
 
@@ -170,7 +173,10 @@ public class AuthenticationAudit {
             // one name are the nearest thing it sees, and are raised as an alert.
             record.severity(AuditRecord.Severity.ALERT).detail("recentFailures", recent);
         }
-        audit.recordQuietly(record);
+        // Collapsed per name, address and reason: a password guessed in a loop was one write
+        // through the audit chain's lock per guess (AUD-5). The first, and the first alert, are
+        // still written at once.
+        denials.signInFailed(record);
     }
 
     /** Failures in a row this name may have before they are an alert. */
@@ -304,6 +310,10 @@ public class AuthenticationAudit {
             record.time(now);
             String k = key + "|" + record.reason();
             synchronized (open) {
+                if (open.size() >= AccessDenials.MAX_ANONYMOUS_WINDOWS && !open.containsKey(k)) {
+                    // Bounded like the other anonymous windows: past the cap, one per reason.
+                    k = "*|" + record.reason();
+                }
                 Object[] pending = open.get(k);
                 if (pending != null) {
                     pending[1] = ((Integer) pending[1]) + 1;

@@ -26,6 +26,13 @@ import org.springframework.stereotype.Component;
  * actor and reason whatever its path ({@code details.anyPath}), so a client walking distinct
  * forbidden paths cannot grow the map without bound. The same collapsing records a wrong pull-API
  * token as a failed sign-in ({@link #collapse}).
+ *
+ * <p>Callers nobody has signed in as are collapsed by where they come from, not by path, in
+ * windows of their own: at most {@value #MAX_ANONYMOUS_WINDOWS}, and past that one per reason.
+ * Keyed by path, a client with no session varying the path of a POST opened a window - and a
+ * write through the audit chain's lock - per request (AUD-5). A repeat on another path is
+ * marked {@code details.anyPath}. Failed password and single sign-on sign-ins are collapsed
+ * the same way, per name, address and reason ({@link #signInFailed}).
  */
 @Component
 public class AccessDenials {
@@ -33,11 +40,15 @@ public class AccessDenials {
     public static final Duration WINDOW = Duration.ofSeconds(60);
     /** Most windows open at once. */
     static final int MAX_WINDOWS = 10_000;
+    /** Most windows open at once for callers nobody has signed in as. */
+    static final int MAX_ANONYMOUS_WINDOWS = 1_000;
 
     private final AuditLog audit;
     private final Clock clock;
     private final Map<String, Window> open = new ConcurrentHashMap<>();
+    private final Map<String, Window> anonymous = new ConcurrentHashMap<>();
     int maxWindows = MAX_WINDOWS;
+    int maxAnonymousWindows = MAX_ANONYMOUS_WINDOWS;
 
     public AccessDenials(AuditLog audit, Clock clock) {
         this.audit = audit;
@@ -56,8 +67,33 @@ public class AccessDenials {
                 .detail("reasonCode", reason)
                 .detail("message", message);
         AuditContext.capture(event);
+        if (event.actor().type() == AuditRecord.ActorType.ANONYMOUS) {
+            collapse(anonymous, maxAnonymousWindows,
+                    "access.denied|" + request.getRemoteAddr() + "|" + reason, "access.denied|*|" + reason,
+                    event, request.getMethod() + " " + path);
+            return;
+        }
         String actor = event.actor().type().id() + "|" + event.actor().id();
         collapse(actor + "|" + request.getMethod() + " " + path + "|" + reason, actor + "|*|" + reason, event);
+    }
+
+    /**
+     * A failed sign-in other than by certificate: recorded at once the first time for this
+     * name, method, address and reason in a minute, and the repeats counted. One raised as an
+     * alert for repeated failures starts a window of its own, so the alert is written at once.
+     */
+    public void signInFailed(AuditRecord event) {
+        AuditContext.capture(event);
+        HttpServletRequest request = AuditContext.request();
+        String from = request == null ? "" : request.getRemoteAddr();
+        // The actor's id is the attempted name, already cleaned and clipped (AUD-1).
+        String name = event.actor() == null || event.actor().id() == null
+                ? "" : event.actor().id().toLowerCase(java.util.Locale.ROOT);
+        String reason = event.reason() + (event.severity() == AuditRecord.Severity.ALERT ? "|alert" : "");
+        String method = String.valueOf(event.details().get("method"));
+        collapse(anonymous, maxAnonymousWindows,
+                "auth.login|" + method + "|" + name + "|" + from + "|" + reason, "auth.login|*|" + reason,
+                event, null);
     }
 
     /**
@@ -72,7 +108,8 @@ public class AccessDenials {
                 .reason("invalid or revoked token")
                 .detail("method", "api-token")
                 .detail("path", request.getRequestURI().substring(request.getContextPath().length()));
-        collapse("auth.login|api-token|" + request.getRemoteAddr(), "auth.login|api-token", event);
+        collapse(anonymous, maxAnonymousWindows,
+                "auth.login|api-token|" + request.getRemoteAddr(), "auth.login|api-token", event, null);
     }
 
     /**
@@ -81,20 +118,33 @@ public class AccessDenials {
      * {@code whenFull} as its key instead. The event's request context is captured first.
      */
     public void collapse(String key, String whenFull, AuditRecord event) {
+        collapse(open, maxWindows, key, whenFull, event, null);
+    }
+
+    /**
+     * Collapses into {@code windows}, holding at most {@code cap} of them. {@code variant} is
+     * what one window may see more than one of - the method and path of an anonymous denial -
+     * and a repeat with another is marked {@code details.anyPath} when the window is written.
+     */
+    private void collapse(
+            Map<String, Window> windows, int cap, String key, String whenFull, AuditRecord event, String variant) {
         AuditContext.capture(event);
         Instant now = Instant.now(clock);
         event.time(now);
-        String k = open.size() >= maxWindows && !open.containsKey(key) ? whenFull : key;
+        String k = windows.size() >= cap && !windows.containsKey(key) ? whenFull : key;
         if (!k.equals(key) && "access.denied".equals(event.action())) {
             event.detail("anyPath", true);
         }
         boolean[] first = {false};
-        open.compute(k, (ignored, window) -> {
+        windows.compute(k, (ignored, window) -> {
             if (window == null) {
                 first[0] = true;
-                return new Window(event);
+                return new Window(event, variant);
             }
             window.repeats++;
+            if (variant != null && !variant.equals(window.variant)) {
+                window.varied = true;
+            }
             return window;
         });
         if (first[0]) {
@@ -106,11 +156,13 @@ public class AccessDenials {
     public void flushExpired() {
         Instant now = Instant.now(clock);
         List<Window> due = new ArrayList<>();
-        for (Iterator<Window> it = open.values().iterator(); it.hasNext(); ) {
-            Window window = it.next();
-            if (Duration.between(window.first.time(), now).compareTo(WINDOW) >= 0) {
-                it.remove();
-                due.add(window);
+        for (Map<String, Window> windows : List.of(open, anonymous)) {
+            for (Iterator<Window> it = windows.values().iterator(); it.hasNext(); ) {
+                Window window = it.next();
+                if (Duration.between(window.first.time(), now).compareTo(WINDOW) >= 0) {
+                    it.remove();
+                    due.add(window);
+                }
             }
         }
         due.forEach(this::writeRepeats);
@@ -119,16 +171,23 @@ public class AccessDenials {
     /** Records the repeats of every window now, closed or not: at shutdown, and in tests. */
     public void flush() {
         List<Window> due = new ArrayList<>();
-        for (Iterator<Window> it = open.values().iterator(); it.hasNext(); ) {
-            due.add(it.next());
-            it.remove();
+        for (Map<String, Window> windows : List.of(open, anonymous)) {
+            for (Iterator<Window> it = windows.values().iterator(); it.hasNext(); ) {
+                due.add(it.next());
+                it.remove();
+            }
         }
         due.forEach(this::writeRepeats);
     }
 
-    /** How many windows are open (tests). */
+    /** How many windows are open for signed-in callers (tests). */
     int openWindows() {
         return open.size();
+    }
+
+    /** How many windows are open for callers nobody has signed in as (tests). */
+    int anonymousWindows() {
+        return anonymous.size();
     }
 
     private void writeRepeats(Window window) {
@@ -147,16 +206,22 @@ public class AccessDenials {
             repeat.target(first.target().type(), first.target().id(), first.target().name());
         }
         first.details().forEach(repeat::detail);
+        if (window.varied) {
+            repeat.detail("anyPath", true);
+        }
         repeat.detail("count", window.repeats).detail("collapsed", true).markContextCaptured();
         audit.recordQuietly(repeat);
     }
 
     private static final class Window {
         final AuditRecord first;
+        final String variant;
         int repeats;
+        boolean varied;
 
-        Window(AuditRecord first) {
+        Window(AuditRecord first, String variant) {
             this.first = first;
+            this.variant = variant;
         }
     }
 }
