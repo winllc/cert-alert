@@ -302,6 +302,83 @@ class RevocationCheckerTest {
         assertThat(withoutIssuer.detail()).contains("needs the issuer's certificate");
     }
 
+    /**
+     * What a responder that did not answer did instead - a status, a refused connection, a
+     * timeout - is the log's, not the certificate's (OUT-5): the address is whatever the
+     * issuer wrote, and the outcome is shown to whoever can see the certificate.
+     */
+    @Test
+    void aResponderThatDidNotAnswerIsDescribedInGeneralTerms() throws IOException {
+        // Nothing published there: the responder answers HTTP 404.
+        properties.setDefaultOcspUrl(publisher.url("/ocsp"));
+        TestCa.Issued issued = ca.issue(
+                "unanswered", NOW.minus(Duration.ofDays(1)), NOW.plus(Duration.ofDays(30)), null, null);
+
+        RevocationChecker.Outcome outcome = checker(issuerDirectory()).check(parse(issued.der()), issued.certificate(), NOW);
+
+        assertThat(publisher.requestCount()).isEqualTo(1);
+        assertThat(outcome.status()).isEqualTo(RevocationStatus.UNKNOWN);
+        assertThat(outcome.detail())
+                .contains("the responder did not answer")
+                .doesNotContain("404")
+                .doesNotContain("HTTP");
+    }
+
+    /** A distribution point a policy refuses says so, and no more. */
+    @Test
+    void aResponderThePolicyRefusesIsDescribedAsSuch() throws IOException {
+        properties.setDefaultOcspUrl("http://127.0.0.9:9/ocsp");
+        TestCa.Issued issued = ca.issue(
+                "refused", NOW.minus(Duration.ofDays(1)), NOW.plus(Duration.ofDays(30)), null, null);
+
+        RevocationChecker.Outcome outcome = checker(issuerDirectory(), FetchPolicy.of(java.util.List.of()))
+                .check(parse(issued.der()), issued.certificate(), NOW);
+
+        assertThat(outcome.status()).isEqualTo(RevocationStatus.UNKNOWN);
+        assertThat(outcome.detail())
+                .contains("not one this deployment fetches from")
+                .doesNotContain("127.0.0.9")
+                .doesNotContain("loopback");
+    }
+
+    /** A row read before the cap still holds every point it was given; five are fetched. */
+    @Test
+    void aCachedRowNamingManyDistributionPointsIsFetchedFromTheFirstFive() {
+        CachedCertificate certificate = parse(ca.issue(
+                "many", NOW.minus(Duration.ofDays(1)), NOW.plus(Duration.ofDays(30)), null, null).der());
+        java.util.List<String> eight = java.util.stream.IntStream.rangeClosed(1, 8)
+                .mapToObj(i -> "http://crl.example.gov/" + i + ".crl")
+                .toList();
+        certificate.describeRevocationEndpoints(eight, null, certificate.getAuthorityKeyId());
+
+        assertThat(RevocationChecker.distributionPointsFor(certificate, null))
+                .containsExactlyElementsOf(eight.subList(0, RevocationEndpoints.MAX_CRL_URLS));
+    }
+
+    /**
+     * An issuer is found by key identifier and name together (OUT-5). A certificate that
+     * copied a configured authority's key identifier into its own was taken for one of that
+     * authority's, and its responder asked as if the authority had named it.
+     */
+    @Test
+    void anIssuerIsNotFoundByAKeyIdentifierAlone() throws IOException {
+        properties.setIssuerDirectory(issuerDirectory().toString());
+        IssuerCertificates issuers = new IssuerCertificates(properties);
+        String caKeyId = RevocationEndpoints.subjectKeyId(ca.certificate());
+
+        CachedCertificate genuine = parse(ca.issue(
+                "genuine", NOW.minus(Duration.ofDays(1)), NOW.plus(Duration.ofDays(30)), null, null).der());
+        assertThat(genuine.getAuthorityKeyId()).isEqualToIgnoringCase(caKeyId);
+        assertThat(issuers.issuerOf(genuine)).contains(ca.certificate());
+
+        TestCa impostor = new TestCa("Somebody Else CA");
+        CachedCertificate copied = parse(impostor.issue(
+                "copied", NOW.minus(Duration.ofDays(1)), NOW.plus(Duration.ofDays(30)), null, null).der());
+        copied.describeRevocationEndpoints(java.util.List.of(), "http://ocsp.example.test/", caKeyId);
+
+        assertThat(issuers.issuerOf(copied)).isEmpty();
+    }
+
     /** With no responder to ask either, the certificate really does say nothing. */
     @Test
     void andWithNothingConfiguredItIsTheCertificateThatSaysNothing() {
@@ -401,9 +478,12 @@ class RevocationCheckerTest {
     // --- helpers ---------------------------------------------------------------------------
 
     private RevocationChecker checker(Path issuers) {
-        properties.setIssuerDirectory(issuers == null ? null : issuers.toString());
         // The publisher is on loopback, which is only fetched from when named.
-        FetchPolicy policy = FetchPolicy.of(java.util.List.of("localhost", "127.0.0.1"));
+        return checker(issuers, FetchPolicy.of(java.util.List.of("localhost", "127.0.0.1")));
+    }
+
+    private RevocationChecker checker(Path issuers, FetchPolicy policy) {
+        properties.setIssuerDirectory(issuers == null ? null : issuers.toString());
         return new RevocationChecker(
                 new CrlStore(properties, policy, java.time.Clock.systemUTC()), new IssuerCertificates(properties), properties);
     }

@@ -154,6 +154,32 @@ class X509HeaderModeTest {
         mockMvc.perform(get("/users").with(x509(judy.certificate()))).andExpect(unauthenticated());
     }
 
+    /**
+     * SEC-5: a browser with no certificate, sent on to the sign-in page, has its request saved
+     * in the session to return to - every header copied, the proxy's secret among them, and
+     * with a JDBC session store written to the database. Past the header filter, the proxy's
+     * headers are gone.
+     */
+    @Test
+    void theProxysHeadersAreNotKeptInTheSession() throws Exception {
+        org.springframework.test.web.servlet.MvcResult result = mockMvc.perform(get("/users")
+                        .header(ForwardedCertificates.PROXY_SECRET_HEADER, SECRET)
+                        .header("X-SSL-Client-Cert", "not a certificate")
+                        .header("X-Something-Else", "kept"))
+                .andExpect(unauthenticated())
+                .andReturn();
+
+        org.springframework.security.web.savedrequest.SavedRequest saved =
+                (org.springframework.security.web.savedrequest.SavedRequest) result.getRequest().getSession()
+                        .getAttribute("SPRING_SECURITY_SAVED_REQUEST");
+        assertThat(saved).isNotNull();
+        assertThat(saved.getHeaderNames())
+                .anySatisfy(name -> assertThat(name).isEqualToIgnoringCase("X-Something-Else"))
+                .noneSatisfy(name -> assertThat(name).isEqualToIgnoringCase(ForwardedCertificates.PROXY_SECRET_HEADER))
+                .noneSatisfy(name -> assertThat(name).isEqualToIgnoringCase("X-SSL-Client-Cert"));
+        assertThat(saved.getHeaderValues(ForwardedCertificates.PROXY_SECRET_HEADER)).isEmpty();
+    }
+
     private static MockHttpServletRequestBuilder forwarded(X509Certificate certificate, String secret) {
         return get("/users")
                 .header("X-SSL-Client-Cert", escapedPem(certificate))

@@ -143,6 +143,36 @@ class PqcClassifierTest {
         assertThat(mlKem.readiness()).isEqualTo(PqcReadiness.QUANTUM_SAFE);
     }
 
+    /**
+     * Quantum-safe is "signed post-quantum, in a parameter set the policy accepts" - for a
+     * key-establishment key as much as any other, and for a composite by its post-quantum
+     * half. Each of these was called quantum-safe under CNSA 2.0 (PQX-3).
+     */
+    @Test
+    void cnsaHoldsTheSignatureToItsParameterSetsWhateverTheKey() {
+        String composite44Rsa2048 = "1.3.6.1.5.5.7.6.37";
+
+        var kemUnder44 = classify("cnsa-2.0-web", ML_KEM_1024, null, null, ML_DSA_44, null, CertificateUse.ENCRYPTION, TODAY);
+        var kemUnderSlh = classify("cnsa-2.0-web", ML_KEM_1024, null, null, SLH_DSA, null, CertificateUse.ENCRYPTION, TODAY);
+        var underComposite = classify("cnsa-2.0-web", ML_DSA_87, null, null, composite44Rsa2048, null, CertificateUse.SIGNING, TODAY);
+        var underUnknown = classify("cnsa-2.0-web", ML_DSA_87, null, null, "1.2.3.4", null, CertificateUse.SIGNING, TODAY);
+
+        assertThat(java.util.List.of(kemUnder44, kemUnderSlh, underComposite, underUnknown))
+                .allSatisfy(verdict -> assertThat(verdict.readiness()).isNotEqualTo(PqcReadiness.QUANTUM_SAFE));
+        // Held to the policy the way an ML-DSA-87 key signed with ML-DSA-65 always was.
+        var under65 = classify("cnsa-2.0-web", ML_DSA_87, null, null, ML_DSA_65, null, CertificateUse.SIGNING, TODAY);
+        assertThat(kemUnder44.readiness()).isEqualTo(under65.readiness()).isEqualTo(PqcReadiness.HYBRID);
+        assertThat(kemUnder44.reason()).contains("its issuer signed it with ML-DSA-44");
+        assertThat(underComposite.readiness()).isEqualTo(PqcReadiness.HYBRID);
+        // Not recognised is not judged.
+        assertThat(underUnknown.readiness()).isEqualTo(PqcReadiness.UNKNOWN);
+        assertThat(underUnknown.reason()).contains("not one this recognises");
+
+        // Where the framework accepts every parameter set, the same certificates are fine.
+        var anyKem = classify("nist-ir-8547", ML_KEM_1024, null, null, ML_DSA_44, null, CertificateUse.ENCRYPTION, TODAY);
+        assertThat(anyKem.readiness()).isEqualTo(PqcReadiness.QUANTUM_SAFE);
+    }
+
     @Test
     void cnsaWantsCnsa10SizesOfWhatIsStillClassical() {
         var rsa2048 = classify("cnsa-2.0-web", RSA, "RSA", 2048, SHA256_RSA, null, CertificateUse.DUAL, TODAY);

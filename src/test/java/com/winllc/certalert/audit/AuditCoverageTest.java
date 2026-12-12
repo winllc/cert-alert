@@ -347,7 +347,7 @@ class AuditCoverageTest {
     @Test
     void anExportIsRecordedWithItsFilterAndCount() throws Exception {
         audit.record(AuditRecord.of(AuditRecord.Category.DATA, "test.exportable").actor(AuditRecord.Actor.system("t")));
-        mockMvc.perform(get("/api/v1/admin/audit/export").param("format", "csv").param("action", "test.exportable")
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).param("format", "csv").param("action", "test.exportable")
                         .with(admin()))
                 .andExpect(status().isOk());
 
@@ -393,7 +393,7 @@ class AuditCoverageTest {
             assertThat(forwarder.message(event)).doesNotContain(secret);
         }
         for (String format : List.of("csv", "ndjson")) {
-            String export = mockMvc.perform(get("/api/v1/admin/audit/export").param("format", format).with(admin()))
+            String export = mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).param("format", format).with(admin()))
                     .andReturn().getResponse().getContentAsString();
             assertThat(export).doesNotContain(secret);
         }

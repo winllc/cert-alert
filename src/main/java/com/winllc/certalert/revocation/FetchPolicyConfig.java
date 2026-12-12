@@ -18,6 +18,7 @@ public class FetchPolicyConfig {
         // certificate's, so their hosts are allowed whatever else is.
         return FetchPolicy.of(
                 revocation.getAllowedHosts(),
+                revocation.isBlockPrivateNetworks(),
                 revocation.getDefaultOcspUrl(),
                 revocation.getDefaultCrlUrl(),
                 x509.getOcspResponderUrl());

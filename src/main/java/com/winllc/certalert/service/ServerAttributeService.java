@@ -44,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ServerAttributeService {
 
+    private final java.util.Set<String> reserved;
     private final AuditLog auditLog;
 
     private static final Logger log = LoggerFactory.getLogger(ServerAttributeService.class);
@@ -67,8 +68,10 @@ public class ServerAttributeService {
             DirectoryPersistenceService persistence,
             AuditService auditService,
             Clock clock,
-            AuditLog auditLog) {
+            AuditLog auditLog,
+            com.winllc.certalert.ldap.LdapProperties ldap) {
         this.auditLog = auditLog;
+        this.reserved = reserved(ldap);
         this.definitions = definitions;
         this.servers = servers;
         this.directory = directory;
@@ -384,8 +387,38 @@ public class ServerAttributeService {
     }
 
     /**
+     * Attributes no managed attribute may name, whatever the directory's access control lets
+     * the service account write (WEB-5). Writing one is a replace of every value: managing
+     * {@code userCertificate} and saving it empty deleted a server's certificates with the
+     * certificate cleanup switched off, which is meant to be the only way this application
+     * removes one; {@code objectClass}, {@code aci} or a group's members would change what the
+     * entry is or who may do what. Compared ignoring case, as the directory compares them.
+     */
+    static final java.util.Set<String> RESERVED = java.util.Set.of(
+            "objectclass", "usercertificate", "cacertificate", "crosscertificatepair",
+            "certificaterevocationlist", "authorityrevocationlist", "deltarevocationlist",
+            "cn", "uid", "member", "uniquemember", "memberof", "aci", "userpassword",
+            "entrydn", "entryuuid", "nsuniqueid", "nsaccountlock", "serverpoc",
+            "createtimestamp", "modifytimestamp", "creatorsname", "modifiersname");
+
+    /** The reserved names, and the ones this deployment maps a certificate or a contact from. */
+    private static java.util.Set<String> reserved(com.winllc.certalert.ldap.LdapProperties ldap) {
+        java.util.Set<String> names = new java.util.HashSet<>(RESERVED);
+        for (String mapped : new String[] {
+            ldap.getUser().getCertificate(), ldap.getServer().getCertificate(), ldap.getServer().getServerPoc(),
+            ldap.getServer().getUid(), ldap.getServer().getCommonName()
+        }) {
+            if (mapped != null && !mapped.isBlank()) {
+                names.add(mapped.trim().toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return java.util.Set.copyOf(names);
+    }
+
+    /**
      * An LDAP attribute type name, near enough: letters, digits and hyphens, starting with a
-     * letter. What the directory will actually accept is the directory's to say.
+     * letter, and not one of {@link #RESERVED}. What the directory will actually accept is the
+     * directory's to say.
      */
     private String requireAttribute(String ldapAttribute) {
         String trimmed = ldapAttribute == null ? "" : ldapAttribute.trim();
@@ -395,6 +428,11 @@ public class ServerAttributeService {
         if (!trimmed.matches("^[a-zA-Z][a-zA-Z0-9-]*$")) {
             throw new IllegalArgumentException(
                     "'%s' is not an attribute name; letters, digits and hyphens, starting with a letter"
+                            .formatted(trimmed));
+        }
+        if (reserved.contains(trimmed.toLowerCase(java.util.Locale.ROOT))) {
+            throw new IllegalArgumentException(
+                    "'%s' cannot be managed here: it holds certificates, contacts, identity or access control"
                             .formatted(trimmed));
         }
         return trimmed;

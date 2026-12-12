@@ -279,11 +279,11 @@ public class RevocationChecker {
             } else {
                 responders.failed(responder);
             }
-            return debugged(certificate, responder, OcspCheck.couldNotAsk(e));
+            return debugged(certificate, responder, OcspCheck.couldNotAsk(responder, e));
         } catch (java.security.GeneralSecurityException e) {
             // The request could not be built: nothing was asked of the responder.
             responders.notAsked(responder);
-            return debugged(certificate, responder, OcspCheck.couldNotAsk(e));
+            return debugged(certificate, responder, OcspCheck.couldNotAsk(responder, e));
         }
         responders.answered(responder);
         return debugged(certificate, responder, OcspCheck.judge(
@@ -328,7 +328,10 @@ public class RevocationChecker {
     static List<String> distributionPointsFor(CachedCertificate certificate, String configuredDefault) {
         List<String> named = certificate.getCrlUrls();
         if (!named.isEmpty()) {
-            return named;
+            // Cached before the cap, perhaps; see RevocationEndpoints.MAX_CRL_URLS.
+            return named.size() > RevocationEndpoints.MAX_CRL_URLS
+                    ? named.subList(0, RevocationEndpoints.MAX_CRL_URLS)
+                    : named;
         }
         return configuredDefault == null || configuredDefault.isBlank()
                 ? List.of()

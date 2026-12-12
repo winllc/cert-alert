@@ -169,7 +169,7 @@ class AuditPullApiTest {
                 .andExpect(status().isOk());
         mockMvc.perform(get("/admin/audit").with(admin())).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/admin/audit/events").with(admin())).andExpect(status().isOk());
-        mockMvc.perform(get("/api/v1/admin/audit/export").param("format", "ndjson").with(admin()))
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).param("format", "ndjson").with(admin()))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/admin/audit/verify").with(admin()).with(csrf()))
                 .andExpect(status().isOk());
@@ -184,7 +184,7 @@ class AuditPullApiTest {
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/admin/audit/verify").with(admin()).with(csrf()))
                 .andExpect(status().isOk());
-        mockMvc.perform(get("/api/v1/admin/audit/export").param("format", "csv").with(admin()))
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).param("format", "csv").with(admin()))
                 .andExpect(status().isOk());
     }
 }

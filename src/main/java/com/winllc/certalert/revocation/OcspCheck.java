@@ -63,7 +63,7 @@ final class OcspCheck {
         try {
             answer = send(fetcher, leaf, issuer, responder);
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
-            return couldNotAsk(e);
+            return couldNotAsk(responder, e);
         }
         return judge(answer, leaf, issuer, responder, where, at);
     }
@@ -81,9 +81,25 @@ final class OcspCheck {
                 responder, "application/ocsp-request", request(leaf, issuer), "application/ocsp-response");
     }
 
-    /** Why there is no answer, where the question could not be put. */
-    static RevocationChecker.Outcome couldNotAsk(Exception e) {
-        return RevocationChecker.Outcome.unknown("OCSP could not be asked: " + describe(e));
+    /**
+     * Why there is no answer, where the question could not be put.
+     *
+     * <p>In general terms only (OUT-5): the address is whatever a published certificate named,
+     * and the outcome is shown to whoever can see the certificate - so a status code, a
+     * refused connection or a timeout, per address, made the check a way to map what answers
+     * on the network behind it. The specifics are logged.
+     */
+    static RevocationChecker.Outcome couldNotAsk(String responder, Exception e) {
+        org.slf4j.LoggerFactory.getLogger(OcspCheck.class).info("OCSP responder {} could not be asked: {}",
+                com.winllc.certalert.LogSafe.oneLine(responder), com.winllc.certalert.LogSafe.oneLine(describe(e)));
+        if (e instanceof FetchPolicy.RefusedDestinationException) {
+            return RevocationChecker.Outcome.unknown(
+                    "OCSP could not be asked: the responder's address is not one this deployment fetches from");
+        }
+        if (e instanceof GeneralSecurityException) {
+            return RevocationChecker.Outcome.unknown("OCSP could not be asked: the request could not be built");
+        }
+        return RevocationChecker.Outcome.unknown("OCSP could not be asked: the responder did not answer");
     }
 
     /** The answer checked, by the platform's path validator. */
@@ -124,7 +140,11 @@ final class OcspCheck {
             // question went unanswered rather than answered badly.
             return RevocationChecker.Outcome.unknown("OCSP gave no usable answer: " + describe(e));
         } catch (GeneralSecurityException | RuntimeException e) {
-            return RevocationChecker.Outcome.unknown("OCSP could not be asked: " + describe(e));
+            // Whatever came back could not be read as an answer; what the parser made of it
+            // is for the log, not for the certificate's page (OUT-5).
+            org.slf4j.LoggerFactory.getLogger(OcspCheck.class).info("OCSP answer from {} could not be read: {}",
+                    com.winllc.certalert.LogSafe.oneLine(responder), com.winllc.certalert.LogSafe.oneLine(describe(e)));
+            return RevocationChecker.Outcome.unknown("OCSP gave no usable answer: the answer could not be read");
         }
     }
 

@@ -101,6 +101,32 @@ class RevocationEndpointsTest {
                 .isEqualTo(RevocationEndpoints.subjectKeyId(ca.certificate()));
     }
 
+    /**
+     * Fifty distribution points was fifty requests to addresses of the certificate's choosing,
+     * every run (OUT-5). Five are kept, the first five, in order.
+     */
+    @Test
+    void noMoreThanFiveDistributionPointsAreRead() {
+        java.io.ByteArrayOutputStream uris = new java.io.ByteArrayOutputStream();
+        for (int i = 1; i <= 8; i++) {
+            uris.writeBytes(tlv(0x86, ("http://crl.example.gov/" + i + ".crl")
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        }
+        // CRLDistributionPoints { DistributionPoint { [0] fullName [0] GeneralNames } }
+        byte[] extension = tlv(0x30, tlv(0x30, tlv(0xA0, tlv(0xA0, uris.toByteArray()))));
+        var certificate = TestCertificates.certificateOf(
+                TestCertificates.withRawExtension("many-cdp", "2.5.29.31", extension));
+
+        assertThat(RevocationEndpoints.of(certificate).crlUrls())
+                .hasSize(RevocationEndpoints.MAX_CRL_URLS)
+                .containsExactly(
+                        "http://crl.example.gov/1.crl",
+                        "http://crl.example.gov/2.crl",
+                        "http://crl.example.gov/3.crl",
+                        "http://crl.example.gov/4.crl",
+                        "http://crl.example.gov/5.crl");
+    }
+
     /** A length near 2^31: the sum with the offset overflowed int and passed the bounds check (OUT-1). */
     private static final byte[] HUGE_LENGTH = {0x30, (byte) 0x84, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
 

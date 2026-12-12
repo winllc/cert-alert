@@ -5,7 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.winllc.certalert.audit.AuditStore;
 import com.winllc.certalert.domain.AuditEvent;
@@ -53,7 +55,7 @@ class FailedDownloadTest {
                 .apply(SecurityMockMvcConfigurers.springSecurity())
                 .build();
 
-        assertThatThrownBy(() -> mockMvc.perform(get("/api/v1/admin/audit/export")
+        assertThatThrownBy(() -> mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf())
                         .with(SecurityMockMvcRequestPostProcessors.user("root").roles("USER", "ADMIN"))))
                 .rootCause()
                 .isInstanceOf(DataAccessResourceFailureException.class);

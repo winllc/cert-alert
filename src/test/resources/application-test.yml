@@ -58,6 +58,7 @@ cert-alert:
   # The probe tests connect to TLS servers on localhost; the metadata range is still refused.
   probe:
     refused-networks: [169.254.0.0/16]
+    cooldown: 0s
   pqc:
     backfill-on-startup: false
     endpoint-test:

@@ -233,6 +233,26 @@ class ServerAttributeApiTest {
                         .value(org.hamcrest.Matchers.containsString("at least one value")));
     }
 
+    /**
+     * WEB-5: a managed attribute is a replace of every value the entry holds, so one naming
+     * userCertificate, saved empty, deleted a server's certificates with the certificate
+     * cleanup switched off. Attributes holding certificates, contacts, identity or access
+     * control cannot be managed, however they are spelled.
+     */
+    @Test
+    void attributesThatHoldCertificatesIdentityOrAccessCannotBeManaged() throws Exception {
+        for (String reserved : List.of("userCertificate", "USERCERTIFICATE", "objectClass", "aci", "member",
+                "serverPOC", "uid", "userPassword", "nsAccountLock")) {
+            mockMvc.perform(post(ADMIN)
+                            .with(admin())
+                            .with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"ldapAttribute\":\"" + reserved + "\",\"type\":\"TEXT\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("cannot be managed")));
+        }
+    }
+
     /** Taking it off the list stops it being offered; the directory keeps what it holds. */
     @Test
     void takingAnAttributeOffTheListLeavesTheDirectoryAlone() throws Exception {

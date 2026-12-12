@@ -68,12 +68,23 @@ public final class FetchPolicy {
     /** NAT64's well-known prefix, which carries an IPv4 address in its last 32 bits. */
     private static final AddressRange NAT64 = AddressRange.parse("64:ff9b::/96");
 
+    /** Private networks, refused when {@code block-private-networks} is set (OUT-5). */
+    private static final List<AddressRange> PRIVATE = List.of(
+            AddressRange.parse("10.0.0.0/8"),
+            AddressRange.parse("172.16.0.0/12"),
+            AddressRange.parse("192.168.0.0/16"),
+            AddressRange.parse("100.64.0.0/10"),
+            AddressRange.parse("fc00::/7"),
+            AddressRange.parse("fec0::/10"));
+
     private final List<String> names;
     private final List<String> suffixes;
     private final List<AddressRange> ranges;
     private final Set<String> configuredHosts;
+    private final boolean blockPrivate;
 
-    private FetchPolicy(Collection<String> allowed, Collection<String> configuredUrls) {
+    private FetchPolicy(Collection<String> allowed, boolean blockPrivate, Collection<String> configuredUrls) {
+        this.blockPrivate = blockPrivate;
         List<String> names = new ArrayList<>();
         List<String> suffixes = new ArrayList<>();
         List<AddressRange> ranges = new ArrayList<>();
@@ -109,8 +120,19 @@ public final class FetchPolicy {
      *     are allowed whatever the allowlist says
      */
     public static FetchPolicy of(Collection<String> allowed, String... configuredUrls) {
+        return of(allowed, false, configuredUrls);
+    }
+
+    /**
+     * @param blockPrivate whether private addresses (10/8, 172.16/12, 192.168/16, 100.64/10,
+     *     fc00::/7) are refused unless the allowlist names them or a configured URL is there:
+     *     where every authority this deployment watches publishes on the internet, a
+     *     certificate naming an address inside the network is not a question about revocation
+     */
+    public static FetchPolicy of(Collection<String> allowed, boolean blockPrivate, String... configuredUrls) {
         return new FetchPolicy(
                 allowed == null ? List.of() : allowed,
+                blockPrivate,
                 Arrays.stream(configuredUrls).filter(Objects::nonNull).toList());
     }
 
@@ -176,12 +198,34 @@ public final class FetchPolicy {
                         + ", a loopback address; name the host in cert-alert.revocation.allowed-hosts to "
                         + "fetch from it");
             }
+            if (blockPrivate && !allowed && isPrivate(address)) {
+                throw new RefusedDestinationException(name + " resolves to " + address.getHostAddress()
+                        + ", a private address; name the host in cert-alert.revocation.allowed-hosts to "
+                        + "fetch from it");
+            }
             if (isRestricted() && !allowed) {
                 throw new RefusedDestinationException(
                         name + " is not in cert-alert.revocation.allowed-hosts");
             }
         }
         return addresses;
+    }
+
+    private static boolean isPrivate(InetAddress address) {
+        for (AddressRange range : PRIVATE) {
+            if (range.matches(address)) {
+                return true;
+            }
+        }
+        if (NAT64.matches(address)) {
+            byte[] bytes = address.getAddress();
+            try {
+                return isPrivate(Inet4Address.getByAddress(Arrays.copyOfRange(bytes, 12, 16)));
+            } catch (UnknownHostException e) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void check(URI uri, Set<String> schemes) throws IOException {

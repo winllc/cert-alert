@@ -299,6 +299,30 @@ class AuthenticationTest {
         mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
     }
 
+    /**
+     * OPS-8: with no roles configured, Spring Boot counted anybody signed in as authorized to
+     * see the health details - which name the directory, the mail server and the audit sinks.
+     */
+    @Test
+    void healthDetailsAreAnAdministratorsOnly() throws Exception {
+        MockHttpSession reader = (MockHttpSession) mockMvc.perform(formLogin().user("alice").password("password"))
+                .andReturn().getRequest().getSession(false);
+        MockHttpSession admin = (MockHttpSession) mockMvc.perform(formLogin().user("admin").password("password"))
+                .andReturn().getRequest().getSession(false);
+
+        mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.components")
+                        .doesNotExist());
+        mockMvc.perform(get("/actuator/health").session(reader))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.components")
+                        .doesNotExist());
+        mockMvc.perform(get("/actuator/health").session(admin))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.components")
+                        .exists());
+    }
+
     // --- X.509 -------------------------------------------------------------------------
 
     @Test

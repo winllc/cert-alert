@@ -1313,10 +1313,14 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Json" }
   /api/v1/admin/audit/export:
-    get:
+    post:
       tags: [Administration]
       operationId: exportAuditEvents
       summary: The audit trail as CSV or NDJSON
+      description: |
+        A `POST` because it is audited (`audit.exported`): from a browser it carries the CSRF
+        token, so another site cannot run one in a signed-in administrator's name. The filter
+        is the same as `/api/v1/admin/audit/events`, as query or form fields.
       x-required-scope: admin
       security:
         - apiToken: [admin]

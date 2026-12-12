@@ -2209,6 +2209,7 @@ wrote — so every download is held to limits, and to a list of places it may no
 | `cert-alert.revocation.connect-timeout` / `read-timeout` | `10s` / `30s` | Each wait |
 | `cert-alert.revocation.max-fetch-time` | `60s` | The whole of one download, redirects included, so a server answering a byte at a time cannot hold a worker |
 | `cert-alert.revocation.allowed-hosts` (`CERT_ALERT_REVOCATION_ALLOWED_HOSTS`) | empty | When set, the only hosts fetched from: names, `*.example.gov` for a domain and everything under it, or addresses and ranges such as `10.20.0.0/16` |
+| `cert-alert.revocation.block-private-networks` (`CERT_ALERT_REVOCATION_BLOCK_PRIVATE_NETWORKS`) | `false` | Refuse private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) unless `allowed-hosts` names them. Set it where every authority watched publishes on the internet: a certificate naming a host inside the network is then refused rather than asked |
 
 Whatever is configured, **link-local and cloud metadata addresses are never fetched from**
 (169.254.0.0/16 — which includes 169.254.169.254 — fe80::/10, fd00:ec2::254, 100.100.100.200,
@@ -2218,6 +2219,15 @@ decision somebody made, not one a certificate made for them. A redirect is follo
 three — only to http or https, and every hop is checked the same way; an OCSP request, which
 is a POST, follows none. A refused address is logged as a warning naming the certificate's
 URL and counts as *Unknown*, never as an answer.
+
+A certificate names at most **five** distribution points that are fetched; any after the
+fifth are ignored. What is shown on a certificate when a responder could not be asked is
+general — *did not answer*, *not one this deployment fetches from* — and the specifics (the
+status, the refused connection, the timeout) are in the log: the outcome is visible to
+whoever can see the certificate, and the address is whatever its issuer wrote. A configured
+authority is found for a certificate by its key identifier **and** its issuer's name, so a
+certificate that copies an authority's key identifier is not checked as if it were that
+authority's.
 
 The name is resolved to be checked, and a list read from a directory (`ldap://`) is then read
 from exactly the addresses checked. Java's HTTP client cannot be told where to connect, so an
@@ -3111,9 +3121,9 @@ Bouncy Castle from the certificate itself), the key size, and the issuer's signa
 |---|---|
 | **Non-compliant** | quantum-vulnerable and past the policy's deadline for it, or weaker than the policy accepts at all (for NIST, below 112 bits of classical strength, such as RSA 1024) |
 | **Quantum-vulnerable** | RSA, ECDSA, EdDSA, DSA or DH: allowed for now, with a *migrate by* date - the next deadline the policy sets for it |
-| **Unknown** | an algorithm this does not recognise: check it by hand |
-| **Hybrid / transitional** | a composite ML-DSA key (RFC 10073), a post-quantum key its issuer still signs classically, or a post-quantum parameter set the policy does not accept (CNSA 2.0 accepts only ML-DSA-87 and ML-KEM-1024) |
-| **Quantum-safe** | ML-DSA, SLH-DSA or ML-KEM, signed post-quantum, in a parameter set the policy accepts |
+| **Unknown** | an algorithm this does not recognise - the key's, or the signature on a post-quantum key: check it by hand |
+| **Hybrid / transitional** | a composite ML-DSA key (RFC 10073), a post-quantum key its issuer still signs classically, or a post-quantum parameter set the policy does not accept - in the key or in the signature, a composite signature's post-quantum half included (CNSA 2.0 accepts only ML-DSA-87 and ML-KEM-1024) |
+| **Quantum-safe** | ML-DSA, SLH-DSA or ML-KEM, signed post-quantum, key and signature both in a parameter set the policy accepts |
 
 Every certificate carries the reason in words ("RSA 2048 is quantum-vulnerable; IR 8547
 deprecates it after 2030 ..."), shown on the page, the details pages and in the exports. A
@@ -4196,6 +4206,7 @@ Revocation, under `cert-alert.revocation`:
 | `max-fetch-time`       | `60s`               | The whole of one download, redirects included |
 | `max-run-time`         | `20h`               | A scheduled run that takes longer stops, and the next one starts afresh |
 | `allowed-hosts`        | empty (anywhere)    | The only hosts lists and responders are fetched from, when set: names, `*.domain`, addresses or ranges. Link-local and metadata addresses never; loopback only when named |
+| `block-private-networks` | `false`           | Private addresses refused unless `allowed-hosts` names them |
 
 The endpoint probe, under `cert-alert.probe`:
 
@@ -4205,6 +4216,8 @@ The endpoint probe, under `cert-alert.probe`:
 | `default-port`    | `443`   | Offered when the entry's URL names no port            |
 | `connect-timeout` | `5s`    | How long to wait for the connection                   |
 | `read-timeout`    | `5s`    | How long to wait for the handshake                    |
+| `concurrent`      | `4`     | Probes at once on a replica; more are refused as busy (`503`) |
+| `cooldown`        | `10s`   | How soon the same server may be probed again, on any port (`409` until then) |
 | `refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Addresses never connected to, whatever the entry says |
 
 Access, under `cert-alert.security`:
@@ -4259,6 +4272,20 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### Sign-in asks the directory; the audit export is a POST; health details are an administrator's
+
+- **Certificate and single sign-on sign-ins read the matched entry from the directory** (see
+  [Standing in the directory](#standing-in-the-directory)): a deleted, disabled or locked
+  entry is refused. While the directory cannot be read, such sign-ins are refused too, by
+  default; `CERT_ALERT_SIGN_IN_WHEN_UNREACHABLE=allow` signs people in from the cache instead,
+  as before, and `CERT_ALERT_SIGN_IN_CHECK_STANDING=false` turns the check off. Password
+  sign-in already needed the directory.
+- **`/api/v1/admin/audit/export` is a `POST`**, with the CSRF token from a browser; a `GET`
+  is now `405`. A script holding an API token changes its method; the filter fields are
+  unchanged, as query or form fields.
+- **`/actuator/health` shows its components only to administrators.** Other people signed in
+  see the overall status, as anonymous callers do.
 
 ### Notifications stop until a base DN is allowed
 

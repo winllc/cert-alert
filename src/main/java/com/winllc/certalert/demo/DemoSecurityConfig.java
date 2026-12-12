@@ -170,7 +170,7 @@ public class DemoSecurityConfig {
                         .hasRole("ADMIN")
                         // The audit log page and its reads, and verifying the trail - which
                         // writes nothing but its own audit record.
-                        .requestMatchers(HttpMethod.POST, "/api/v1/admin/audit/verify")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/admin/audit/verify", "/api/v1/admin/audit/export")
                         .hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/admin/audit", "/api/v1/admin/audit/**")
                         .hasRole("ADMIN")

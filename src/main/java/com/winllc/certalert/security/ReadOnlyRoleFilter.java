@@ -42,6 +42,8 @@ public final class ReadOnlyRoleFilter extends OncePerRequestFilter {
             PathPatternRequestMatcher.withDefaults().matcher("/api/v1/datatables/**"),
             // Checks the chain and records that it did; changes nothing in it.
             PathPatternRequestMatcher.withDefaults().matcher("/api/v1/admin/audit/verify"),
+            // The trail as a file: a POST only to carry the CSRF token, as it is audited (WEB-11).
+            PathPatternRequestMatcher.withDefaults().matcher("/api/v1/admin/audit/export"),
             // A person's own saved views of the inventory: a preference, not the data.
             PathPatternRequestMatcher.withDefaults().matcher("/api/v1/saved-views"),
             PathPatternRequestMatcher.withDefaults().matcher("/api/v1/saved-views/*"),

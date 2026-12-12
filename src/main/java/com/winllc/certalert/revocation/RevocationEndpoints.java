@@ -60,6 +60,13 @@ public record RevocationEndpoints(List<String> crlUrls, String ocspUrl) {
         return inner.size() == 1 ? hex(inner.getFirst().value()) : null;
     }
 
+    /**
+     * The most distribution points one certificate is fetched from (OUT-5). Authorities name
+     * one or two; a certificate naming fifty was a way to have this application send a
+     * request to each of fifty addresses of somebody's choosing, every run.
+     */
+    public static final int MAX_CRL_URLS = 5;
+
     private static List<String> crlUrls(X509Certificate certificate) {
         // Every URI in the extension: a distribution point's fullName is a GeneralNames, and
         // the layers of optional structure above it differ between issuers.
@@ -69,6 +76,9 @@ public record RevocationEndpoints(List<String> crlUrls, String ocspUrl) {
             String url = text(uri);
             if (fetchable(url) && !urls.contains(url)) {
                 urls.add(url);
+                if (urls.size() == MAX_CRL_URLS) {
+                    break;
+                }
             }
         }
         return List.copyOf(urls);

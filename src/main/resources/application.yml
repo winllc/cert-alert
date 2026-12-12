@@ -186,6 +186,10 @@ management:
   endpoint:
     health:
       show-details: when-authorized
+      # Whose sign-in shows the details (OPS-8). With no roles, Spring Boot counts anybody
+      # signed in as authorized; the components name the directory, the mail server and the
+      # audit sinks.
+      roles: ADMIN
       # Liveness and readiness as their own endpoints. An orchestrator should probe these,
       # not the aggregate: the aggregate turns DOWN when the directory is unreachable, and
       # that is not a reason to restart a process that is still serving cached data
@@ -571,6 +575,9 @@ cert-alert:
     # which is only fetched from when named here. The hosts of default-ocsp-url and
     # default-crl-url are always allowed. Redirects are followed to http and https only.
     allowed-hosts: ${CERT_ALERT_REVOCATION_ALLOWED_HOSTS:}
+    # Refuse private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) unless
+    # allowed-hosts names them. Off: an internal authority's responder is often on one.
+    block-private-networks: ${CERT_ALERT_REVOCATION_BLOCK_PRIVATE_NETWORKS:false}
 
   # Asking a server's endpoint what it is actually serving, from its page. The one
   # outbound connection here that is not to the directory or the mail server, and the only
@@ -581,6 +588,10 @@ cert-alert:
     default-port: 443
     connect-timeout: 5s
     read-timeout: 5s
+    # How many probes run at once on a replica (more are refused as busy), and how soon the
+    # same server may be probed again on any port.
+    concurrent: 4
+    cooldown: 10s
     # Never connected to, whatever a directory entry's serverURL says: loopback, link-local
     # (cloud metadata), unspecified, multicast and broadcast. Remove an entry to allow it.
     refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]

@@ -80,18 +80,35 @@ public class IssuerCertificates {
      * with a different key, and matching on the name alone would pick whichever of the two
      * was loaded first - which is the one case where getting it wrong matters, because the
      * signature check would then fail on a CRL that is perfectly good.
+     *
+     * <p>And by name as well (OUT-5): the key identifier is whatever the certificate says, and
+     * one that copied a configured authority's into its own was taken for that authority's -
+     * its OCSP responder, wherever it named one, asked as if the authority had named it. One
+     * whose issuer is not the found certificate's subject falls to the lookup by name.
      */
     public Optional<X509Certificate> issuerOf(CachedCertificate certificate) {
         String keyId = certificate.getAuthorityKeyId();
         if (keyId != null) {
             X509Certificate byKey = byKeyId.get(keyId.toLowerCase(Locale.ROOT));
-            if (byKey != null) {
+            if (byKey != null && sameName(certificate.getIssuerDn(), byKey)) {
                 return Optional.of(byKey);
             }
         }
         List<X509Certificate> named = bySubject.get(certificate.getIssuerDn());
         // Several of the same name and nothing to tell them apart is not an answer.
         return named != null && named.size() == 1 ? Optional.of(named.getFirst()) : Optional.empty();
+    }
+
+    /** Whether this issuer name is that certificate's subject, compared as names. */
+    private static boolean sameName(String issuerDn, X509Certificate issuer) {
+        if (issuerDn == null) {
+            return false;
+        }
+        try {
+            return new javax.security.auth.x500.X500Principal(issuerDn).equals(issuer.getSubjectX500Principal());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /** Every certificate loaded, for a caller that has a certificate rather than a cached row. */

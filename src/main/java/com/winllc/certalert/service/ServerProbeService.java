@@ -22,6 +22,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -68,7 +71,14 @@ public class ServerProbeService {
                 .map(String::trim)
                 .map(AddressRange::parse)
                 .toList();
+        this.running = new Semaphore(Math.max(1, properties.getConcurrent()));
     }
+
+    /** Probes under way on this replica, bounded by {@code cert-alert.probe.concurrent}. */
+    private final Semaphore running;
+
+    /** When each server was last probed here, for {@code cert-alert.probe.cooldown}. */
+    private final java.util.Map<Long, Instant> lastProbed = new ConcurrentHashMap<>();
 
     /** What the endpoint presented, and what is wrong with it. */
     public record Result(
@@ -111,8 +121,9 @@ public class ServerProbeService {
      *
      * @param port the port to ask on, or null for the one its URL names
      * @param actor who asked, for the audit trail
-     * @throws ProbeUnavailableException if probing is switched off, or the entry says
-     *     nothing about where the server is
+     * @throws ProbeUnavailableException if probing is switched off, the entry says nothing
+     *     about where the server is, or the server was probed within the cooldown
+     * @throws RejectedExecutionException where as many probes as may run at once already are
      */
     // No transaction around the whole: the handshake can take ten seconds and more, and a
     // pooled database connection held for it is one nobody else can have. The server (with
@@ -131,6 +142,48 @@ public class ServerProbeService {
                                 + "no address to connect to"));
 
         Instant now = Instant.now(clock);
+        claimCooldown(serverId, now);
+        if (!running.tryAcquire()) {
+            lastProbed.remove(serverId, now);
+            throw new RejectedExecutionException(
+                    "As many endpoint probes as may run at once are running now; try again in a minute");
+        }
+        try {
+            return probe(server, address, actor, now);
+        } finally {
+            running.release();
+        }
+    }
+
+    /**
+     * Claims this server's turn, or refuses: once per cooldown per server, whatever the port.
+     * Atomic, so that clicks arriving together cannot all find the server unclaimed.
+     */
+    private void claimCooldown(Long serverId, Instant now) {
+        java.time.Duration cooldown = properties.getCooldown();
+        if (cooldown.isZero() || cooldown.isNegative()) {
+            return;
+        }
+        if (lastProbed.size() > 10_000) {
+            lastProbed.values().removeIf(at -> !at.plus(cooldown).isAfter(now));
+        }
+        Instant[] refusedSince = new Instant[1];
+        lastProbed.compute(serverId, (id, last) -> {
+            if (last != null && last.plus(cooldown).isAfter(now)) {
+                refusedSince[0] = last;
+                return last;
+            }
+            return now;
+        });
+        if (refusedSince[0] != null) {
+            Instant ready = refusedSince[0].plus(cooldown);
+            throw new ProbeUnavailableException("Probed moments ago",
+                    "This server was probed at %s; it can be probed again in %d seconds"
+                            .formatted(refusedSince[0], Math.max(1, java.time.Duration.between(now, ready).toSeconds())));
+        }
+    }
+
+    private Result probe(DirectoryServer server, EndpointAddress address, String actor, Instant now) {
         Optional<CachedCertificate> latest = CertificateIssuance.mostRecentlyIssued(server.getCertificates());
         Expected expected = latest.map(certificate -> new Expected(
                         certificate.getSerialNumber(),

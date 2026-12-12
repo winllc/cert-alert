@@ -185,7 +185,7 @@ public class SecurityConfig {
                 .hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/v1/admin/**")
                 .hasAnyRole("ADMIN", "AUDITOR")
-                .requestMatchers(HttpMethod.POST, "/api/v1/admin/audit/verify")
+                .requestMatchers(HttpMethod.POST, "/api/v1/admin/audit/verify", "/api/v1/admin/audit/export")
                 .hasAnyRole("ADMIN", "AUDITOR")
                 // Rendering an email template, saved or as drafted, sends and saves nothing.
                 .requestMatchers(HttpMethod.POST, EmailTemplateAdminController.PREVIEW)

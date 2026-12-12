@@ -136,7 +136,7 @@ class AuditAdminPageTest {
 
     @Test
     void theCurrentFilterExportsAsCsv() throws Exception {
-        String csv = mockMvc.perform(get("/api/v1/admin/audit/export").with(admin())
+        String csv = mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).with(admin())
                         .param("format", "csv").param("q", run).param("action", "test.paging"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")))
@@ -147,12 +147,37 @@ class AuditAdminPageTest {
         assertThat(rows.getFirst()).isEqualTo(String.join(",", AuditAdminController.CSV_COLUMNS));
         assertThat(rows.get(1)).contains(",data,test.paging,success,info,user,odd-" + run + ",", ",10.9.8.2,project,p29,Project 29,");
 
-        String ndjson = mockMvc.perform(get("/api/v1/admin/audit/export").with(admin())
+        String ndjson = mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).with(admin())
                         .param("format", "ndjson").param("q", run))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         // The thirty-one, and the CSV export just now, whose filter names this run.
         assertThat(ndjson.split("\n")).hasSize(32).allSatisfy(line -> assertThat(line).startsWith("{\"schema\":\"ens-audit/1\""));
+    }
+
+    /**
+     * WEB-11: an export writes to the trail, so it is a POST that needs the CSRF token. As a
+     * GET, any page an administrator or auditor visited could run one in their name.
+     */
+    @Test
+    void anExportIsAPostThatNeedsTheCsrfToken() throws Exception {
+        long head = store.headSeq();
+        mockMvc.perform(get("/api/v1/admin/audit/export").with(admin()).param("q", run))
+                .andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(admin()).param("q", run))
+                .andExpect(status().isForbidden());
+        assertThat(store.after(head, 10)).extracting(StoredEvent::action).doesNotContain("audit.exported");
+
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(admin()).with(csrf()).param("q", run))
+                .andExpect(status().isOk());
+        assertThat(store.after(head, 10)).extracting(StoredEvent::action).containsOnlyOnce("audit.exported");
+
+        // An auditor reads the trail, so may take it away as a file: the POST changes nothing.
+        mockMvc.perform(post("/api/v1/admin/audit/export")
+                        .with(SecurityMockMvcRequestPostProcessors.user("auditor").roles("USER", "AUDITOR"))
+                        .with(csrf())
+                        .param("q", run))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -207,7 +232,7 @@ class AuditAdminPageTest {
     void nonAdministratorsAreRefused() throws Exception {
         mockMvc.perform(get("/admin/audit").with(reader())).andExpect(status().isForbidden());
         mockMvc.perform(get(EVENTS).with(reader())).andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/v1/admin/audit/export").with(reader())).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/admin/audit/export").with(csrf()).with(reader())).andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/admin/audit/verify").with(reader()).with(csrf())).andExpect(status().isForbidden());
         mockMvc.perform(get("/api/v1/admin/audit/tokens").with(reader())).andExpect(status().isForbidden());
         mockMvc.perform(get("/admin/audit").with(anonymous())).andExpect(status().is3xxRedirection());

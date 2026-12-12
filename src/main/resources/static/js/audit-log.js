@@ -3,8 +3,8 @@
  *
  * The log is paged and filtered server side (/api/v1/admin/audit/events): this script only
  * reads the filter form into a query string, renders a page, and opens one event in full.
- * Export links carry the same query string, so an export is exactly what is on screen,
- * without the paging. Verification, the delivery panel and the API tokens are small calls
+ * An export posts the same fields as a form, so it is exactly what is on screen, without
+ * the paging. Verification, the delivery panel and the API tokens are small calls
  * of their own. Every request carries the CSRF token (set up in directory-table.js).
  */
 (function (window, $) {
@@ -104,10 +104,32 @@
             });
     }
 
-    function exportLink(format) {
+    /**
+     * Downloads the export as a form POST carrying the CSRF token: it writes to the trail, so
+     * it is not a link another site could send an administrator to (WEB-11). The fields are
+     * the filter on screen, so the export is exactly what is shown.
+     */
+    function exportAs(format) {
         var params = filterQuery();
         params.set('format', format);
-        return API + '/export?' + params.toString();
+        var form = document.createElement('form');
+        form.method = 'post';
+        form.action = API + '/export';
+        form.hidden = true;
+        var token = $('meta[name="_csrf"]').attr('content');
+        if (token) {
+            params.set('_csrf', token);
+        }
+        params.forEach(function (value, name) {
+            var input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = name;
+            input.value = value;
+            form.appendChild(input);
+        });
+        document.body.appendChild(form);
+        form.submit();
+        form.remove();
     }
 
     function showDetail(seq) {
@@ -272,11 +294,11 @@
         });
         $('#audit-export-csv').on('click', function (event) {
             event.preventDefault();
-            window.location.href = exportLink('csv');
+            exportAs('csv');
         });
         $('#audit-export-ndjson').on('click', function (event) {
             event.preventDefault();
-            window.location.href = exportLink('ndjson');
+            exportAs('ndjson');
         });
         $('#audit-verify').on('click', verify);
         $('#audit-token-form').on('submit', function (event) {

@@ -155,8 +155,13 @@ public class AuditAdminController {
      * The current filter, newest first, up to {@value #MAX_EXPORT} events, as CSV or NDJSON.
      * Recorded as {@code audit.exported} - with the filter and the count - before a byte is
      * sent, so there is no export the trail does not know about.
+     *
+     * <p>A POST, with the filter as form fields (WEB-11): it writes to the trail, and as a GET
+     * any page an administrator or auditor visited could have run one in their name - a GET
+     * carries no CSRF token, and their session cookie or certificate goes with a cross-site
+     * navigation. The certificate export is a POST for the same reason.
      */
-    @GetMapping("/api/v1/admin/audit/export")
+    @PostMapping("/api/v1/admin/audit/export")
     public void export(
             Filter filter,
             @RequestParam(defaultValue = "csv") String format,

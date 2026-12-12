@@ -131,6 +131,15 @@ public class RevocationProperties {
     private List<String> allowedHosts = new ArrayList<>();
 
     /**
+     * Whether private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) are refused
+     * unless {@link #allowedHosts} names them. Off by default, where an internal authority's
+     * responder is on a private address and nobody has named it; on, where every authority
+     * watched publishes on the internet and a certificate naming a host inside the network is
+     * a way to have this application send requests there.
+     */
+    private boolean blockPrivateNetworks = false;
+
+    /**
      * How many certificates to ask about at once.
      *
      * <p>Only OCSP spends this: a list is one download that answers for every certificate
@@ -251,6 +260,14 @@ public class RevocationProperties {
 
     public void setAllowedHosts(List<String> allowedHosts) {
         this.allowedHosts = allowedHosts == null ? new ArrayList<>() : allowedHosts;
+    }
+
+    public boolean isBlockPrivateNetworks() {
+        return blockPrivateNetworks;
+    }
+
+    public void setBlockPrivateNetworks(boolean blockPrivateNetworks) {
+        this.blockPrivateNetworks = blockPrivateNetworks;
     }
 
     public int getWorkers() {
