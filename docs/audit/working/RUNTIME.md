@@ -100,7 +100,8 @@ demo rows with unique dn/uid/email; selectivity is therefore artificial). Postgr
 | H search count, common '%an%' | 110.1 ms | 79.0 ms (planner keeps seq scan) |
 | F deep page OFFSET 9975 | 11.0 ms | n/a |
 Index cost: 8 GIN indexes = 50 MB for a 58 MB table; build 6.0 s; write overhead on sweep UPDATEs not measured.
-So at ~200k rows a search draw costs about 12 + 490 + 181 = ~680 ms of database time for a rare term (vs ~40 ms for a default draw)
+So at ~200k rows a zero-match rare-term search draw costs about 12 + 490 ≈ 500 ms of database time (CORRECTED from ~680 ms: the
+filtered count is not run for an under-full first page, see "SQL statements per request") (vs ~40 ms for a default draw)
 and holds one pooled connection for that time; trigram indexes reduce rare/selective-term draws by 1-3 orders of magnitude,
 do not help very unselective terms, and roughly double the table's on-disk footprint.
 
@@ -135,3 +136,11 @@ HeapProfiler.collectGarbage). Raw output: toggle.out, toggle-long.out.
   heap 2463/4158/4252/4403/4439 KB (per-cycle increments 1.2, 0.9, 0.2 KB -> decelerating).
 Conclusion: one-time step on first expand (child-row machinery), then nodes and listeners constant and heap growth
 decelerating to ~0.2 KB/cycle. No leak; no finding. Closes the "(investigating)" item above.
+
+## SQL statements per request (lead, 3,000-user harness, recorded from the session log)
+Method: PostgreSQL `log_statement=all` on the throwaway server; each captured request sent 3 times on its own; lowest count of
+`LOG:  statement|execute` lines kept. Counts include BEGIN/COMMIT.
+users_default 6 | users_search ('smi', 0 matches) 5 | users_deep_page 6 | servers_default 6 | pqc_default 6 | certs_api 5 |
+unread_count 4 | stats_users 3 | metrics_api 0 | page_users_html 4.
+Itemised users_default: BEGIN READ ONLY; select count(*) from directory_user; page select; filtered count; COMMIT (sixth line not itemised).
+The search draw omits the filtered count: Spring Data skips the count query when the first page is under-full.

@@ -160,7 +160,7 @@ thread utilisation. To collect them during B2:
 | WEB-2 | 20,000 duplicated columns gives 400 in under 100 ms (baseline 26,861 ms, 200). |
 | WEB-1 / WEB-10 | All S1 malformed requests give 400 and zero ERROR log lines. |
 | GEN-7 | Default draw statement count falls from 6 to 5. |
-| DB-6 | Rare-term search draw at 201k rows uses the trigram BitmapOr plan. Page plus count under 20 ms in B3 (baseline about 671 ms). Sweep duration regression within the budget agreed after measuring B6. |
+| DB-6 | Rare-term search draw at 201k rows uses the trigram BitmapOr plan. Rare-term draw (total count plus page query) under 20 ms in B3 (baseline about 500 ms; a page-filling term such as 'novak' about 177 ms). Sweep duration regression within the budget agreed after measuring B6. |
 | DB-2 | A sweep of an unchanged directory issues 0 UPDATEs to `cached_certificate`. |
 | SEC-2 | Under B7 with N = pool size + 5 concurrent sign-ins, `hikaricp_connections_pending` stays 0. |
 | FE-10 | Versioned assets cause no network request on warm navigation. Compressed transfer of the cold login page is recorded and lower than 692 KB. |

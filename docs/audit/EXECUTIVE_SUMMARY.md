@@ -76,7 +76,7 @@ Notable Medium findings:
 ## 3. Primary performance bottlenecks (measured)
 
 1. **Free-text table search (DB-6).**
-   - Measured at 201,268 synthetic users: a rare search term costs about 680 ms of database time per draw (page 490 ms, filtered count 181 ms, unfiltered count 12 ms). A default draw costs about 5 ms.
+   - Measured at 201,268 synthetic users: a rare search term with no matches costs about 500 ms of database time per draw (page query 490 ms, total count 12 ms). A term that fills a page costs about 177 ms. A default draw costs about 40 ms.
    - At 3,000 users, under load at 50 clients, search draws run at 128 ms p50 against 41.5 ms for default draws.
    - Cause: an 8-column, non-sargable `LIKE '%term%'`.
    - With trigram GIN indexes the rare-term query fell to under 1 ms. Common terms gained little, and the indexes cost 50 MB on a 58 MB table.
@@ -129,7 +129,7 @@ From [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md). Each item is small and independ
 7. **W1.7 (FE-1) and W1.8 (FE-2).** Replace `$.trim`, and escape table cells by default.
 8. **W3.8 / W4.1 (GEN-4).** Make CI actually run the PostgreSQL migration test. One line, and a prerequisite for the index work.
 9. **Phase 2 performance.**
-   - W2.1: skip the redundant count.
+   - W2.1: cache the redundant total count.
    - W2.5: compression, a content-hashed asset chain and the minified DataTables.
    - W2.2: trigram indexes, only after measuring their cost to the sweep.
    - W2.3: move LDAP lookups out of database transactions.
