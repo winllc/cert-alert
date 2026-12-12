@@ -2746,6 +2746,9 @@ down loses nothing:
 
 A round-up run while the mail server is down says so on the notifications page — "could not
 be sent and are queued to try again", with the reason — rather than reporting them as sent.
+One run while another replica is sending leaves its messages to that replica's pass and says
+that too — "N message(s) queued; another replica is sending" — counting them in `deferred`
+rather than `emailsSent`.
 An alert is recorded as `alert.sent` once it is safely queued.
 
 **The per-run cap.** A round-up sends at most `cert-alert.notifications.email.max-per-run`

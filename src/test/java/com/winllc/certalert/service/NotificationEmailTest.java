@@ -90,6 +90,9 @@ class NotificationEmailTest {
     @Autowired
     private NotificationProperties properties;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     @BeforeEach
     void seed() {
         mailSender.sent.clear();
@@ -237,6 +240,37 @@ class NotificationEmailTest {
         assertThat(own.subject()).isEqualTo("[cert-alert] 1 of your credential(s) expiring soon");
         assertThat(own.html()).contains("Hello Alice Archer,").contains("CN=alice@example.gov");
         assertThat(own.text()).contains("CN=alice@example.gov").doesNotContain("<");
+    }
+
+    /**
+     * Another replica is sending when the round-up comes to: its messages are queued and go
+     * with that replica's pass, so this run has emailed none of them - and says that, where
+     * it used to answer "3 emailed" with nothing yet sent.
+     */
+    @Test
+    void messagesLeftToAnotherReplicaAreReportedAsQueuedNotEmailed() {
+        java.sql.Timestamp now = java.sql.Timestamp.from(Instant.now());
+        java.sql.Timestamp inAnHour = java.sql.Timestamp.from(now.toInstant().plus(Duration.ofHours(1)));
+        // Taken over, not deleted afterwards: the lock provider remembers that the row exists
+        // and from then on only updates it.
+        if (jdbc.update("UPDATE shedlock SET lock_until = ?, locked_at = ?, locked_by = ? WHERE name = ?",
+                inAnHour, now, "another replica", MailOutbox.LOCK) == 0) {
+            jdbc.update("INSERT INTO shedlock (name, lock_until, locked_at, locked_by) VALUES (?, ?, ?, ?)",
+                    MailOutbox.LOCK, inAnHour, now, "another replica");
+        }
+        try {
+            NotificationService.DigestResult result = notificationService.digest();
+
+            assertThat(result.emailsSent()).isZero();
+            assertThat(result.deferred()).isEqualTo(3);
+            assertThat(result.note()).isEqualTo("3 message(s) queued; another replica is sending, and they go "
+                    + "with its pass");
+            assertThat(mailSender.sent).isEmpty();
+        } finally {
+            // Nothing left behind for a later test's pass to send.
+            jdbc.update("DELETE FROM outbound_email");
+            jdbc.update("UPDATE shedlock SET lock_until = locked_at WHERE name = ?", MailOutbox.LOCK);
+        }
     }
 
     /** And a real run after one behaves as though the rehearsal never happened. */

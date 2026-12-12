@@ -42,6 +42,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -264,22 +265,32 @@ public class NotificationService {
             return prepared.result();
         }
         int emailed;
+        int deferred = 0;
         List<NotificationMailer.Failure> unsent = new ArrayList<>();
         if (prepared.rehearsing()) {
             emailed = prepared.built();
         } else {
             MailOutbox.Delivery delivery = outbox.deliver(prepared.queued());
-            emailed = delivery.deferred() ? prepared.queued().size() : delivery.sent();
+            // Left to the background - another replica is sending, or this run was part of
+            // a transaction that has not committed - nothing has gone yet. Counted as queued,
+            // not emailed: "3 emailed" read as done, and the note said nothing.
+            if (delivery.deferred()) {
+                deferred = prepared.queued().size();
+                emailed = 0;
+            } else {
+                emailed = delivery.sent();
+            }
             for (MailOutbox.Delivery.Failure failure : delivery.failures()) {
                 unsent.add(new NotificationMailer.Failure(
                         String.join(", ", failure.to()), "not sent yet, queued to try again: " + failure.reason()));
             }
         }
         log.info("Expiry digest{}: {} certificate(s) expiring in the next {} day(s), {} already replaced, "
-                        + "{} person(s) told, {} message(s) emailed{}",
+                        + "{} person(s) told, {} message(s) emailed{}{}",
                 prepared.rehearsing() ? " (dry run)" : "", prepared.expiring(), prepared.leadDays(),
                 prepared.superseded(), prepared.told(), emailed,
-                unsent.isEmpty() ? "" : ", " + unsent.size() + " queued to try again");
+                unsent.isEmpty() ? "" : ", " + unsent.size() + " queued to try again",
+                deferred == 0 ? "" : ", " + queuedForLater(deferred));
         if (prepared.overCap() > 0) {
             // Every run, not once per process: a cap that binds today binds tomorrow too.
             log.warn("Expiry digest{}: stopped at the {} message cap for one run; {} message(s) were not {} "
@@ -295,8 +306,9 @@ public class NotificationService {
         }
         List<NotificationMailer.Failure> failures = new ArrayList<>(prepared.failures());
         failures.addAll(unsent);
-        String note = emailed > 0 && failures.isEmpty()
-                ? sentences(capped(prepared.overCap()), outside(prepared.outside()))
+        String note = (emailed > 0 || deferred > 0) && failures.isEmpty()
+                ? sentences(deferred == 0 ? null : queuedForLater(deferred), capped(prepared.overCap()),
+                        outside(prepared.outside()))
                 : whyNothingWasBuilt(
                         prepared.expiring(),
                         prepared.superseded(),
@@ -320,7 +332,19 @@ public class NotificationService {
                 failures,
                 built.size() > DRY_RUN_PREVIEW_LIMIT ? built.subList(0, DRY_RUN_PREVIEW_LIMIT) : built,
                 prepared.overCap(),
-                prepared.outside());
+                prepared.outside(),
+                deferred);
+    }
+
+    /**
+     * What the run says about messages it queued and left to be sent by somebody else: the
+     * replica already sending, or the commit of the transaction it was called inside.
+     */
+    private static String queuedForLater(int deferred) {
+        return deferred + " message(s) queued; "
+                + (TransactionSynchronizationManager.isActualTransactionActive()
+                        ? "they are sent once the transaction this run is part of commits"
+                        : "another replica is sending, and they go with its pass");
     }
 
     /**
@@ -988,6 +1012,9 @@ public class NotificationService {
      *     on the page
      * @param outsideAllowedDns directory entries with something to report that nobody was
      *     told about, because they are outside the allowed base DNs
+     * @param deferred messages queued but not sent by this run, and not counted in
+     *     {@code emailsSent}: another replica was sending, so they go with its pass - or the
+     *     run was called inside a transaction, and they go once it commits
      */
     public record DigestResult(
             int certificates,
@@ -999,11 +1026,12 @@ public class NotificationService {
             List<NotificationMailer.Failure> failures,
             List<NotificationMailer.Rendered> messages,
             int notMailed,
-            int outsideAllowedDns) {
+            int outsideAllowedDns,
+            int deferred) {
 
         /** A run with nothing to do, which is still a run of one kind or the other. */
         static DigestResult nothing(boolean dryRun, boolean emailEnabled, String note) {
-            return new DigestResult(0, 0, 0, dryRun, emailEnabled, note, List.of(), List.of(), 0, 0);
+            return new DigestResult(0, 0, 0, dryRun, emailEnabled, note, List.of(), List.of(), 0, 0, 0);
         }
 
         /**
@@ -1025,7 +1053,7 @@ public class NotificationService {
             return kept.size() == messages.size()
                     ? this
                     : new DigestResult(certificates, peopleTold, emailsSent, dryRun, emailEnabled, note, failures,
-                            List.copyOf(kept), notMailed, outsideAllowedDns);
+                            List.copyOf(kept), notMailed, outsideAllowedDns, deferred);
         }
 
         private static int length(String text) {
