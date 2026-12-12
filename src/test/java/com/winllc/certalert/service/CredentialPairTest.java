@@ -50,6 +50,9 @@ class CredentialPairTest {
     private DirectoryUserRepository users;
 
     @Autowired
+    private com.winllc.certalert.repository.DirectoryServerRepository servers;
+
+    @Autowired
     private com.winllc.certalert.repository.CachedCertificateRepository certificates;
 
     private Instant now;
@@ -58,6 +61,9 @@ class CredentialPairTest {
     void clear() {
         notifications.deleteAll();
         users.deleteAll();
+        // The round-up also writes to every server's contacts: a server another test class left
+        // in the shared database added a second message to each of these.
+        servers.deleteAll();
         now = Instant.now();
     }
 
