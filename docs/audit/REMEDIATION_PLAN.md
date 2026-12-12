@@ -1,9 +1,11 @@
 # Remediation plan
 
-Status: **proposed. No application source code has been changed.** This plan needs approval (audit stage 7) before
-any implementation starts. Once approved, each work item below is implemented as a small, independently testable batch
-on its own commit. Each batch comes with the regression tests named in its acceptance criteria, and the relevant
-benchmark from [TESTING_AND_BENCHMARK_PLAN.md](TESTING_AND_BENCHMARK_PLAN.md) is re-run afterwards.
+Status: **approved and implemented** on branch `claude/wonderful-euler-10my1m`, from the audited commit `6c83737`.
+Every work item was implemented as its own small batch of commits. Each code change has a regression test that failed
+before the change and passes after it. Two parts were not done: W3.5's code fix (the license library is maintained in
+another repository) and part of W4.6 (the CRD catalog pin and Gradle dependency verification). See
+[Implementation status](#implementation-status) at the end. The plan below is kept as approved, so the status table
+can be read against it.
 
 Effort: S means under a day, M means 1-3 days, L means more than 3 days, for one engineer who knows the codebase.
 These are estimates. "Benefit" describes what changes, not a measured percentage, unless a measurement is cited.
@@ -110,3 +112,68 @@ flowchart LR
 
 Every batch ends with: full test suite (H2 and PostgreSQL), the batch's new regression tests, and the relevant benchmark
 from TESTING_AND_BENCHMARK_PLAN.md compared against the baseline recorded there.
+
+---
+
+## Implementation status
+
+Applied on branch `claude/wonderful-euler-10my1m` after approval (audit stage 8), from the audited
+commit `6c83737`. Each change was checked against something that showed the problem before it and not after: a
+regression test for code, and a CI check or a recorded command for build and deployment files. The commit message of
+each says which, and why the change is shaped as it is. A "deviation" is where the change differs from what this plan
+proposed; the reason is given with it. Final verification is in
+[TESTING_AND_BENCHMARK_PLAN.md §8](TESTING_AND_BENCHMARK_PLAN.md#8-after-remediation).
+
+| Item | Findings | Status | Commits | Deviations and notes |
+|---|---|---|---|---|
+| W1.1 | OUT-1 | Done | 74d5d90 | |
+| W1.2 | NOTIFY-1 | Done | 5bd983a | |
+| W1.3, W2.3 | SEC-1, SEC-2 (+DB-4), NOTIFY-3 | Done | d5e93c8 | Group and standing caches keep an LRU rather than being cleared when full. |
+| W1.4 | SYNC-1, SYNC-9, SYNC-8, SYNC-7 | Done | 9cfa063 | |
+| W1.5 | WEB-2, WEB-1, WEB-10 (+PQX-11, WEB-8 surface) | Done | a4a56d1 | An out-of-range `expiringWithinDays` is clamped to the widest window rather than refused. |
+| W1.6 | OPS-1 (+AUD-2) | Done | 1337bec | |
+| W1.7 | FE-1 | Done | 49a384b | |
+| W1.8 | FE-2 | Done | bee15cf | |
+| W1.9 | OUT-2 | Done | 6faae25 | |
+| W1.10-W1.12 | AUD-1, AUD-12, AUD-3, AUD-5 | Done | 162519c, a639faf, afcd9f7 | Repeated anonymous failures are collapsed into one event per key and minute; the first, and the first alert, are written at once. |
+| W1.13 | PQX-1, PQX-2 | Done | ca42df0 | |
+| W1.14 | SEC-4 (+WEB-4) | Done | fe7c52e | |
+| W1.15 | SEC-5, OUT-4, OUT-5, WEB-5, WEB-11, OPS-8, PQX-3 | Done | 3607377 | |
+| W2.1 | GEN-7 | Done | 827f6e8 | A table's total is kept for a minute (`cert-alert.api.table-total-kept-for`), never shown below what the current draw matched. |
+| W2.2 | DB-6 | Done | 910ea0f | The trigram indexes are opt-in (`cert-alert.search.trigram-indexes`), not on by default: on 201,268 rows they made a sweep-like full update take 14-16 s instead of 7 s, with four times the WAL. |
+| W2.4 | DB-2 (+PQX-4), DB-1 (+SYNC-2), DB-5, DB-10 | Done | 2801cdf | |
+| W2.5 | FE-10, GEN-6 | Done | 9ceecf9 | |
+| W2.6 | AUD-6 (+WEB-6), NOTIFY-11, PQX-5, PQX-8 | Done | 3b1c593 | |
+| W3.1 | SYNC-3, SYNC-4, SYNC-5 | Done | 60a75d4 | |
+| W3.2 | SYNC-6, SYNC-14, AUD-14 (+SYNC-12) | Done | 3a31be4 | |
+| W3.3 | NOTIFY-2, NOTIFY-4, NOTIFY-5, OUT-3, AUD-8, AUD-10, AUD-15, DB-3, DB-8 | Done | 6496568, a59281b, f1b2aec, 878c4f2, b282526 | DB-8: the proposed `options=-c TimeZone=UTC` on the JDBC URL does not work (pgjdbc sends the JVM's zone as a startup parameter, applied after the options); the application refuses to start on a non-UTC session instead, and says what does work. |
+| W3.4 | OPS-3, OPS-4, OPS-7, OPS-5, OPS-13 | Done | 1b4bcfa, bcad6ab | OPS-3: the heap is 65% of the limit, not 75%: G1 took about 280 MB beyond the heap under the harness load. |
+| W3.5 | AUD-4 | Documented; code fix upstream | 9eaa349 | The license library is copied unchanged from its own repository ("do not edit here"). The README now explains the behaviour and gives the reset statement (checked on PostgreSQL and H2). The fix itself - the database's clock, a bounded raise, an audited reset - belongs in that repository. |
+| W3.6 | FE-3, FE-4, FE-5, FE-6, FE-7, FE-11 | Done | 8401587 | |
+| W3.7 | WEB-3, WEB-7 (+DB-9), WEB-8, WEB-9, WEB-12, SEC-3, SEC-6, SEC-7, SEC-8, SEC-9, PQX-9, PQX-10, PQX-11, OUT-9, OUT-10, GEN-3 | Done | 3351114, 295c848, 93c2a8f, 293c777, 4e3951a, 98fb11f, 0e65b61, f2181f3, 509e1c7, e44687c, d67cfc3, a2e97ae, ae26b08, 3482eab, 4c69940, 4b8861e, ec5641e | WEB-7: lower-cased key columns with unique constraints (V47) rather than functional indexes, so H2 enforces them too; rows already duplicated in any case keep their names and get a suffixed key. WEB-8: limits are checked in the service, where the DTO's own comment puts validation. SEC-8: the typed name is cleared only for a password sign-in. SEC-9: two sign-ins on different replicas at the same instant can still both be kept under the JDBC session store until the next sign-in (documented in code); a session signed in again as somebody else is now taken out of the first person's count. PQX-11: the day and date clamps were already applied by W1.5's `FilterBounds`. OUT-9: an address endpoint no longer matches through the certificate's common name (RFC 2818). OUT-10: VARCHAR(100000) rather than TEXT (V48), the same type on H2 and PostgreSQL. |
+| W3.8, W4.1 | GEN-4, OPS-2 | Done | 7a13790 | |
+| W4.2 | GEN-1 | Done | 7d2e8ae | querydsl-core stays: the DataTables library's search code needs it at runtime. The code generator, ecj, classgraph and querydsl-jpa (3.87 MB) are gone. |
+| W4.3 | GEN-5 | Done | 0aa141e | |
+| W4.4 | OUT-8 | Done | 42d3741 | One `OutboundAddressPolicy` (package `net`) for webhooks, revocation fetches, endpoint probes and the post-quantum test, tested with one table of 38 addresses against each caller (28 rows failed somewhere before). Loopback and private networks stay each caller's setting, as before, rather than being refused for all; Google's and Oracle's metadata addresses were added; revocation fetches now refuse broadcast too. `FetchPolicy.isNeverFetched` is replaced by the shared policy. |
+| W4.5 | FE-9 | Done | d81ac81 | `CertAlert.url()` in `directory-table.js`, from the `cert-alert-base` meta; 82 literals in 22 scripts, the two sign-in redirects, the server-given `statusUrl` and notification links, and the metrics page's link. A test refuses a root-relative literal in `static/js`, and the accessibility scan runs a second time under `server.servlet.context-path=/ca`, failing on any request outside it (108 before). The README does not yet claim context-path support: the Helm probes and ingress were not checked under one. |
+| W4.6 | OPS-10, OPS-15, GEN-2 | Done in part | d8f97e7, b0a2e7e | See "W4.6 in detail" below. |
+| W4.7 | OPS-6, OPS-9, OPS-11, OPS-12, OPS-14 | Done | 68b938d, 8ee4363 | OPS-11: rendering without cluster access (`helm template`, Argo CD) with the embedded database now needs a password or an existing secret; the CI values files give one. OPS-12: the application reads the trust store password from `CERT_ALERT_CA_TRUSTSTORE_PASSWORD` itself; a `-D` password still given in `JAVA_OPTS` keeps working. OPS-14: verified with the entrypoint's code and awkward passwords, not in a running container (no container engine here). |
+| W4.8 | AUD-13 | Done | 2e6e767 | History is numbered 1,000 rows at a time, each batch committed under the head lock and its lines emitted before the next; an interrupted run keeps what it committed, and an append before the history is finished numbers one batch inline. Checked once (not a committed test) on PostgreSQL with 200,000 legacy rows and a 320 MB heap: old generation flat at 89 MB, against a 262 MB peak and 304 of 320 MB in use before. |
+| W5.1 | SYNC-10 | Done | fb7613e | The sweep fails when a paged search comes back without its response control, with an empty cookie, or with the same page twice. An unchanged cookie alone is not treated as a fault, as proposed: 389 Directory Server returns the same cookie for every page. |
+| W5.2 | SYNC-13, DB-7, WEB-13, DB-11 | Done | bb84aca, c1606eb, ae5e0dc, 1c76702 | SYNC-13: the `status in (...)` list alone did not change the PostgreSQL plan, so V49 also adds the finding's alternative, a partial index on `id` for certificates that are not expired (PostgreSQL only; built `CONCURRENTLY`, as V42). DB-7: V49 adds `(not_after, id)`; an export chunk at row 150,000 went from 150,001 rows read and discarded (about 125 ms) to 50 (0.4 ms) on 253k rows; descending orders still sort, and the old single-column `not_after` index is now redundant (left for a later release). WEB-13: joining a 2,000-member project loaded 14,028 entities and now loads as many as joining a small one (53). DB-11: the runbook was checked once on PostgreSQL 16 with an interrupted V42. |
+| W5.3 | OUT-6, OUT-7, NOTIFY-10, LogSafe C1 | Done | b971580, 8fb9c85, 1178509, de2d2cd | OUT-6: a CDP or OCSP URI with any character outside printable ASCII is not read at all, as well as being logged on one line; more log sites were made one-line than the finding named. OUT-7: Teams also escapes the backslash, and both chat formats collapse line breaks. |
+| W5.4 | AUD-7, AUD-9, AUD-11, AUD-16 | Done | 0de29d7, 44849ef, 690843b, d6f206a, d0e715c | AUD-7: the backslash part did not hold (Hibernate 7 renders LIKE with an empty escape on both databases); `_` and `%` are now literal through one `LikePatterns` helper (escape `!`). AUD-9: the head lock waits at most 10 s on PostgreSQL (`set local lock_timeout`, from the JPA hint); H2 ignores the hint and its own 2 s `LOCK_TIMEOUT` applies. AUD-11: `backlog` is `null` for stdout and the file in `/api/v1/admin/audit/delivery` (an API change, in the README's upgrade notes). AUD-16: `prunedThrough` in the pull API's JSON and an `X-Audit-Pruned-Through` header; the unkeyed chain's threat model and the line-order limit are documented; the syslog output's `close()` no longer waits for a blocked send. |
+| W5.5 | NOTIFY-6, NOTIFY-7, NOTIFY-8, NOTIFY-9, PQX-6, PQX-7 | Done | 54d0ef5, b653bc1, 81e20f2, 2d490a4, ab7a74e, aad198a | NOTIFY-6: one `DigestSelection` for the round-up and its preview. NOTIFY-8: a deferred delivery reports `emailsSent` 0 and a new `deferred` count (a field added to the JSON). PQX-6: at most `cert-alert.exports.max-concurrent` (2) exports at once per replica, the rest 429 with `Retry-After: 30` before anything is audited; no Helm value (set it with `extraEnv`), and the audit-trail export and scheduled reports are not capped. PQX-7: beyond the proposal, each part after a `;` or tab is neutralised as well as the value quoted, since Excel honours a quote only at the start of a field; the audit-trail CSV now uses the same rule. |
+| W5.6 | WEB-14, FE-8, SYNC-11 | Done | de1e7b0, 9bf8f80 | WEB-14: beyond the proposal, a token whose creator's narrowed roles allow none of its scopes is listed as `out-ranked`; an auditor is offered no address edits (`ReadOnlyRoleFilter.isReadOnly`, as the proposed `SignedInDirectoryUser.isReadOnly` does not exist). FE-8: one `CertAlert.copyField` for the token, webhook-secret and audit copy buttons; `license.js` keeps its own copy, whose fallback still does not check `execCommand`'s result. SYNC-11: no change (index-backed on PostgreSQL by V43). |
+
+### W4.6 in detail
+
+| Part | Status | What was done, or why not |
+|---|---|---|
+| `.trivyignore` review (OPS-15) | Done (d8f97e7) | Trivy 0.75.0 (the version CI pins) on the old runtime base found every one of the 17 ignored CVEs plus about 40 more fixable ones; on the current build of the same `ubi9/openjdk-21-runtime:1.24` tag none of the 17 remain. The base images move to that build by digest and all 17 entries are removed. The 8 HIGH findings left on the new base (glibc, libzstd, openssl-libs, python3) have fixes in the UBI 9 BaseOS repository, which the Dockerfile's `microdnf update` already applies at build time. The application jar (`trivy rootfs` on the boot jar) has no fixable HIGH or CRITICAL finding. A CI step names any entry whose `exp:` date has passed before the image scan runs. |
+| Bundled and embedded PostgreSQL by digest (OPS-10) | Done (b0a2e7e) | One pin, `deploy/postgres/Dockerfile` (`postgres:17.12-alpine@sha256:69bacad2…`), which Dependabot's docker ecosystem watches. `release-bundle.sh` pulls by that digest and saves the image under its tag, so air-gapped `docker load` installs are unchanged. `check-release-bundle.sh` fails when the chart's tag or digest, its default tag, `docker-compose.yml` or CI's service image disagree with the pin. The move from 17.11 to 17.12 is a minor release (no dump and restore): 17.11-alpine had 33 fixable HIGH/CRITICAL OS findings, 17.12-alpine has none. |
+| Trivy scan of the bundled PostgreSQL image (OPS-10) | Done (b0a2e7e) | A CI step scans the pinned image. OS packages gate the build; library findings (26, all in the image's `gosu` binary, built with an older Go and fixable only upstream) are written to the step summary without failing it. |
+| Demo compose `busybox` by digest (OPS-10) | Done (b0a2e7e) | |
+| kubeconform CRD catalog at a commit (OPS-10) | Not done | Finding the commit means reading another GitHub repository, which this session could not do. To do it: take the current commit of `datreeio/CRDs-catalog` and replace `/main/` in `.github/workflows/ci.yml:285` with `/<sha>/`. |
+| Gradle dependency verification (OPS-10) | Not done; needs a decision | `./gradlew --write-verification-metadata sha256` works, but Dependabot does not update `gradle/verification-metadata.xml`, so every weekly Gradle update pull request would fail CI until somebody regenerated the file by hand. Whether that cost is worth it is the maintainers' choice. The Shibboleth repository is now limited to the OpenSAML groups (`exclusiveContent`), so it can no longer serve any other dependency. |
+| Jackson 2 (GEN-2) | Tracked | Still needed at runtime by OpenSAML (`opensaml-core-impl`, `metrics-json`) and `spring-data-jpa-datatables`. `build.gradle.kts` says so next to the `jackson-2-bom` pin and gives the `dependencyInsight` command that will show when it can go. |
