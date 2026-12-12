@@ -165,7 +165,9 @@ public class AuditDeliveryService implements SmartLifecycle {
         // One replica delivers to each output at a time. Two would both read from the same
         // cursor and send the same batch, and the slower would then move the cursor back.
         Exception[] failure = new Exception[1];
-        Optional<Integer> delivered = locks.runExclusively("audit-delivery-" + name, () -> {
+        // Quietly: another replica delivering to this output is what every other one finds
+        // each time it asks, every few seconds.
+        Optional<Integer> delivered = locks.runExclusivelyQuietly("audit-delivery-" + name, () -> {
             try {
                 return deliverBatch(name, forwarder);
             } catch (Exception e) {

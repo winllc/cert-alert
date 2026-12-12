@@ -182,7 +182,7 @@ public class ChangelogConnector implements SmartLifecycle {
                 // One replica follows the changelog at a time; on the others this finds the
                 // lock taken and waits out an interval before asking again.
                 movedPastNothing = false;
-                int applied = locks.runExclusively(LOCK, this::pollOnce).orElse(0);
+                int applied = locks.runExclusivelyQuietly(LOCK, this::pollOnce).orElse(0);
                 // One audit event per poll that found something, and one per run of
                 // failures - an idle poll every few seconds is not worth recording.
                 if (applied > 0) {
@@ -421,9 +421,11 @@ public class ChangelogConnector implements SmartLifecycle {
      */
     private void sweep(SyncJob job, String name, Supplier<?> work) {
         boolean waiting = false;
-        while (!locks.runExclusively(job.lockName(), () -> {
+        // Quietly: waiting is said once below, not on every try.
+        while (locks.runExclusivelyQuietly(job.lockName(), () -> {
             jobs.run(name, work);
-        })) {
+            return Boolean.TRUE;
+        }).isEmpty()) {
             if (!waiting) {
                 log.info("Waiting for the {} already running to finish before running another", name);
                 waiting = true;

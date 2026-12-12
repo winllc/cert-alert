@@ -22,6 +22,12 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import net.javacrumbs.shedlock.core.LockConfiguration;
+import net.javacrumbs.shedlock.core.LockProvider;
+import net.javacrumbs.shedlock.core.SimpleLock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.scheduling.TaskScheduler;
@@ -284,6 +290,183 @@ class ClusterJobsTest {
         } finally {
             jdbc.update("DELETE FROM shedlock WHERE name = 'test-lost-lock'");
             quick.stop();
+        }
+    }
+
+    /**
+     * A renewal that throws once - a database blip - is tried again within seconds. Before,
+     * the retry came a full period later, as the lock ran out in the database, and the
+     * database refused it.
+     */
+    @Test
+    void aRenewalThatFailsOnceIsTriedAgainInTime() {
+        ClusterProperties shortLived = new ClusterProperties();
+        shortLived.setLockAtMostFor(Duration.ofSeconds(2));
+        FakeLocks database = new FakeLocks(1, false);
+        JobLocks quick = new JobLocks(database, shortLived, Duration.ofSeconds(1));
+        try {
+            java.util.concurrent.atomic.AtomicReference<RuntimeException> stopped = new java.util.concurrent.atomic.AtomicReference<>();
+            boolean ran = quick.runExclusively("test-blip", () -> holdFor(Duration.ofSeconds(3), stopped));
+            assertThat(ran).isTrue();
+            assertThat(stopped.get()).isNull();
+            assertThat(database.extended.get()).isGreaterThanOrEqualTo(2);
+        } finally {
+            quick.stop();
+        }
+    }
+
+    /**
+     * A renewal that hangs - a connection the network black-holed - cannot fail, so it never
+     * says the lock is lost. The job is stopped all the same once the lock has run out by this
+     * replica's clock, rather than running on alongside the replica that took it.
+     */
+    @Test
+    void aJobIsStoppedWhenItsLockRunsOutWhileARenewalHangs() {
+        ClusterProperties shortLived = new ClusterProperties();
+        shortLived.setLockAtMostFor(Duration.ofSeconds(2));
+        FakeLocks database = new FakeLocks(0, true);
+        JobLocks quick = new JobLocks(database, shortLived, Duration.ofSeconds(1));
+        try {
+            java.util.concurrent.atomic.AtomicReference<RuntimeException> stopped = new java.util.concurrent.atomic.AtomicReference<>();
+            Instant started = Instant.now();
+            boolean ran = quick.runExclusively("test-hang", () -> holdFor(Duration.ofSeconds(10), stopped));
+            assertThat(ran).isTrue();
+            assertThat(stopped.get()).isNotNull().hasMessageContaining("test-hang");
+            assertThat(Duration.between(started, Instant.now())).isLessThan(Duration.ofSeconds(5));
+        } finally {
+            database.hang.countDown();
+            quick.stop();
+        }
+    }
+
+    /**
+     * ShedLock measures lock-at-least-for from when the lock was taken, which a renewal does
+     * not move. Counting it down at each renewal released a scheduled job's lock early when
+     * the job outlasted a renewal, and a replica firing a little later ran it again.
+     */
+    @Test
+    void aScheduledRunThatOutlastsARenewalStillHoldsItsLockForAtLeastItsMinimum() {
+        ClusterProperties held = new ClusterProperties();
+        held.setLockAtMostFor(Duration.ofSeconds(2));
+        held.setScheduledLockAtLeastFor(Duration.ofSeconds(3));
+        JobLocks first = new JobLocks(dataSource, held, Duration.ofSeconds(1));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        try {
+            // Past a renewal at either cadence: half, or a quarter, of lock-at-least-for plus at-most.
+            assertThat(first.runScheduled("test-at-least", () -> sleep(Duration.ofMillis(2800)))).isTrue();
+            java.sql.Timestamp lockedAt = jdbc.queryForObject(
+                    "SELECT locked_at FROM shedlock WHERE name = 'test-at-least'", java.sql.Timestamp.class);
+            java.sql.Timestamp lockUntil = jdbc.queryForObject(
+                    "SELECT lock_until FROM shedlock WHERE name = 'test-at-least'", java.sql.Timestamp.class);
+            assertThat(Duration.between(lockedAt.toInstant(), lockUntil.toInstant()))
+                    .isGreaterThanOrEqualTo(Duration.ofSeconds(3));
+        } finally {
+            jdbc.update("DELETE FROM shedlock WHERE name = 'test-at-least'");
+            first.stop();
+        }
+    }
+
+    /**
+     * The changelog and audit delivery loops ask for their lock every few seconds, and every
+     * replica but one finds it taken. That is said at DEBUG, not as an INFO line each time.
+     */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aLoopThatFindsItsJobRunningElsewhereSaysSoQuietly(CapturedOutput output) throws Exception {
+        JobLocks otherReplica = new JobLocks(dataSource, new ClusterProperties());
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread other = new Thread(() -> otherReplica.runExclusively("test-quiet", () -> {
+            holding.countDown();
+            await(release);
+        }));
+        other.start();
+        try {
+            assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(locks.runExclusivelyQuietly("test-quiet", () -> Boolean.TRUE)).isEmpty();
+            assertThat(refusalsAtInfo(output)).isZero();
+            assertThat(locks.runExclusively("test-quiet", () -> Boolean.TRUE)).isEmpty();
+            assertThat(refusalsAtInfo(output)).isOne();
+        } finally {
+            release.countDown();
+            other.join(10_000);
+        }
+    }
+
+    /** The test profile logs this application at DEBUG, so the level is what tells them apart. */
+    private static long refusalsAtInfo(CapturedOutput output) {
+        return output.getOut().lines()
+                .filter(line -> line.contains(" INFO ") && line.contains("Not running test-quiet"))
+                .count();
+    }
+
+    private static void holdFor(Duration length, java.util.concurrent.atomic.AtomicReference<RuntimeException> stopped) {
+        Instant deadline = Instant.now().plus(length);
+        while (Instant.now().isBefore(deadline)) {
+            try {
+                JobLocks.ensureHeld();
+            } catch (JobLocks.LockLostException e) {
+                stopped.set(e);
+                return;
+            }
+            sleep(Duration.ofMillis(50));
+        }
+    }
+
+    private static void sleep(Duration length) {
+        try {
+            Thread.sleep(length.toMillis());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * A lock table with the database's rule that a lock can be renewed only before it runs
+     * out, whose renewals can throw a number of times first, or hang.
+     */
+    private static final class FakeLocks implements LockProvider {
+
+        private final java.util.concurrent.atomic.AtomicInteger failuresLeft;
+        private final boolean hangs;
+        final CountDownLatch hang = new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicInteger extended = new java.util.concurrent.atomic.AtomicInteger();
+
+        FakeLocks(int failures, boolean hangs) {
+            this.failuresLeft = new java.util.concurrent.atomic.AtomicInteger(failures);
+            this.hangs = hangs;
+        }
+
+        @Override
+        public java.util.Optional<SimpleLock> lock(LockConfiguration configuration) {
+            return java.util.Optional.of(new Lock(Instant.now().plus(configuration.getLockAtMostFor())));
+        }
+
+        private final class Lock implements SimpleLock {
+
+            private final Instant until;
+
+            Lock(Instant until) {
+                this.until = until;
+            }
+
+            @Override
+            public void unlock() {}
+
+            @Override
+            public java.util.Optional<SimpleLock> extend(Duration lockAtMostFor, Duration lockAtLeastFor) {
+                if (hangs) {
+                    await(hang);
+                }
+                if (failuresLeft.getAndDecrement() > 0) {
+                    throw new org.springframework.dao.TransientDataAccessResourceException("database failing over");
+                }
+                if (!Instant.now().isBefore(until)) {
+                    return java.util.Optional.empty();
+                }
+                extended.incrementAndGet();
+                return java.util.Optional.of(new Lock(Instant.now().plus(lockAtMostFor)));
+            }
         }
     }
 

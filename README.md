@@ -3687,7 +3687,12 @@ does not start a second sweep. A replica that dies holding a lock releases it af
 `cert-alert.cluster.lock-at-most-for` (10 minutes; renewed while the job runs, however long).
 A running job whose lock could not be renewed before it ran out - the database failed over,
 say - may no longer be the only run, so it stops at its next page or batch and is recorded as
-failed, rather than carrying on alongside another replica's run.
+failed, rather than carrying on alongside another replica's run. The lock is renewed at a
+quarter of its length, a renewal that fails is tried again within seconds, every statement on
+the lock table times out after at most 15 seconds, and a job also stops once its lock has run
+out by its replica's own clock, so a renewal that hangs cannot leave two runs going. The
+changelog connector and the audit outputs, which ask for their lock every few seconds, log
+finding it taken at DEBUG rather than INFO.
 Every run is recorded in `sync_run`, readable at `GET /api/v1/sync/runs`.
 
 The scheduled jobs, and the mail and webhook outboxes, audit flush and session sweep, share
