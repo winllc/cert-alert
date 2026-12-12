@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.winllc.certalert.support.TestCa;
 import com.winllc.certalert.support.TestCertificates;
+import java.io.ByteArrayOutputStream;
 import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
@@ -98,5 +99,92 @@ class RevocationEndpointsTest {
         assertThat(RevocationEndpoints.authorityKeyId(issued.certificate()))
                 .isNotNull()
                 .isEqualTo(RevocationEndpoints.subjectKeyId(ca.certificate()));
+    }
+
+    /** A length near 2^31: the sum with the offset overflowed int and passed the bounds check (OUT-1). */
+    private static final byte[] HUGE_LENGTH = {0x30, (byte) 0x84, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
+
+    @Test
+    void aDistributionPointWithAnImpossibleLengthReadsAsNoEndpoints() {
+        var certificate = TestCertificates.certificateOf(
+                TestCertificates.withRawExtension("huge-cdp", "2.5.29.31", HUGE_LENGTH));
+
+        RevocationEndpoints endpoints = RevocationEndpoints.of(certificate);
+
+        assertThat(endpoints.isEmpty()).isTrue();
+    }
+
+    @Test
+    void anAuthorityKeyIdWithAnImpossibleLengthReadsAsNone() {
+        var certificate = TestCertificates.certificateOf(
+                TestCertificates.withRawExtension("huge-aki", "2.5.29.35", HUGE_LENGTH));
+
+        assertThat(RevocationEndpoints.authorityKeyId(certificate)).isNull();
+    }
+
+    @Test
+    void fourLengthOctetsAreRefusedEvenWhenTheyFit() {
+        // 30 84 00 00 00 00: a four-octet length of zero. Nothing in a certificate needs
+        // four; refusing them is what keeps a length near 2^31 from being read at all.
+        assertThat(Der.parse(new byte[] {0x30, (byte) 0x84, 0, 0, 0, 0})).isEmpty();
+    }
+
+    /** About 100 KB of nested SEQUENCEs, which overflowed the stack one frame per level. */
+    @Test
+    void deeplyNestedStructureIsNotWalkedToTheBottom() {
+        byte[] uri = "http://crl.example.gov/deep.crl".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] nested = tlv(0x86, uri);
+        for (int i = 0; i < 20_000; i++) {
+            nested = tlv(0x30, nested);
+        }
+        var certificate = TestCertificates.certificateOf(
+                TestCertificates.withRawExtension("deep-cdp", "2.5.29.31", nested));
+
+        RevocationEndpoints endpoints = RevocationEndpoints.of(certificate);
+
+        // The URI sits far below the depth that is walked, so it is not found - and the walk
+        // returns rather than throwing StackOverflowError.
+        assertThat(endpoints.crlUrls()).isEmpty();
+    }
+
+    @Test
+    void aUriAtTheDepthLimitIsStillFound() {
+        byte[] uri = "http://crl.example.gov/limit.crl".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] nested = tlv(0x86, uri);
+        // The outermost SEQUENCE is at depth 0, so MAX_DEPTH wrappers put the URI at the
+        // deepest level that is read; a real CRLDistributionPoints puts it at depth 4.
+        for (int i = 0; i < Der.MAX_DEPTH; i++) {
+            nested = tlv(0x30, nested);
+        }
+        var atLimit = TestCertificates.certificateOf(
+                TestCertificates.withRawExtension("limit-cdp", "2.5.29.31", nested));
+        var belowLimit = TestCertificates.certificateOf(
+                TestCertificates.withRawExtension("below-limit-cdp", "2.5.29.31", tlv(0x30, nested)));
+
+        assertThat(RevocationEndpoints.of(atLimit).crlUrls()).containsExactly("http://crl.example.gov/limit.crl");
+        assertThat(RevocationEndpoints.of(belowLimit).crlUrls()).isEmpty();
+    }
+
+    private static byte[] tlv(int tag, byte[] value) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(value.length + 6);
+        out.write(tag);
+        int length = value.length;
+        if (length < 0x80) {
+            out.write(length);
+        } else if (length < 0x100) {
+            out.write(0x81);
+            out.write(length);
+        } else if (length < 0x10000) {
+            out.write(0x82);
+            out.write(length >> 8);
+            out.write(length);
+        } else {
+            out.write(0x83);
+            out.write(length >> 16);
+            out.write(length >> 8);
+            out.write(length);
+        }
+        out.writeBytes(value);
+        return out.toByteArray();
     }
 }

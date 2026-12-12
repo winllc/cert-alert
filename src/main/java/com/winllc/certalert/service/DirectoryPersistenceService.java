@@ -523,8 +523,9 @@ public class DirectoryPersistenceService {
             try {
                 CachedCertificate certificate = certificateParser.parse(der, now);
                 parsed.putIfAbsent(certificate.getSha256Fingerprint(), certificate);
-            } catch (CertificateParseException e) {
-                // One unreadable attribute value should not cost us the rest of the entry.
+            } catch (RuntimeException e) {
+                // One unreadable attribute value should not cost us the rest of the entry, nor
+                // the rest of the sweep: whatever the parser throws stays with this value.
                 log.warn("Skipping unreadable certificate on entry '{}': {}", dn, e.getMessage());
             }
         }

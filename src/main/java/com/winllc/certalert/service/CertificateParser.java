@@ -50,6 +50,18 @@ public class CertificateParser {
      */
     public CachedCertificate parse(byte[] der, Instant cachedAt) {
         X509Certificate certificate = readCertificate(der);
+        try {
+            return describe(certificate, der, cachedAt);
+        } catch (RuntimeException e) {
+            // The JDK accepted the encoding, and something read from it after that did not
+            // make sense: an extension the JDK keeps as raw bytes, a key it cannot size. That
+            // is one unreadable certificate, not a reason to stop reading the entry.
+            throw new CertificateParseException(
+                    "Certificate could not be described (" + e.getClass().getSimpleName() + ")", e);
+        }
+    }
+
+    private CachedCertificate describe(X509Certificate certificate, byte[] der, Instant cachedAt) {
         List<String> dnsNames = dnsNames(certificate);
         String keyOid = CertificateAlgorithms.keyAlgorithmOid(certificate);
 

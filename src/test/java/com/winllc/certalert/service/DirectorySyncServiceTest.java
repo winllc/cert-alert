@@ -191,6 +191,61 @@ class DirectorySyncServiceTest {
         assertThat(server.getServerPocs()).containsExactly("ops@example.gov");
     }
 
+    /**
+     * OUT-1: a certificate anyone with write access to their own entry can publish, whose
+     * revocation extensions claim a length near 2^31 or nest 20,000 levels deep. It used to
+     * end the JVM (OutOfMemoryError under -XX:+ExitOnOutOfMemoryError) or abort the sweep
+     * (StackOverflowError). Now it is cached with no revocation endpoints, beside the
+     * entry's ordinary certificate, and the next entry is read as usual.
+     */
+    @Test
+    void aCraftedCertificateDoesNotCostTheEntryOrTheSweep() {
+        byte[] huge = {0x30, (byte) 0x84, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
+        byte[] deep = {0x30, 0x00};
+        for (int i = 0; i < 20_000; i++) {
+            deep = sequence(deep);
+        }
+        directory.addUser(
+                "crafted",
+                "Crafted Holder",
+                "crafted@example.gov",
+                TestCertificates.withRawExtension("crafted-cdp", "2.5.29.31", huge),
+                TestCertificates.withRawExtension("crafted-aki", "2.5.29.35", huge),
+                TestCertificates.withRawExtension("crafted-deep", "2.5.29.31", deep),
+                TestCertificates.expiringIn("crafted-ordinary", Duration.ofDays(300)));
+        directory.addUser(
+                "zz-after", "After Crafted", "after@example.gov", TestCertificates.expiringIn("zz-after", Duration.ofDays(300)));
+
+        syncAll();
+
+        DirectoryUser crafted = userByDn("uid=crafted," + EmbeddedDirectory.PEOPLE_DN);
+        assertThat(crafted.getCertificates())
+                .extracting(CachedCertificate::getSubjectDn)
+                .containsExactlyInAnyOrder("CN=crafted-cdp", "CN=crafted-aki", "CN=crafted-deep", "CN=crafted-ordinary");
+        assertThat(userByDn("uid=zz-after," + EmbeddedDirectory.PEOPLE_DN).getCertificateCount())
+                .isEqualTo(1);
+    }
+
+    private static byte[] sequence(byte[] content) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(content.length + 4);
+        out.write(0x30);
+        int length = content.length;
+        if (length < 0x80) {
+            out.write(length);
+        } else if (length < 0x10000) {
+            out.write(0x82);
+            out.write(length >> 8);
+            out.write(length);
+        } else {
+            out.write(0x83);
+            out.write(length >> 16);
+            out.write(length >> 8);
+            out.write(length);
+        }
+        out.writeBytes(content);
+        return out.toByteArray();
+    }
+
     @Test
     void rollsUpTheStateOfTheCertificatesTheEntryStandsOn() {
         directory.addUser(

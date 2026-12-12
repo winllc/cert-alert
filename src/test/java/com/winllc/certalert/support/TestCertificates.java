@@ -140,6 +140,35 @@ public final class TestCertificates {
     }
 
     /**
+     * A self-signed certificate carrying one non-critical extension whose value is exactly
+     * these bytes, well-formed or not. The JDK keeps an extension it cannot parse as raw
+     * bytes, which is how a crafted value reaches the application's own parsers.
+     */
+    public static byte[] withRawExtension(String commonName, String oid, byte[] extensionValue) {
+        try {
+            Instant now = Instant.now();
+            X500Name name = new X500Name("CN=" + commonName);
+            JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+                    name,
+                    BigInteger.valueOf(SERIAL.getAndIncrement()),
+                    Date.from(now.minus(Duration.ofDays(1))),
+                    Date.from(now.plus(Duration.ofDays(365))),
+                    name,
+                    KEY_PAIR.getPublic());
+            builder.addExtension(new Extension(
+                    new org.bouncycastle.asn1.ASN1ObjectIdentifier(oid),
+                    false,
+                    new org.bouncycastle.asn1.DEROctetString(extensionValue)));
+            ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA")
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .build(KEY_PAIR.getPrivate());
+            return builder.build(signer).getEncoded();
+        } catch (OperatorCreationException | IOException e) {
+            throw new IllegalStateException("Could not build test certificate", e);
+        }
+    }
+
+    /**
      * The key behind every certificate minted here, so a test can serve one over TLS as
      * well as publish it. One key for all of them is deliberate - key generation is the
      * slow part - and means any certificate from this class can be served by any server.
