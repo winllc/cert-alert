@@ -1,0 +1,101 @@
+NOTICE:  database "scale" does not exist, skipping
+rows: 201268
+### A. unfiltered total (every draw)
+Aggregate  (cost=4162.49..4162.50 rows=1 width=8) (actual rows=1 loops=1)
+  Buffers: shared hit=160
+  ->  Index Only Scan using idx_directory_user_last_synced on directory_user  (cost=0.29..3659.32 rows=201268 width=0) (actual rows=201268 loops=1)
+        Buffers: shared hit=160
+  Buffers: shared hit=203
+Execution Time: 12.133 ms
+### B. default page (order by earliest_expiry, first 25)
+Limit  (cost=0.29..4.86 rows=25 width=5227) (actual rows=25 loops=1)
+  Buffers: shared hit=9316 read=96 written=6
+  ->  Index Scan using idx_directory_user_earliest_expiry on directory_user  (cost=0.29..34898.13 rows=191299 width=5227) (actual rows=25 loops=1)
+        Buffers: shared hit=9316 read=96 written=6
+  Buffers: shared hit=332
+Execution Time: 4.893 ms
+### C. default filtered count
+Finalize Aggregate  (cost=9715.76..9715.77 rows=1 width=8) (actual rows=1 loops=1)
+  Buffers: shared hit=6283 read=1185 written=96
+        Buffers: shared hit=6283 read=1185 written=96
+        ->  Partial Aggregate  (cost=8715.54..8715.55 rows=1 width=8) (actual rows=1 loops=3)
+              Buffers: shared hit=6283 read=1185 written=96
+              ->  Parallel Seq Scan on directory_user  (cost=0.00..8516.27 rows=79708 width=8) (actual rows=63717 loops=3)
+                    Buffers: shared hit=6283 read=1185 written=96
+  Buffers: shared hit=181 read=1 written=1
+Execution Time: 21.630 ms
+### D. search page '%smi%' (8-column LIKE)
+Limit  (cost=0.29..22.87 rows=25 width=5227) (actual rows=0 loops=1)
+  Buffers: shared hit=182391 read=1359 written=1023
+  ->  Index Scan using idx_directory_user_earliest_expiry on directory_user  (cost=0.29..42948.85 rows=47562 width=5227) (actual rows=0 loops=1)
+        Buffers: shared hit=182391 read=1359 written=1023
+  Buffers: shared hit=332
+Execution Time: 490.238 ms
+### E. search filtered count
+Finalize Aggregate  (cost=12920.50..12920.51 rows=1 width=8) (actual rows=1 loops=1)
+  Buffers: shared hit=7453 read=15
+        Buffers: shared hit=7453 read=15
+        ->  Partial Aggregate  (cost=11920.28..11920.29 rows=1 width=8) (actual rows=1 loops=3)
+              Buffers: shared hit=7453 read=15
+              ->  Parallel Seq Scan on directory_user  (cost=0.00..11870.74 rows=19818 width=8) (actual rows=0 loops=3)
+                    Buffers: shared hit=7453 read=15
+  Buffers: shared hit=181 read=1
+Execution Time: 181.487 ms
+### F. deep page offset 9975
+Limit  (cost=1819.99..1824.55 rows=25 width=5227) (actual rows=25 loops=1)
+  Buffers: shared hit=19380
+  ->  Index Scan using idx_directory_user_earliest_expiry on directory_user  (cost=0.29..34898.13 rows=191299 width=5227) (actual rows=10000 loops=1)
+        Buffers: shared hit=19380
+  Buffers: shared hit=332
+Execution Time: 11.033 ms
+### creating pg_trgm GIN indexes on lower(col) for the 8 searched columns (remediation experiment)
+ERROR:  syntax error at end of input
+LINE 1: create
+              ^
+matches for 'an': 191151
+### G. search page common term '%an%'
+Limit  (cost=0.29..7.21 rows=25 width=5227) (actual rows=25 loops=1)
+Execution Time: 4.887 ms
+### H. search filtered count common term '%an%'
+Finalize Aggregate  (cost=13032.65..13032.66 rows=1 width=8) (actual rows=1 loops=1)
+              ->  Parallel Seq Scan on directory_user  (cost=0.00..11870.74 rows=64680 width=8) (actual rows=63717 loops=3)
+Execution Time: 110.106 ms
+### (first trigram attempt discarded: index build did not run because /usr/bin/time is absent)
+### creating 8 pg_trgm GIN indexes (remediation experiment)
+psql:trgm.sql:1: NOTICE:  extension "pg_trgm" already exists, skipping
+index build wall: 6.040481075 s
+trigram index total size: 50 MB
+table size: 58 MB
+### D'. search page rare term '%smi%' WITH trigram
+Limit  (cost=673.12..673.18 rows=25 width=5227) (actual rows=0 loops=1)
+  ->  Sort  (cost=673.12..673.26 rows=57 width=5227) (actual rows=0 loops=1)
+        Sort Key: earliest_expiry
+        Sort Method: quicksort  Memory: 25kB
+        ->  Bitmap Heap Scan on directory_user  (cost=444.50..671.51 rows=57 width=5227) (actual rows=0 loops=1)
+              ->  BitmapOr  (cost=444.50..444.50 rows=60 width=0) (actual rows=0 loops=1)
+                    ->  Bitmap Index Scan on trgm_display_name  (cost=0.00..16.80 rows=1 width=0) (actual rows=0 loops=1)
+                    ->  Bitmap Index Scan on trgm_uid  (cost=0.00..12.91 rows=20 width=0) (actual rows=0 loops=1)
+### E'. search count rare term WITH trigram
+Aggregate  (cost=671.65..671.66 rows=1 width=8) (actual rows=1 loops=1)
+  ->  Bitmap Heap Scan on directory_user  (cost=444.50..671.51 rows=57 width=8) (actual rows=0 loops=1)
+        ->  BitmapOr  (cost=444.50..444.50 rows=60 width=0) (actual rows=0 loops=1)
+              ->  Bitmap Index Scan on trgm_display_name  (cost=0.00..16.80 rows=1 width=0) (actual rows=0 loops=1)
+              ->  Bitmap Index Scan on trgm_uid  (cost=0.00..12.91 rows=20 width=0) (actual rows=0 loops=1)
+              ->  Bitmap Index Scan on trgm_email  (cost=0.00..12.91 rows=20 width=0) (actual rows=0 loops=1)
+              ->  Bitmap Index Scan on trgm_title  (cost=0.00..29.16 rows=1 width=0) (actual rows=0 loops=1)
+              ->  Bitmap Index Scan on trgm_employee_type  (cost=0.00..119.90 rows=1 width=0) (actual rows=0 loops=1)
+### G'. search page common term '%an%' WITH trigram
+Limit  (cost=0.29..5.90 rows=25 width=5227) (actual rows=25 loops=1)
+Execution Time: 5.515 ms
+### H'. search count common term WITH trigram
+Finalize Aggregate  (cost=13070.40..13070.41 rows=1 width=8) (actual rows=1 loops=1)
+              ->  Parallel Seq Scan on directory_user  (cost=0.00..11870.74 rows=79778 width=8) (actual rows=63717 loops=3)
+Execution Time: 78.988 ms
+term=smi    READY  Execution Time: 0.320 ms
+term=smi    count  Execution Time: 0.196 ms
+term=novak  READY  Execution Time: 9.160 ms
+term=novak  count  Execution Time: 6.993 ms
+matches 'novak': 7973
+### baseline without trigram, selective term 'novak' (7,973 matches)
+page  min-of-3 Execution Time: 6.858 ms
+count min-of-3 Execution Time: 157.817 ms

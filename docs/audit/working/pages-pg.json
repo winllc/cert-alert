@@ -1,0 +1,594 @@
+{
+  "signedInAt": "http://localhost:18080/users",
+  "pages": [
+    {
+      "path": "/users",
+      "status": 200,
+      "finalUrl": "/users",
+      "wallMs": 769,
+      "timing": {
+        "ttfb": 15,
+        "dcl": 134,
+        "load": 135,
+        "docBytes": 28224
+      },
+      "lcp": 124,
+      "metrics": {
+        "heapUsedKB": 2560,
+        "nodes": 2670,
+        "listeners": 115,
+        "documents": 2,
+        "layoutCount": 15,
+        "scriptDurationMs": 61,
+        "taskDurationMs": 272
+      },
+      "duplicateIds": [],
+      "requests": 24,
+      "api": [
+        "/api/v1/stats/users",
+        "/api/v1/changelog",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/projects",
+        "/api/v1/stats/users",
+        "/api/v1/datatables/users?hideExpired=true&_=1797078434553"
+      ],
+      "totalKB": 43,
+      "byType": {
+        "xhr": 6,
+        "stylesheet": 3,
+        "document": 1,
+        "image": 1,
+        "script": 13
+      },
+      "biggest": [
+        "/users 27KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/datatables/users?hideExpired=true&_=1797078434553 16KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/projects 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/stats/users 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/stats/users 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/changelog 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/servers",
+      "status": 200,
+      "finalUrl": "/servers",
+      "wallMs": 819,
+      "timing": {
+        "ttfb": 25,
+        "dcl": 165,
+        "load": 165,
+        "docBytes": 28563
+      },
+      "lcp": 124,
+      "metrics": {
+        "heapUsedKB": 2576,
+        "nodes": 2541,
+        "listeners": 115,
+        "documents": 2,
+        "layoutCount": 17,
+        "scriptDurationMs": 68,
+        "taskDurationMs": 304
+      },
+      "duplicateIds": [],
+      "requests": 24,
+      "api": [
+        "/api/v1/changelog",
+        "/api/v1/projects",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/stats/servers",
+        "/api/v1/datatables/servers?hideExpired=true&_=1797078436200"
+      ],
+      "totalKB": 690,
+      "byType": {
+        "stylesheet": 3,
+        "image": 1,
+        "document": 1,
+        "script": 14,
+        "xhr": 5
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/servers 28KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/datatables/servers?hideExpired=true&_=1797078436200 19KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/servers-table.js 13KB enc= cc=no-cache",
+        "/js/server-contacts.js 10KB enc= cc=no-cache",
+        "/api/v1/projects 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/certificates",
+      "status": 200,
+      "finalUrl": "/certificates",
+      "wallMs": 786,
+      "timing": {
+        "ttfb": 26,
+        "dcl": 183,
+        "load": 183,
+        "docBytes": 37784
+      },
+      "lcp": 184,
+      "metrics": {
+        "heapUsedKB": 2237,
+        "nodes": 2595,
+        "listeners": 50,
+        "documents": 3,
+        "layoutCount": 5,
+        "scriptDurationMs": 26,
+        "taskDurationMs": 251
+      },
+      "duplicateIds": [],
+      "requests": 21,
+      "api": [
+        "/api/v1/notifications/unread-count",
+        "/api/v1/changelog",
+        "/api/v1/admin/reports",
+        "/api/v1/saved-views?page=certificates",
+        "/api/v1/certificates?page=0&size=50"
+      ],
+      "totalKB": 733,
+      "byType": {
+        "stylesheet": 3,
+        "image": 1,
+        "script": 11,
+        "document": 1,
+        "xhr": 5
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/api/v1/certificates?page=0&size=50 54KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/certificates 37KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/certificates.js 22KB enc= cc=no-cache",
+        "/api/v1/changelog 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/notifications/unread-count 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/projects",
+      "status": 200,
+      "finalUrl": "/projects",
+      "wallMs": 657,
+      "timing": {
+        "ttfb": 22,
+        "dcl": 133,
+        "load": 133,
+        "docBytes": 20909
+      },
+      "lcp": 132,
+      "metrics": {
+        "heapUsedKB": 2152,
+        "nodes": 747,
+        "listeners": 34,
+        "documents": 3,
+        "layoutCount": 3,
+        "scriptDurationMs": 20,
+        "taskDurationMs": 130
+      },
+      "duplicateIds": [],
+      "requests": 18,
+      "api": [
+        "/api/v1/notifications/unread-count",
+        "/api/v1/projects"
+      ],
+      "totalKB": 645,
+      "byType": {
+        "stylesheet": 3,
+        "image": 1,
+        "document": 1,
+        "script": 11,
+        "xhr": 2
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/projects 20KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/projects.js 4KB enc= cc=no-cache",
+        "/api/v1/projects 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/notifications/unread-count 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/webjars/datatables/3.0.4/css/dataTables.bootstrap5.css 0KB enc= cc=no-cache"
+      ]
+    },
+    {
+      "path": "/metrics",
+      "status": 200,
+      "finalUrl": "/metrics",
+      "wallMs": 881,
+      "timing": {
+        "ttfb": 18,
+        "dcl": 144,
+        "load": 144,
+        "docBytes": 37090
+      },
+      "lcp": 156,
+      "metrics": {
+        "heapUsedKB": 2165,
+        "nodes": 1664,
+        "listeners": 32,
+        "documents": 3,
+        "layoutCount": 3,
+        "scriptDurationMs": 13,
+        "taskDurationMs": 132
+      },
+      "duplicateIds": [],
+      "requests": 18,
+      "api": [
+        "/api/v1/notifications/unread-count",
+        "/api/v1/metrics"
+      ],
+      "totalKB": 670,
+      "byType": {
+        "document": 1,
+        "image": 1,
+        "stylesheet": 3,
+        "script": 11,
+        "xhr": 2
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/metrics 36KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/metrics.js 11KB enc= cc=no-cache",
+        "/api/v1/metrics 3KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/notifications/unread-count 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/img/logo-white.png 0KB enc= cc=no-cache"
+      ]
+    },
+    {
+      "path": "/notifications",
+      "status": 200,
+      "finalUrl": "/notifications",
+      "wallMs": 775,
+      "timing": {
+        "ttfb": 20,
+        "dcl": 123,
+        "load": 123,
+        "docBytes": 27142
+      },
+      "lcp": 124,
+      "metrics": {
+        "heapUsedKB": 2178,
+        "nodes": 895,
+        "listeners": 41,
+        "documents": 3,
+        "layoutCount": 5,
+        "scriptDurationMs": 34,
+        "taskDurationMs": 132
+      },
+      "duplicateIds": [],
+      "requests": 19,
+      "api": [
+        "/api/v1/notifications/settings",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/notifications?page=0&size=20",
+        "/api/v1/notifications/allowed-dns"
+      ],
+      "totalKB": 647,
+      "byType": {
+        "stylesheet": 3,
+        "image": 1,
+        "script": 10,
+        "document": 1,
+        "xhr": 4
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/notifications 26KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/notifications/allowed-dns 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/notifications/settings 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/notifications?page=0&size=20 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/notifications/unread-count 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/pqc",
+      "status": 200,
+      "finalUrl": "/pqc",
+      "wallMs": 1065,
+      "timing": {
+        "ttfb": 216,
+        "dcl": 424,
+        "load": 424,
+        "docBytes": 111540
+      },
+      "lcp": 336,
+      "metrics": {
+        "heapUsedKB": 2605,
+        "nodes": 4203,
+        "listeners": 115,
+        "documents": 3,
+        "layoutCount": 17,
+        "scriptDurationMs": 46,
+        "taskDurationMs": 332
+      },
+      "duplicateIds": [],
+      "requests": 20,
+      "api": [
+        "/api/v1/changelog",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/datatables/pqc/certificates?&_=1797078444605"
+      ],
+      "totalKB": 755,
+      "byType": {
+        "stylesheet": 4,
+        "image": 1,
+        "document": 1,
+        "script": 11,
+        "xhr": 3
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/pqc 109KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/datatables/pqc/certificates?&_=1797078444605 14KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/pqc.js 11KB enc= cc=no-cache",
+        "/css/pqc.css 1KB enc= cc=no-cache",
+        "/api/v1/changelog 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/admin",
+      "status": 200,
+      "finalUrl": "/admin",
+      "wallMs": 654,
+      "timing": {
+        "ttfb": 17,
+        "dcl": 109,
+        "load": 110,
+        "docBytes": 28222
+      },
+      "lcp": 116,
+      "metrics": {
+        "heapUsedKB": 2180,
+        "nodes": 977,
+        "listeners": 38,
+        "documents": 3,
+        "layoutCount": 3,
+        "scriptDurationMs": 21,
+        "taskDurationMs": 118
+      },
+      "duplicateIds": [],
+      "requests": 21,
+      "api": [
+        "/api/v1/changelog",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/revocation",
+        "/api/v1/admin/server-attributes",
+        "/api/v1/audit/summary"
+      ],
+      "totalKB": 665,
+      "byType": {
+        "document": 1,
+        "stylesheet": 3,
+        "image": 1,
+        "script": 11,
+        "xhr": 5
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/admin 27KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/admin.js 17KB enc= cc=no-cache",
+        "/api/v1/audit/summary 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/revocation 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/changelog 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/admin/integrations",
+      "status": 200,
+      "finalUrl": "/admin/integrations",
+      "wallMs": 661,
+      "timing": {
+        "ttfb": 18,
+        "dcl": 113,
+        "load": 114,
+        "docBytes": 29297
+      },
+      "lcp": 124,
+      "metrics": {
+        "heapUsedKB": 2174,
+        "nodes": 1117,
+        "listeners": 38,
+        "documents": 3,
+        "layoutCount": 4,
+        "scriptDurationMs": 23,
+        "taskDurationMs": 136
+      },
+      "duplicateIds": [],
+      "requests": 22,
+      "api": [
+        "/api/v1/changelog",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/admin/api-tokens/scopes",
+        "/api/v1/admin/api-tokens",
+        "/api/v1/admin/webhooks/events",
+        "/api/v1/admin/webhooks"
+      ],
+      "totalKB": 663,
+      "byType": {
+        "stylesheet": 3,
+        "image": 1,
+        "document": 1,
+        "script": 11,
+        "xhr": 6
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/admin/integrations 28KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/integrations.js 14KB enc= cc=no-cache",
+        "/api/v1/admin/api-tokens/scopes 1KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/admin/webhooks/events 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/changelog 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/admin/email-templates",
+      "status": 200,
+      "finalUrl": "/admin/email-templates",
+      "wallMs": 687,
+      "timing": {
+        "ttfb": 15,
+        "dcl": 115,
+        "load": 116,
+        "docBytes": 29516
+      },
+      "lcp": 196,
+      "metrics": {
+        "heapUsedKB": 2541,
+        "nodes": 1249,
+        "listeners": 39,
+        "documents": 4,
+        "layoutCount": 7,
+        "scriptDurationMs": 19,
+        "taskDurationMs": 157
+      },
+      "duplicateIds": [],
+      "requests": 21,
+      "api": [
+        "/api/v1/changelog",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/admin/email-templates",
+        "/api/v1/admin/email-templates/expiring-user",
+        "/api/v1/admin/email-templates/expiring-user/versions"
+      ],
+      "totalKB": 702,
+      "byType": {
+        "stylesheet": 3,
+        "image": 1,
+        "script": 11,
+        "document": 1,
+        "xhr": 5
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/api/v1/admin/email-templates 29KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/admin/email-templates 29KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/email-templates.js 15KB enc= cc=no-cache",
+        "/api/v1/admin/email-templates/expiring-user 8KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/changelog 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/admin/audit",
+      "status": 200,
+      "finalUrl": "/admin/audit",
+      "wallMs": 704,
+      "timing": {
+        "ttfb": 24,
+        "dcl": 125,
+        "load": 126,
+        "docBytes": 39719
+      },
+      "lcp": 144,
+      "metrics": {
+        "heapUsedKB": 2233,
+        "nodes": 2289,
+        "listeners": 44,
+        "documents": 3,
+        "layoutCount": 5,
+        "scriptDurationMs": 37,
+        "taskDurationMs": 168
+      },
+      "duplicateIds": [],
+      "requests": 21,
+      "api": [
+        "/api/v1/changelog",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/admin/audit/tokens",
+        "/api/v1/admin/audit/delivery",
+        "/api/v1/admin/audit/events?page=0&size=25"
+      ],
+      "totalKB": 681,
+      "byType": {
+        "document": 1,
+        "stylesheet": 3,
+        "script": 11,
+        "image": 1,
+        "xhr": 5
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/admin/audit 38KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/audit-log.js 15KB enc= cc=no-cache",
+        "/api/v1/admin/audit/events?page=0&size=25 6KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/admin/audit/delivery 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/api/v1/changelog 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate"
+      ]
+    },
+    {
+      "path": "/admin/license",
+      "status": 200,
+      "finalUrl": "/admin/license",
+      "wallMs": 647,
+      "timing": {
+        "ttfb": 28,
+        "dcl": 132,
+        "load": 132,
+        "docBytes": 35443
+      },
+      "lcp": 136,
+      "metrics": {
+        "heapUsedKB": 2150,
+        "nodes": 1115,
+        "listeners": 33,
+        "documents": 3,
+        "layoutCount": 2,
+        "scriptDurationMs": 10,
+        "taskDurationMs": 113
+      },
+      "duplicateIds": [],
+      "requests": 17,
+      "api": [
+        "/api/v1/notifications/unread-count"
+      ],
+      "totalKB": 656,
+      "byType": {
+        "stylesheet": 3,
+        "document": 1,
+        "image": 1,
+        "script": 11,
+        "xhr": 1
+      },
+      "biggest": [
+        "/webjars/tabler__core/1.6.1/dist/css/tabler.min.css 621KB enc= cc=no-cache",
+        "/admin/license 34KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/js/license.js 1KB enc= cc=no-cache",
+        "/api/v1/notifications/unread-count 0KB enc= cc=no-cache, no-store, max-age=0, must-revalidate",
+        "/webjars/datatables/3.0.4/css/dataTables.bootstrap5.css 0KB enc= cc=no-cache",
+        "/css/app.css 0KB enc= cc=no-cache"
+      ]
+    }
+  ],
+  "lifecycle": {
+    "start": {
+      "heapUsedKB": 2606,
+      "nodes": 2673,
+      "listeners": 115,
+      "documents": 3,
+      "layoutCount": 15,
+      "scriptDurationMs": 73,
+      "taskDurationMs": 280
+    },
+    "requestsForTypingSixChars": 1,
+    "after30Pages": {
+      "heapUsedKB": 3731,
+      "nodes": 2678,
+      "listeners": 141,
+      "documents": 3,
+      "layoutCount": 32,
+      "scriptDurationMs": 96,
+      "taskDurationMs": 436
+    },
+    "requestsFor30Pages": 0,
+    "after10RoundTrips": {
+      "heapUsedKB": 2628,
+      "nodes": 2677,
+      "listeners": 115,
+      "documents": 4,
+      "layoutCount": 15,
+      "scriptDurationMs": 40,
+      "taskDurationMs": 183
+    }
+  },
+  "log": {
+    "console": [],
+    "pageErrors": [],
+    "failed": []
+  }
+}

@@ -1,0 +1,136 @@
+{
+ "loginCold": {
+  "navKB": 16,
+  "resourcesKB": 692,
+  "resources": 5,
+  "decodedKB": 691,
+  "revalidated": 0
+ },
+ "firstPageAfterLogin": {
+  "navKB": 28,
+  "resourcesKB": 765,
+  "resources": 22,
+  "decodedKB": 758,
+  "revalidated": 7
+ },
+ "warmServers": {
+  "navKB": 28,
+  "resourcesKB": 49,
+  "resources": 23,
+  "decodedKB": 42,
+  "revalidated": 20
+ },
+ "warmCertificates": {
+  "navKB": 37,
+  "resourcesKB": 82,
+  "resources": 20,
+  "decodedKB": 76,
+  "revalidated": 18
+ },
+ "redraw/users": {
+  "tables": 1,
+  "apiRequestsFor40Draws": 40,
+  "series": [
+   {
+    "heapKB": 2641,
+    "nodes": 2673,
+    "listeners": 115
+   },
+   {
+    "heapKB": 2931,
+    "nodes": 2673,
+    "listeners": 115
+   },
+   {
+    "heapKB": 3023,
+    "nodes": 2673,
+    "listeners": 115
+   },
+   {
+    "heapKB": 3046,
+    "nodes": 2673,
+    "listeners": 115
+   },
+   {
+    "heapKB": 3067,
+    "nodes": 2673,
+    "listeners": 115
+   }
+  ]
+ },
+ "redraw/servers": {
+  "tables": 1,
+  "apiRequestsFor40Draws": 40,
+  "series": [
+   {
+    "heapKB": 2593,
+    "nodes": 2544,
+    "listeners": 115
+   },
+   {
+    "heapKB": 2893,
+    "nodes": 2544,
+    "listeners": 115
+   },
+   {
+    "heapKB": 2989,
+    "nodes": 2544,
+    "listeners": 115
+   },
+   {
+    "heapKB": 3037,
+    "nodes": 3344,
+    "listeners": 148
+   },
+   {
+    "heapKB": 3036,
+    "nodes": 2544,
+    "listeners": 115
+   }
+  ]
+ },
+ "redraw/pqc": {
+  "tables": 1,
+  "apiRequestsFor40Draws": 40,
+  "series": [
+   {
+    "heapKB": 2557,
+    "nodes": 4203,
+    "listeners": 115
+   },
+   {
+    "heapKB": 2857,
+    "nodes": 4203,
+    "listeners": 115
+   },
+   {
+    "heapKB": 2940,
+    "nodes": 4203,
+    "listeners": 115
+   },
+   {
+    "heapKB": 2959,
+    "nodes": 4203,
+    "listeners": 115
+   },
+   {
+    "heapKB": 2971,
+    "nodes": 4203,
+    "listeners": 115
+   }
+  ]
+ },
+ "rowToggle": {
+  "opened": 20,
+  "before": {
+   "heapKB": 2564,
+   "nodes": 2673,
+   "listeners": 115
+  },
+  "after": {
+   "heapKB": 4127,
+   "nodes": 2802,
+   "listeners": 145
+  }
+ }
+}

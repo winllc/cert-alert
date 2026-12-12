@@ -1,0 +1,46 @@
+package com.winllc.certalert.harness;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+
+/**
+ * AUDIT HARNESS - reproduction aid, not part of the build. Copy to src/test/java/com/winllc/certalert/harness/
+ * in a throwaway worktree (never commit it there). It runs the application on a fixed port
+ * in the test+demo profiles (test license, generated directory) until a stop file appears, so
+ * Playwright and a load generator can drive it from outside.
+ */
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT,
+        properties = {
+            "server.port=18080",
+            "server.ssl.enabled=false",
+            "cert-alert.demo.people=${harness.people:3000}",
+            "cert-alert.demo.servers=${harness.servers:1000}",
+            "cert-alert.ldap.page-size=500",
+            "cert-alert.ldap.batch-size=200",
+            "spring.jpa.properties.hibernate.generate_statistics=true",
+            "logging.level.org.hibernate.engine.internal.StatisticalLoggingSessionEventListener=INFO",
+            "logging.file.name=${harness.log:build/harness.log}",
+            "management.server.port=18081",
+            "management.endpoints.web.exposure.include=health,metrics,prometheus"
+        })
+@ActiveProfiles({"test", "demo"})
+class RuntimeHarnessTest {
+
+    @Test
+    void serveUntilStopped() throws Exception {
+        Path stop = Path.of(System.getProperty("harness.stop", "build/harness/STOP"));
+        Files.createDirectories(Path.of("build/harness"));
+        Files.writeString(Path.of(System.getProperty("harness.ready", "build/harness/READY")),
+                Instant.now().toString());
+        Instant deadline = Instant.now().plus(Duration.ofMinutes(Long.getLong("harness.minutes", 60)));
+        while (!Files.exists(stop) && Instant.now().isBefore(deadline)) {
+            Thread.sleep(1000);
+        }
+    }
+}

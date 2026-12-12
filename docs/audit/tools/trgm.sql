@@ -1,0 +1,10 @@
+create extension if not exists pg_trgm;
+create index trgm_display_name on directory_user using gin (lower(display_name) gin_trgm_ops);
+create index trgm_uid on directory_user using gin (lower(uid) gin_trgm_ops);
+create index trgm_email on directory_user using gin (lower(email) gin_trgm_ops);
+create index trgm_title on directory_user using gin (lower(title) gin_trgm_ops);
+create index trgm_employee_type on directory_user using gin (lower(employee_type) gin_trgm_ops);
+create index trgm_duty_org on directory_user using gin (lower(duty_organization) gin_trgm_ops);
+create index trgm_country on directory_user using gin (lower(country_of_affiliation) gin_trgm_ops);
+create index trgm_dn on directory_user using gin (lower(dn) gin_trgm_ops);
+analyze directory_user;
