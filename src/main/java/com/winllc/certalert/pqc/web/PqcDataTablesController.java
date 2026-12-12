@@ -96,6 +96,8 @@ public class PqcDataTablesController {
     }
 
     @PostMapping("/api/v1/datatables/pqc/certificates")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, timeoutString = "${cert-alert.api.table-query-timeout-seconds:30}")
     public DataTablesOutput<Row> certificates(@Valid @RequestBody DataTablesInput input, CertificateFilter filter) {
         com.winllc.certalert.web.DataTablesRequests.bounded(input, apiProperties.getMaxPageSize(), COLUMNS);
         return com.winllc.certalert.web.DataTablesRequests.checked(

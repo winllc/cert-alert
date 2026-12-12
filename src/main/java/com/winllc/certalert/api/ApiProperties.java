@@ -46,6 +46,21 @@ public class ApiProperties {
     /** The largest page a list endpoint returns. */
     private int maxPageSize = 500;
 
+    /**
+     * The longest one draw of a search table may run in the database, in seconds. Read by the
+     * tables' {@code @Transactional(timeoutString = ...)}; held here so it is documented and
+     * bound with the rest.
+     */
+    private int tableQueryTimeoutSeconds = 30;
+
+    public int getTableQueryTimeoutSeconds() {
+        return tableQueryTimeoutSeconds;
+    }
+
+    public void setTableQueryTimeoutSeconds(int tableQueryTimeoutSeconds) {
+        this.tableQueryTimeoutSeconds = tableQueryTimeoutSeconds;
+    }
+
     public boolean isTokensEnabled() {
         return tokensEnabled;
     }

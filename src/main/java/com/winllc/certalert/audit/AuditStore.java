@@ -87,7 +87,9 @@ public class AuditStore {
     /** Newest first. */
     @Transactional(readOnly = true)
     public Page<AuditEvent> search(AuditQuery query, int page, int size) {
-        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 200), Sort.by(Sort.Direction.DESC, "seq"));
+        int bounded = Math.clamp(size, 1, 200);
+        Pageable pageable = PageRequest.of(
+                com.winllc.certalert.web.PageLimits.readable(page, bounded), bounded, Sort.by(Sort.Direction.DESC, "seq"));
         return repository.findAll(query.toSpecification(), pageable);
     }
 

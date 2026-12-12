@@ -83,15 +83,19 @@ final class CertificateSpecifications {
             }
             if (filter.expiresWithinDays() != null && filter.expiresWithinDays() > 0) {
                 parts.add(builder.between(
-                        root.get("notAfter"), now, now.plus(filter.expiresWithinDays(), ChronoUnit.DAYS)));
+                        root.get("notAfter"),
+                        now,
+                        now.plus(FilterBounds.days(filter.expiresWithinDays()), ChronoUnit.DAYS)));
             }
             if (filter.expiresFrom() != null) {
                 parts.add(builder.greaterThanOrEqualTo(
-                        root.get("notAfter"), filter.expiresFrom().atStartOfDay(ZoneOffset.UTC).toInstant()));
+                        root.get("notAfter"),
+                        FilterBounds.date(filter.expiresFrom()).atStartOfDay(ZoneOffset.UTC).toInstant()));
             }
             if (filter.expiresTo() != null) {
                 parts.add(builder.lessThan(
-                        root.get("notAfter"), filter.expiresTo().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()));
+                        root.get("notAfter"),
+                        FilterBounds.date(filter.expiresTo()).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()));
             }
             String issuer = contains(filter.issuer());
             if (issuer != null) {
@@ -136,7 +140,7 @@ final class CertificateSpecifications {
                 parts.add(builder.lower(root.get("pqcKey")).in(pqcKeys));
             }
             if (risksShown && filter.pqcDueBy() != null) {
-                parts.add(builder.lessThanOrEqualTo(root.get("pqcMigrateBy"), filter.pqcDueBy()));
+                parts.add(builder.lessThanOrEqualTo(root.get("pqcMigrateBy"), FilterBounds.date(filter.pqcDueBy())));
             }
             if (filter.serverId() != null) {
                 parts.add(builder.equal(root.get("server").get("id"), filter.serverId()));

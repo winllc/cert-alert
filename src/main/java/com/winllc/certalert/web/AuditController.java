@@ -117,6 +117,8 @@ public class AuditController {
      * useful thing to print there - so its narrowing is an ordinary filter.
      */
     @PostMapping("/datatables/audit")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, timeoutString = "${cert-alert.api.table-query-timeout-seconds:30}")
     public DataTablesOutput<AuditEventRow> table(
             @Valid @RequestBody DataTablesInput input,
             @RequestParam(required = false) OwnerType subjectType,

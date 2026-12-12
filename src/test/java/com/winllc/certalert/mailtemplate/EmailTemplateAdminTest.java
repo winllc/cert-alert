@@ -305,7 +305,9 @@ class EmailTemplateAdminTest {
     void withNoMailServerThereIsNoTestToSend() throws Exception {
         mockMvc.perform(post(USER_TEMPLATE + "/test").with(ADMIN).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                // WEB-1: the reason is the point of the refusal, and used to be dropped.
+                .andExpect(jsonPath("$.detail").value(containsString("No mail server is configured")));
         assertThat(audited("email-template.test-sent")).isZero();
     }
 

@@ -71,6 +71,8 @@ public class DirectoryDataTablesController {
     }
 
     @PostMapping("/users")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, timeoutString = "${cert-alert.api.table-query-timeout-seconds:30}")
     public DataTablesOutput<DirectoryUserRow> users(
             @Valid @RequestBody DataTablesInput input,
             @RequestParam(required = false) List<CertificateStatus> certificateStatus,
@@ -97,6 +99,8 @@ public class DirectoryDataTablesController {
     }
 
     @PostMapping("/servers")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, timeoutString = "${cert-alert.api.table-query-timeout-seconds:30}")
     public DataTablesOutput<DirectoryServerRow> servers(
             @Valid @RequestBody DataTablesInput input,
             @RequestParam(required = false) List<CertificateStatus> certificateStatus,
@@ -201,9 +205,11 @@ public class DirectoryDataTablesController {
     }
 
     private <T extends DirectoryEntry> Specification<T> latestExpiryFilter(LocalDate from, LocalDate to) {
+        LocalDate first = com.winllc.certalert.inventory.FilterBounds.date(from);
+        LocalDate last = com.winllc.certalert.inventory.FilterBounds.date(to);
         return DirectorySpecifications.latestExpiryBetween(
-                from == null ? null : from.atStartOfDay(ZoneOffset.UTC).toInstant(),
-                to == null ? null : to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
+                first == null ? null : first.atStartOfDay(ZoneOffset.UTC).toInstant(),
+                last == null ? null : last.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
     }
 
     private <T extends DirectoryEntry> Specification<T> certificateFilter(
@@ -224,7 +230,8 @@ public class DirectoryDataTablesController {
             parts.add(DirectorySpecifications.withoutExpired());
         }
         if (expiringWithinDays != null && expiringWithinDays > 0) {
-            parts.add(DirectorySpecifications.expiringWithinDays(expiringWithinDays, Instant.now(clock)));
+            parts.add(DirectorySpecifications.expiringWithinDays(
+                    com.winllc.certalert.inventory.FilterBounds.days(expiringWithinDays), Instant.now(clock)));
         }
         if (hasCertificates != null) {
             parts.add(DirectorySpecifications.hasCertificates(hasCertificates));

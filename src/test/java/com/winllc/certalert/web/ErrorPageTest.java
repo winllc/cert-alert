@@ -122,4 +122,33 @@ class ErrorPageTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
                 .andExpect(view().name("error"));
     }
+    /**
+     * WEB-1: a body that will not parse, or a parameter of the wrong type, is the caller's
+     * mistake - 400, as the API documents - not a 500 logged at ERROR with a stack trace.
+     */
+    @Test
+    void anUnreadableRequestIsABadRequest() throws Exception {
+        mockMvc.perform(get("/api/v1/users/abc/audit").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Invalid request"));
+        mockMvc.perform(get("/api/v1/certificates").param("page", "x").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/datatables/users")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{"))
+                .andExpect(status().isBadRequest());
+    }
+
+    /** WEB-10: a page whose first row does not fit an offset failed in the data layer as a 500. */
+    @Test
+    void aPagePastAnyOffsetIsABadRequest() throws Exception {
+        mockMvc.perform(get("/api/v1/certificates")
+                        .param("page", "2147483647")
+                        .param("size", "500")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/servers").param("page", "2147483647").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest());
+    }
 }

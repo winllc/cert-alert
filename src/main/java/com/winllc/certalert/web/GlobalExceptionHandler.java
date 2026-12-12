@@ -139,6 +139,23 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(problem);
     }
 
+    /**
+     * A body that would not parse, or a parameter or path segment of the wrong type: a
+     * mistake in the request, answered 400 as the API documents. Neither exception carries
+     * its own status - they are not {@link ErrorResponse}s - so without this they reached the
+     * catch-all, were logged at ERROR with a stack trace and answered 500 (WEB-1). The
+     * parser's own message names classes and offsets, so it is logged, not repeated.
+     */
+    @ExceptionHandler({
+        org.springframework.http.converter.HttpMessageNotReadableException.class,
+        org.springframework.beans.TypeMismatchException.class
+    })
+    public Object handleUnreadable(Exception e, HttpServletRequest request) {
+        log.debug("Unreadable request to {}: {}", request.getRequestURI(), e.toString());
+        return respond(request, HttpStatus.BAD_REQUEST, "Invalid request",
+                "The request could not be read: check its body and its parameters");
+    }
+
     /** A rejected request body, answered with the fields that were wrong. */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public Object handleValidation(MethodArgumentNotValidException e, HttpServletRequest request) {
@@ -184,7 +201,13 @@ public class GlobalExceptionHandler {
             HttpStatus status = HttpStatus.valueOf(framework.getStatusCode().value());
             log.debug("{} while serving {}: {}", status, request.getRequestURI(), e.getMessage());
             String title = framework.getBody().getTitle();
-            return respond(request, status, title != null ? title : status.getReasonPhrase(), null);
+            // A reason the application gave - "a rehearsal is already running" - is the
+            // point of the refusal, and was written to be read. Spring's own descriptions are
+            // not passed on.
+            String detail = e instanceof org.springframework.web.server.ResponseStatusException refused
+                    ? refused.getReason()
+                    : null;
+            return respond(request, status, title != null ? title : status.getReasonPhrase(), detail);
         }
 
         log.error("Unhandled exception while serving {}", request.getRequestURI(), e);
