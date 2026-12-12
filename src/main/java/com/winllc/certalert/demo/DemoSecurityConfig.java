@@ -95,6 +95,11 @@ public class DemoSecurityConfig {
      * the inventory export, because it is audited - the audit record of the export is all it
      * writes, as it is anywhere else.
      */
+    /** What only an administrator may read, and nobody may write. */
+    private static final String[] ADMIN_READS = {
+        "/admin", "/api/v1/audit/summary", "/actuator/**", "/api/v1/jobs", "/api/v1/jobs/**"
+    };
+
     private static final String[] READ_ONLY_POSTS = {
         "/api/v1/datatables/users", "/api/v1/datatables/servers", "/api/v1/datatables/audit",
         com.winllc.certalert.export.CertificateExportController.PATH,
@@ -154,7 +159,14 @@ public class DemoSecurityConfig {
                         // roles differ once every write is refused anyway.
                         .requestMatchers(ManagementEndpoints.prometheusScrape(environment))
                         .permitAll()
-                        .requestMatchers("/admin", "/api/v1/audit/summary", "/actuator/**", "/api/v1/jobs", "/api/v1/jobs/**")
+                        // Reads only (PQX-2): with no method this let the published
+                        // administrator POST to /actuator/loggers and change log levels.
+                        // Anything else on these paths falls to the last rule and is refused.
+                        .requestMatchers(HttpMethod.GET, ADMIN_READS)
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.HEAD, ADMIN_READS)
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.OPTIONS, ADMIN_READS)
                         .hasRole("ADMIN")
                         // The audit log page and its reads, and verifying the trail - which
                         // writes nothing but its own audit record.

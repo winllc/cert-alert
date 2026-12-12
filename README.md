@@ -1600,15 +1600,30 @@ Content-Type: application/problem+json
 ```
 
 By method rather than by a list of paths, so an endpoint added next month is refused
-without anybody remembering to add it. Three things are exempt, and none of them changes
-anything: the search tables' `/api/v1/datatables/**` endpoints, which are `POST`s only
-because that is how DataTables sends its paging and filters; the certificate export, a
-`POST` only because it is audited (its `inventory.exported` record is all it writes); and
-**Dry run**, which builds every message
-the round-up would send, reports what would have gone out, and saves none of it. The real
-round-up beside it stays refused, so whether that endpoint is allowed depends on
-`dryRun=true` being on the request rather than on its path. The rehearsal is an
-administrator's, as it is anywhere else — who would be written to is their business.
+without anybody remembering to add it. A few `POST`s are exempt, and none of them changes
+anything the demo shows:
+
+- the search tables' `/api/v1/datatables/**` endpoints (the post-quantum drill-down's
+  included), which are `POST`s only because that is how DataTables sends its paging and
+  filters;
+- the certificate export and the post-quantum inventory, entity and report exports, `POST`s
+  only because they are audited (an export record is all they write);
+- the email-template preview, for administrators and auditors: it renders a draft and keeps
+  nothing; saving, reverting, resetting and sending stay refused;
+- verifying the audit trail, for administrators, which writes nothing but its own audit
+  record;
+- installing a licence, for administrators, and only while the demo has none in full
+  effect - once licensed, the licence screen is as read-only as the rest;
+- **Dry run**, which builds every message the round-up would send, reports what would have
+  gone out, and saves none of it. The real round-up beside it stays refused, so whether that
+  endpoint is allowed depends on `dryRun=true` being on the request rather than on its path.
+  The rehearsal is an administrator's, as it is anywhere else — who would be written to is
+  their business.
+
+The administrator's own pages, the jobs and `/actuator/**` are theirs to read and nobody's
+to write: changing a log level through `/actuator/loggers` is refused like any other write.
+The demo's directory answers this application only - it listens on the loopback address -
+and refuses every LDAP write.
 
 Because every write is refused anyway, what signing in decides is what you may **read** —
 a much shorter list, and the only place the roles differ. Refused a page rather than a

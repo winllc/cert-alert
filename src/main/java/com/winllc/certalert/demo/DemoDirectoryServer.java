@@ -5,6 +5,8 @@ import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.listener.InMemoryListenerConfig;
 import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.LDAPException;
+import com.unboundid.ldap.sdk.OperationType;
+import java.net.InetAddress;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
@@ -55,7 +57,16 @@ public class DemoDirectoryServer implements DisposableBean {
             // defined by the specification this application reads, not by a schema file
             // shipped with an LDAP server - so entries are accepted as written.
             config.setSchema(null);
-            config.setListenerConfigs(InMemoryListenerConfig.createLDAPConfig("demo", port));
+            // Answering this application only, and only reading (PQX-1). It listened on every
+            // interface and took writes from anybody: whoever reached the port could add
+            // themselves to the administrators' group of a demo that promises nothing
+            // changes. The entries below are added in-process, which the limit does not
+            // touch; over the network a write is refused as unwilling to perform.
+            config.setListenerConfigs(InMemoryListenerConfig.createLDAPConfig(
+                    "demo", InetAddress.getLoopbackAddress(), port, null));
+            config.setAllowedOperationTypes(
+                    OperationType.BIND, OperationType.SEARCH, OperationType.COMPARE,
+                    OperationType.ABANDON, OperationType.UNBIND, OperationType.EXTENDED);
             this.server = new InMemoryDirectoryServer(config);
             this.server.startListening();
 
@@ -76,6 +87,11 @@ public class DemoDirectoryServer implements DisposableBean {
                             + "spring.ldap.urls chooses the address.",
                     e);
         }
+    }
+
+    /** The address it listens on, for a test. */
+    java.net.InetAddress listenAddress() {
+        return server.getListenAddress();
     }
 
     /**
