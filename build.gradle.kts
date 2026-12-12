@@ -91,8 +91,16 @@ dependencies {
     implementation("net.javacrumbs.shedlock:shedlock-spring:7.10.1")
     implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:7.10.1")
 
-    // Maps DataTables' paging/ordering/search request straight onto a JPA query.
-    implementation("com.github.darrachequesne:spring-data-jpa-datatables:8.0.0")
+    // Maps DataTables' paging/ordering/search request straight onto a JPA query. Without
+    // QueryDSL's annotation processor and its JPA module: the library declares them for its
+    // optional QueryDSL repositories, which nothing here uses, and the processor brought
+    // QueryDSL's code generator and a Java compiler (ecj) into the runtime (GEN-1). Its
+    // search code does use querydsl-core's types, so that stays.
+    implementation("com.github.darrachequesne:spring-data-jpa-datatables:8.0.0") {
+        exclude(group = "com.querydsl", module = "querydsl-apt")
+        exclude(group = "com.querydsl", module = "querydsl-jpa")
+    }
+    runtimeOnly("com.querydsl:querydsl-core:5.1.0")
 
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
