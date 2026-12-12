@@ -51,6 +51,11 @@ public class ServerAttributeService {
 
     private static final int MAX_VALUE_LENGTH = 1000;
 
+    /** The widths of the definition's columns (V10): a label and an attribute name, a description, an option. */
+    private static final int MAX_LABEL = 120;
+    private static final int MAX_DESCRIPTION = 500;
+    private static final int MAX_OPTION = 200;
+
     /** What a directory holds for a boolean: RFC 4517 says these, in upper case. */
     private static final String TRUE = "TRUE";
 
@@ -108,6 +113,7 @@ public class ServerAttributeService {
 
         String attribute = requireAttribute(ldapAttribute);
         String label = name == null || name.isBlank() ? attribute : name.trim();
+        requireShape(type, label, description);
         requireUnused(attribute, label, null);
 
         List<String> cleaned = cleanOptions(type, options);
@@ -146,6 +152,7 @@ public class ServerAttributeService {
         ServerAttributeDefinition definition = get(id);
         String attribute = requireAttribute(ldapAttribute);
         String label = name == null || name.isBlank() ? attribute : name.trim();
+        requireShape(type, label, description);
         requireUnused(attribute, label, id);
         AuditRecord changed = AuditRecord.of(AuditRecord.Category.CONFIGURATION, "server-attribute.changed");
         Snapshot before = Snapshot.of(definition);
@@ -365,6 +372,9 @@ public class ServerAttributeService {
         if (cleaned.isEmpty()) {
             throw new IllegalArgumentException("A drop-down needs at least one value to choose from");
         }
+        if (cleaned.stream().anyMatch(option -> option.length() > MAX_OPTION)) {
+            throw new IllegalArgumentException("Keep each value to choose from to " + MAX_OPTION + " characters");
+        }
         return cleaned;
     }
 
@@ -420,10 +430,30 @@ public class ServerAttributeService {
      * letter, and not one of {@link #RESERVED}. What the directory will actually accept is the
      * directory's to say.
      */
+    /**
+     * What the columns hold, said as a refusal (WEB-8): a kind left out, or a label or
+     * description longer than its column, used to fail as a 500 - a null kind at the first
+     * use of it, or the database refusing the row.
+     */
+    private static void requireShape(ServerAttributeType type, String label, String description) {
+        if (type == null) {
+            throw new IllegalArgumentException("Say what kind of attribute it is: TEXT, CHOICE or BOOLEAN");
+        }
+        if (label.length() > MAX_LABEL) {
+            throw new IllegalArgumentException("Give it a name of up to " + MAX_LABEL + " characters");
+        }
+        if (description != null && description.trim().length() > MAX_DESCRIPTION) {
+            throw new IllegalArgumentException("Keep the description to " + MAX_DESCRIPTION + " characters");
+        }
+    }
+
     private String requireAttribute(String ldapAttribute) {
         String trimmed = ldapAttribute == null ? "" : ldapAttribute.trim();
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("Name the directory attribute this manages");
+        }
+        if (trimmed.length() > MAX_LABEL) {
+            throw new IllegalArgumentException("A directory attribute name is up to " + MAX_LABEL + " characters");
         }
         if (!trimmed.matches("^[a-zA-Z][a-zA-Z0-9-]*$")) {
             throw new IllegalArgumentException(

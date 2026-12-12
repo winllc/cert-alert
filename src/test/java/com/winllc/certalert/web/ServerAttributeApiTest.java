@@ -286,6 +286,29 @@ class ServerAttributeApiTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"attribute-form\"")));
     }
 
+    /** WEB-8: input the columns cannot hold is refused as a 400 saying why, not a 500. */
+    @Test
+    void aDefinitionTheColumnsCannotHoldIsRefused() throws Exception {
+        String longName = "n".repeat(121);
+        String longDescription = "d".repeat(501);
+        String longOption = "o".repeat(201);
+        for (String body : List.of(
+                "{\"ldapAttribute\":\"ATOStatus\",\"multiValued\":true}",
+                "{\"ldapAttribute\":\"ATOStatus\",\"multiValued\":false}",
+                "{\"ldapAttribute\":\"ATOStatus\",\"type\":\"TEXT\",\"name\":\"" + longName + "\"}",
+                "{\"ldapAttribute\":\"ATOStatus\",\"type\":\"TEXT\",\"description\":\"" + longDescription + "\"}",
+                "{\"ldapAttribute\":\"ATOStatus\",\"type\":\"CHOICE\",\"options\":[\"" + longOption + "\"]}")) {
+            mockMvc.perform(post(ADMIN).with(admin()).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        define("ATOStatus", "ATO status", "TEXT", false, "null");
+        Long id = definitions.findByLdapAttributeIgnoreCase("ATOStatus").orElseThrow().getId();
+        mockMvc.perform(put(ADMIN + "/" + id).with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"ldapAttribute\":\"ATOStatus\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
     /**
      * The refusal has to name what is already there. This one used to come back titled
      * "Already a point of contact", because one exception served four unrelated kinds of
