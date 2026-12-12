@@ -492,7 +492,10 @@ public class NotificationService {
         Scan lapsed = digestSettings.isIncludeExpired()
                 ? readLapsed(lookBackFloor, now, limit, pageSize)
                 : Scan.NONE;
-        warnIfCutShort(upcoming, lapsed, limit, leadDays, digestSettings.getExpiredLookBack());
+        // A rehearsal - asked for on the page, or every run of a deployment set to email.dry-run
+        // - is not a run of the round-up, and the counter is there to be alerted on.
+        warnIfCutShort(upcoming, lapsed, limit, leadDays, digestSettings.getExpiredLookBack(),
+                dryRun || properties.getEmail().isDryRun());
         boolean complete = !upcoming.truncated() && !lapsed.truncated();
         int replacedInQuery = (int) Math.min(Integer.MAX_VALUE,
                 certificates.countReplacedExpiringBetween(now, horizon, CertificateStatus.EXPIRED));
@@ -808,25 +811,32 @@ public class NotificationService {
     /**
      * Says which read stopped at its limit, if either did, and what was left out by it - the
      * certificates furthest from expiring, or the longest expired.
+     *
+     * @param rehearsing a dry run says so in the log just the same - finding the limit is what
+     *     a rehearsal is for - but is not counted in {@code ens_certalert_digest_truncated_total},
+     *     which says how real runs went: a button pressed on the page would otherwise set off
+     *     an alert about mail nobody was going to send
      */
-    private void warnIfCutShort(Scan upcoming, Scan lapsed, int limit, int leadDays, Duration lookBack) {
+    private void warnIfCutShort(
+            Scan upcoming, Scan lapsed, int limit, int leadDays, Duration lookBack, boolean rehearsing) {
         EnsMetrics counting = metrics.getIfAvailable();
-        if (counting != null && (upcoming.truncated() || lapsed.truncated())) {
+        if (!rehearsing && counting != null && (upcoming.truncated() || lapsed.truncated())) {
             counting.digestTruncated();
         }
+        String which = rehearsing ? " (dry run)" : "";
         if (upcoming.truncated()) {
-            log.warn("Expiry digest: more than {} certificate(s) expire in the next {} day(s); this round-up "
+            log.warn("Expiry digest{}: more than {} certificate(s) expire in the next {} day(s); this round-up "
                             + "reports the {} soonest and the rest wait for a later run. Raise "
                             + "cert-alert.notifications.digest.scan-limit to report them all",
-                    limit, leadDays, limit);
+                    which, limit, leadDays, limit);
         }
         if (lapsed.truncated()) {
-            log.warn("Expiry digest: more than {} expired certificate(s) are still published by entries holding "
+            log.warn("Expiry digest{}: more than {} expired certificate(s) are still published by entries holding "
                             + "nothing current (looking back {}); this round-up reports the {} most recently expired "
                             + "and leaves out older ones. Raise cert-alert.notifications.digest.scan-limit to report "
                             + "them all, shorten cert-alert.notifications.digest.expired-look-back, or clear what "
                             + "has been finished with out of the directory",
-                    limit, lookBack == null || lookBack.isZero() || lookBack.isNegative()
+                    which, limit, lookBack == null || lookBack.isZero() || lookBack.isNegative()
                             ? "without limit" : lookBack.toDays() + " day(s)", limit);
         }
     }

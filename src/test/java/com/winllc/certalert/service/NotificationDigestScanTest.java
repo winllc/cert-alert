@@ -2,6 +2,7 @@ package com.winllc.certalert.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.winllc.certalert.config.NotificationProperties;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.CertificateStatus;
 import com.winllc.certalert.domain.DirectoryUser;
@@ -46,6 +47,9 @@ class NotificationDigestScanTest {
 
     @Autowired
     private io.micrometer.core.instrument.MeterRegistry meters;
+
+    @Autowired
+    private NotificationProperties properties;
 
     @Autowired
     private NotificationRepository notifications;
@@ -117,6 +121,38 @@ class NotificationDigestScanTest {
         assertThat(addressedTo("expiring0@example.gov")).hasSize(1);
         assertThat(addressedTo("expiring" + LIMIT + "@example.gov")).isEmpty();
         assertThat(output.getOut()).contains("certificate(s) expire in the next");
+    }
+
+    /**
+     * A rehearsal that reaches the limit says so, as a real run does, but is not counted: the
+     * counter is there to be alerted on, and neither the button on the page nor a deployment
+     * that only rehearses has sent, or failed to send, anything.
+     */
+    @Test
+    void onlyARealRunThatReachesTheLimitIsCounted(CapturedOutput output) {
+        for (int i = 0; i < LIMIT + 1; i++) {
+            DirectoryUser expiring = user("expiring" + i, "expiring" + i + "@example.gov");
+            expiring.addCertificate(certificate(
+                    "CN=expiring" + i, now.minus(Duration.ofDays(350)), now.plus(Duration.ofDays(2 + i)),
+                    CertificateStatus.EXPIRING_SOON));
+            save(expiring);
+        }
+        double truncatedBefore = truncated();
+
+        notificationService.digest(true);
+        assertThat(truncated()).isEqualTo(truncatedBefore);
+        assertThat(output.getOut()).contains("Expiry digest (dry run): more than " + LIMIT + " certificate(s)");
+
+        properties.getEmail().setDryRun(true);
+        try {
+            notificationService.digest();
+        } finally {
+            properties.getEmail().setDryRun(false);
+        }
+        assertThat(truncated()).isEqualTo(truncatedBefore);
+
+        notificationService.digest();
+        assertThat(truncated()).isEqualTo(truncatedBefore + 1);
     }
 
     /**

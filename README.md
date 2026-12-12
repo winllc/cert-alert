@@ -921,7 +921,7 @@ The ENS platform baseline:
 | `ens_auth_attempts_total{method,outcome}` | counter | Sign-ins and refusals: `x509` (once per session; without a session, once a minute per person and address) or `ldap`, `success` or `failure` |
 | `ens_certalert_certificates{status}` | gauge | Cached certificates by state: `none`, `valid`, `expiring_soon`, `expired` |
 | `ens_certalert_job_last_success_seconds{job}` | gauge | When each job last finished without failing (Unix time), since startup |
-| `ens_certalert_digest_truncated_total` | counter | Round-ups that stopped at `cert-alert.notifications.digest.scan-limit` (either read) |
+| `ens_certalert_digest_truncated_total` | counter | Round-ups that stopped at `cert-alert.notifications.digest.scan-limit` (either read); dry runs are not counted |
 | `ens_certalert_revocation_unknown` | gauge | Cached certificates whose authority gave no revocation answer |
 | `ens_certalert_mail_outbox{state}` | gauge | Email `pending` in the outbox, and `failed` (given up on) |
 
@@ -2655,7 +2655,8 @@ directory goes on publishing, they cannot push next week's out of the round-up.
   or the most recently expired. A run that reaches the limit logs a warning naming which of
   the two it was. It counts the run in `ens_certalert_digest_truncated_total`, so you can
   alert on it, and leaves earlier round-ups in place rather than clearing ones it may simply
-  not have reached.
+  not have reached. A dry run logs the same warning, marked `(dry run)`, but is not counted:
+  the counter says how real runs went.
 
 Email is off until `cert-alert.notifications.email.enabled` is set and `spring.mail.*` is
 configured. The notifications are written and shown on the page either way.
