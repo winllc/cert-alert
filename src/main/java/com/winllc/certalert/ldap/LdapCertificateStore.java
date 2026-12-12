@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ldap.core.ContextMapper;
 import org.springframework.ldap.core.DirContextOperations;
 import org.springframework.ldap.core.LdapTemplate;
+import org.springframework.ldap.support.LdapUtils;
 import org.springframework.stereotype.Component;
 
 /**
@@ -50,7 +51,9 @@ public class LdapCertificateStore {
     public List<byte[]> read(String dn, String attribute) {
         SearchControls controls = OneEntry.controls(new String[] {requested(attribute)});
 
-        List<List<byte[]>> found = template.search(dn, "(objectClass=*)", controls,
+        // An LdapName, not the String: as a String the DN is parsed as a JNDI composite name,
+        // where "/" separates components and "\\" escapes - so cn=HTTP/web01,... was never found (SYNC-1).
+        List<List<byte[]>> found = template.search(LdapUtils.newLdapName(dn), "(objectClass=*)", controls,
                 (ContextMapper<List<byte[]>>) ctx -> {
                     try {
                         Attributes attributes = ((DirContextOperations) ctx).getAttributes();
@@ -85,7 +88,7 @@ public class LdapCertificateStore {
             new ModificationItem(DirContext.REMOVE_ATTRIBUTE, removing)
         };
         log.debug("Removing {} certificate value(s) from '{}'", values.size(), dn);
-        template.modifyAttributes(dn, modifications);
+        template.modifyAttributes(LdapUtils.newLdapName(dn), modifications);
     }
 
     /**

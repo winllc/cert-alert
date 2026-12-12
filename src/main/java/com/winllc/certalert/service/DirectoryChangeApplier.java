@@ -1,11 +1,15 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.domain.AuditAction;
+import com.winllc.certalert.domain.AuditEvent;
+import com.winllc.certalert.domain.OwnerType;
 import com.winllc.certalert.ldap.ChangelogEntry;
 import com.winllc.certalert.ldap.LdapEntryReader;
 import com.winllc.certalert.ldap.LdapServerEntry;
 import com.winllc.certalert.ldap.LdapUserEntry;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.DirectoryUserRepository;
+import com.winllc.certalert.repository.PrunableEntry;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.LinkedHashSet;
@@ -63,6 +67,7 @@ public class DirectoryChangeApplier {
     private final DirectoryServerRepository serverRepository;
     private final EntityManager entityManager;
     private final TransactionTemplate transaction;
+    private final AuditService auditService;
     private final String base;
 
     public DirectoryChangeApplier(
@@ -72,13 +77,15 @@ public class DirectoryChangeApplier {
             DirectoryServerRepository serverRepository,
             EntityManager entityManager,
             PlatformTransactionManager transactions,
-            LdapConnectionDetails connectionDetails) {
+            LdapConnectionDetails connectionDetails,
+            AuditService auditService) {
         this.entryReader = entryReader;
         this.persistenceService = persistenceService;
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
         this.entityManager = entityManager;
         this.transaction = new TransactionTemplate(transactions);
+        this.auditService = auditService;
         this.base = connectionDetails.getBase() == null ? "" : connectionDetails.getBase().trim();
     }
 
@@ -93,11 +100,12 @@ public class DirectoryChangeApplier {
     /** Applies one change: reads the directory first, then writes, each write committing on its own. */
     public Outcome apply(ChangelogEntry change, Instant now) {
         return switch (change.changeType()) {
-            case DELETE -> removed(change.targetDn());
+            case DELETE -> removed(change.targetDn(), "the directory reported it deleted", now);
             case ADD, MODIFY -> reread(change.targetDn(), now);
             // A rename moves the entry: the old name is gone and the new one is read fresh.
             case MODRDN -> {
-                Outcome removed = removed(change.targetDn());
+                Outcome removed = removed(change.targetDn(),
+                        "the directory reported it renamed to " + change.effectiveDn(), now);
                 Outcome added = reread(change.effectiveDn(), now);
                 yield added == Outcome.APPLIED || removed == Outcome.APPLIED ? Outcome.APPLIED : Outcome.IGNORED;
             }
@@ -138,25 +146,32 @@ public class DirectoryChangeApplier {
             return Outcome.APPLIED;
         }
 
-        return removed(dn);
+        return removed(dn, "the directory no longer has it as something a sweep collects", now);
     }
 
-    /** Drops an entry from the cache, if it was ever in it. */
-    private Outcome removed(String dn) {
+    /**
+     * Drops an entry from the cache, if it was ever in it, and records that it went - as the
+     * prune does. Its certificates, contacts, addresses and project memberships go with it
+     * (the foreign keys cascade), so the record of the deletion is the only one left (SYNC-7).
+     */
+    private Outcome removed(String dn, String why, Instant now) {
         Set<String> names = new LinkedHashSet<>(List.of(asTheSweepNamesIt(dn), dn));
         Integer deleted = transaction.execute(status -> {
+            List<AuditEvent> records = new java.util.ArrayList<>();
             int count = 0;
             for (String name : names) {
-                count += userRepository.deleteByDn(name) + serverRepository.deleteByDn(name);
+                count += delete(name, why, now, records);
             }
-            if (count > 0) {
-                return count;
+            if (count == 0) {
+                // Not under any name it could have been given exactly: the changelog spelled the
+                // part below the base differently from the directory. A scan, but only for a
+                // delete of something that was cached under neither name - rarely anything.
+                for (String name : storedIgnoringCase(asTheSweepNamesIt(dn))) {
+                    count += delete(name, why, now, records);
+                }
             }
-            // Not under any name it could have been given exactly: the changelog spelled the
-            // part below the base differently from the directory. A scan, but only for a
-            // delete of something that was cached under neither name - rarely anything.
-            for (String name : storedIgnoringCase(asTheSweepNamesIt(dn))) {
-                count += userRepository.deleteByDn(name) + serverRepository.deleteByDn(name);
+            if (!records.isEmpty()) {
+                auditService.recordAll(records);
             }
             return count;
         });
@@ -165,6 +180,30 @@ public class DirectoryChangeApplier {
             return Outcome.APPLIED;
         }
         return Outcome.IGNORED;
+    }
+
+    /** Deletes the rows at this name, adding a record for each one that went. */
+    private int delete(String name, String why, Instant now, List<AuditEvent> records) {
+        List<PrunableEntry> users = userRepository.findPrunableByDn(name);
+        List<PrunableEntry> servers = serverRepository.findPrunableByDn(name);
+        int count = userRepository.deleteByDn(name) + serverRepository.deleteByDn(name);
+        String summary = "Deleted: " + (why.length() > 900 ? why.substring(0, 900) + "..." : why);
+        for (PrunableEntry user : users) {
+            records.add(removal(OwnerType.USER, user, summary, now));
+        }
+        for (PrunableEntry server : servers) {
+            records.add(removal(OwnerType.SERVER, server, summary, now));
+        }
+        return count;
+    }
+
+    private static AuditEvent removal(OwnerType type, PrunableEntry entry, String summary, Instant now) {
+        return AuditEvent.about(
+                        new AuditEvent.SubjectRef(type, entry.getId(), entry.getDn(), entry.getName()),
+                        AuditAction.ENTRY_REMOVED,
+                        summary,
+                        now)
+                .by(AuditActors.CHANGELOG);
     }
 
     private List<String> storedIgnoringCase(String dn) {

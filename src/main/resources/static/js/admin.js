@@ -11,6 +11,7 @@
     var ACTION_BADGE = {
         ENTRY_DISCOVERED: 'bg-blue-lt',
         ENTRY_PRUNED: 'bg-secondary-lt',
+        ENTRY_REMOVED: 'bg-secondary-lt',
         CERTIFICATE_CACHED: 'bg-green-lt',
         CERTIFICATE_REMOVED: 'bg-orange-lt',
         CERTIFICATE_STATUS_CHANGED: 'bg-yellow-lt',

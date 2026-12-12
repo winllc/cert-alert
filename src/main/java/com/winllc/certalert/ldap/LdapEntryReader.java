@@ -13,6 +13,7 @@ import org.springframework.boot.ldap.autoconfigure.LdapConnectionDetails;
 import org.springframework.ldap.core.ContextMapper;
 import org.springframework.ldap.core.DirContextOperations;
 import org.springframework.ldap.core.LdapTemplate;
+import org.springframework.ldap.support.LdapUtils;
 import org.springframework.stereotype.Component;
 
 /**
@@ -81,7 +82,9 @@ public class LdapEntryReader {
 
         SearchControls controls = OneEntry.controls(attributes);
 
-        List<T> found = ldapTemplate.search(dn, filter, controls, (ContextMapper<T>) ctx -> {
+        // An LdapName, not the String: as a String the DN is parsed as a JNDI composite name,
+        // where "/" separates components and "\\" escapes - so cn=HTTP/web01,... was never found (SYNC-1).
+        List<T> found = ldapTemplate.search(LdapUtils.newLdapName(dn), filter, controls, (ContextMapper<T>) ctx -> {
             try {
                 return entryMapper.map((DirContextOperations) ctx);
             } catch (NamingException e) {

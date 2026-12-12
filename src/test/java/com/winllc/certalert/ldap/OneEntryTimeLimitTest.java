@@ -35,6 +35,13 @@ class OneEntryTimeLimitTest {
                     asked.add(call.getArgument(2));
                     return List.of();
                 });
+        // Entries are read by Name now: a String DN is parsed as a composite name (SYNC-1).
+        when(template.search(any(javax.naming.Name.class), anyString(), any(SearchControls.class),
+                        any(ContextMapper.class)))
+                .thenAnswer(call -> {
+                    asked.add(call.getArgument(2));
+                    return List.of();
+                });
     }
 
     @Test

@@ -263,7 +263,12 @@ public class ServerAttributeService {
         try {
             LdapServerEntry entry = directory.reread(server.getDn());
             if (entry != null) {
-                persistence.upsertServers(List.of(entry), Instant.now(clock), actor);
+                // Under the name the row already has. The re-read comes back with the
+                // directory's own spelling of the base, and cached under that the same
+                // server became a second row whenever the two differed (SYNC-8).
+                LdapServerEntry named = new LdapServerEntry(
+                        server.getDn(), entry.values(), entry.serverPocs(), entry.certificates());
+                persistence.upsertServers(List.of(named), Instant.now(clock), actor);
             }
         } catch (RuntimeException e) {
             log.warn("Wrote to {} but could not refresh the cached copy; the next sweep will",

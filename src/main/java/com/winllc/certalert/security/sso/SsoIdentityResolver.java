@@ -23,7 +23,6 @@ import org.springframework.ldap.core.DirContextOperations;
 import org.springframework.ldap.core.support.BaseLdapPathContextSource;
 import org.springframework.ldap.support.LdapEncoder;
 import org.springframework.ldap.support.LdapUtils;
-import org.springframework.security.ldap.SpringSecurityLdapTemplate;
 import org.springframework.security.ldap.search.FilterBasedLdapUserSearch;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -163,7 +162,13 @@ public class SsoIdentityResolver {
         if (!signIn.getUserDnPatterns().isEmpty()) {
             for (String pattern : signIn.getUserDnPatterns()) {
                 String dn = MessageFormat.format(pattern, LdapEncoder.nameEncode(uid));
-                Optional<DirContextOperations> entry = lookup(dn);
+                LdapName relative;
+                try {
+                    relative = new LdapName(dn);
+                } catch (InvalidNameException e) {
+                    continue;
+                }
+                Optional<DirContextOperations> entry = lookup(relative);
                 if (entry.isPresent() && uidsOf(entry.get()).stream().anyMatch(uid::equalsIgnoreCase)) {
                     return entry;
                 }
@@ -194,12 +199,13 @@ public class SsoIdentityResolver {
         if (!base.isEmpty() && !name.startsWith(base)) {
             return Optional.empty();
         }
-        return lookup(LdapUtils.removeFirst(name, base).toString());
+        return lookup(LdapUtils.removeFirst(name, base));
     }
 
-    private Optional<DirContextOperations> lookup(String relativeDn) {
+    /** Looked up by Name: a String DN is parsed as a composite name, which "/" breaks (SYNC-1). */
+    private Optional<DirContextOperations> lookup(javax.naming.Name relativeDn) {
         try {
-            return Optional.of(new SpringSecurityLdapTemplate(contextSource).retrieveEntry(relativeDn, null));
+            return Optional.of(new org.springframework.ldap.core.LdapTemplate(contextSource).lookupContext(relativeDn));
         } catch (org.springframework.ldap.NameNotFoundException e) {
             return Optional.empty();
         }

@@ -71,7 +71,9 @@ public class CertificateMapping {
         controls.setTimeLimit(10_000);
         controls.setReturningAttributes(new String[0]);
         ContextMapper<String> nameOf = context -> ((DirContextAdapter) context).getNameInNamespace();
-        List<String> found = ldap.search(security.getLdap().getUserSearchBase(), filter.get(), controls, nameOf);
+        List<String> found = ldap.search(
+                org.springframework.ldap.support.LdapUtils.newLdapName(security.getLdap().getUserSearchBase()),
+                filter.get(), controls, nameOf);
         if (found.size() != 1) {
             log.warn("Not mapping client certificate '{}': {} found {} directory entries, not one",
                     subject, LogSafe.oneLine(filter.get()), found.size());

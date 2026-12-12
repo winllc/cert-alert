@@ -18,6 +18,12 @@ public enum AuditAction {
     /** Deleted after going unseen for longer than the prune window. */
     ENTRY_PRUNED("Pruned"),
 
+    /**
+     * Deleted because the directory's changelog said it was deleted, renamed away or no
+     * longer what a sweep collects. Its certificates and hand-entered contacts went with it.
+     */
+    ENTRY_REMOVED("Removed"),
+
     /** A certificate appeared on an entry already known. */
     CERTIFICATE_CACHED("Certificate published"),
 
@@ -99,6 +105,7 @@ public enum AuditAction {
         return switch (this) {
             case ENTRY_DISCOVERED -> "entry.discovered";
             case ENTRY_PRUNED -> "entry.pruned";
+            case ENTRY_REMOVED -> "entry.removed";
             case CERTIFICATE_CACHED -> "certificate.cached";
             case CERTIFICATE_REMOVED -> "certificate.removed";
             case CERTIFICATE_DELETED -> "certificate.deleted";
@@ -144,7 +151,7 @@ public enum AuditAction {
      */
     public String severity() {
         return switch (this) {
-            case ENTRY_PRUNED, CERTIFICATE_DELETED, PROJECT_ADMIN_ADDED, PROJECT_ADMIN_REMOVED -> "notice";
+            case ENTRY_PRUNED, ENTRY_REMOVED, CERTIFICATE_DELETED, PROJECT_ADMIN_ADDED, PROJECT_ADMIN_REMOVED -> "notice";
             case CERTIFICATE_REVOKED, ALERT_FAILED -> "warning";
             default -> "info";
         };

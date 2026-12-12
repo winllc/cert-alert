@@ -3958,9 +3958,9 @@ the documentation site: [audit-logging.md](https://github.com/winllc/ens-apps-do
 | account | `project.admin-added`, `project.admin-removed` (the one role this application grants) |
 | configuration | `settings.changed` (the round-up's lead days, `<field>.old`/`.new`), `server-attribute.defined`, `.changed`, `.retired`; `email-template.changed`, `.reverted`, `.reset` (with the version written) and `.test-sent` |
 | license | `license.installed`, `license.rejected` (with the reason), `license.mode-changed` (FULL / READ_ONLY / UNLICENSED, checked at startup, on every request and every minute), `license.limit-exceeded` (at most hourly, with the count refused) |
-| data | every entry change, as it always was: `entry.discovered`, `entry.pruned`, `certificate.cached`, `.removed`, `.deleted` (cleanup), `.revoked`, `.status-changed`, `contact.added`/`.removed`, `address.added`/`.removed`, `attribute.set`/`.cleared`, `project.joined`/`.left`, `endpoint.probed`; and `project.created`, `.updated`, `.deleted` |
+| data | every entry change, as it always was: `entry.discovered`, `entry.pruned`, `entry.removed` (deleted, renamed away or no longer collected, as the changelog reported), `certificate.cached`, `.removed`, `.deleted` (cleanup), `.revoked`, `.status-changed`, `contact.added`/`.removed`, `address.added`/`.removed`, `attribute.set`/`.cleared`, `project.joined`/`.left`, `endpoint.probed`; and `project.created`, `.updated`, `.deleted` |
 | system | `system.started`, `system.stopped`; `job.completed` / `job.failed` once per run of every job — user and server sweeps, the expiry refresh, changelog sync (each poll that applied changes, each run of failures), the expiry digest and notification trim, revocation checks, certificate cleanup, prune — with counts and duration, scheduled or started from the UI; `job.skipped` once each time a job stands down for the license; `alert.sent` / `alert.failed` |
-| audit | `audit.exported`, `audit.verified`, `audit.token-created`, `audit.token-revoked`, `audit.pruned`, `audit.delivery-failed`, `audit.delivery-recovered` |
+| audit | `audit.exported`, `audit.verified`, `audit.token-created`, `audit.token-revoked`, `audit.pruned`, `audit.delivery-failed`, `audit.delivery-recovered`, `audit.delivery-skipped` |
 
 Secrets are never recorded: passwords, tokens, keys, license text, session ids and codes are
 written as `"[redacted]"`. `session` is the first 16 hex characters of the SHA-256 of the
@@ -4020,7 +4020,10 @@ HEC and syslog are delivered in the background from the database by a cursor kep
 `audit_delivery`: at-least-once (Splunk can de-duplicate on `id`), resumed after a restart,
 retried with backoff up to five minutes, and never slowing a request. An output failing for
 fifteen minutes records `audit.delivery-failed`, and `audit.delivery-recovered` when it comes
-back. Stdout and the file are written just after each commit. Startup logs one line per
+back. An event HEC refuses on its own (400 or 413) is set aside so the rest still arrive: it is
+recorded as `audit.delivery-skipped` with its sequence number, and can be read from the pull
+API. A syslog event too large for one UDP datagram (8 KiB) is sent as a stub carrying its
+`seq`, action, hash and size. Stdout and the file are written just after each commit. Startup logs one line per
 output saying whether it is on; the token is never logged. TLS trusts the JVM's trust store.
 
 Syslog over `tcp` and `tls` has no delivery acknowledgement, so it is best effort. Before each

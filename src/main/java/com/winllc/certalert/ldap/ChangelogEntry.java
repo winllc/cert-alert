@@ -44,10 +44,23 @@ public record ChangelogEntry(
         if (changeType != ChangeType.MODRDN || newRdn == null || newRdn.isBlank()) {
             return targetDn;
         }
-        if (newSuperior != null && !newSuperior.isBlank()) {
-            return newRdn + "," + newSuperior;
+        // Parsed, not split at the first comma: an escaped one inside the RDN ("cn=Smith\\, John")
+        // is not where the parent starts (SYNC-9).
+        try {
+            javax.naming.ldap.Rdn rdn = new javax.naming.ldap.LdapName(newRdn.trim()).getRdn(0);
+            javax.naming.ldap.LdapName parent;
+            if (newSuperior != null && !newSuperior.isBlank()) {
+                parent = new javax.naming.ldap.LdapName(newSuperior.trim());
+            } else {
+                parent = new javax.naming.ldap.LdapName(targetDn);
+                if (!parent.isEmpty()) {
+                    parent.remove(parent.size() - 1);
+                }
+            }
+            return ((javax.naming.ldap.LdapName) parent.add(rdn)).toString();
+        } catch (javax.naming.InvalidNameException | IndexOutOfBoundsException e) {
+            // Not names this can make sense of; the entry is read again where it was.
+            return targetDn;
         }
-        int comma = targetDn.indexOf(',');
-        return comma < 0 ? newRdn : newRdn + targetDn.substring(comma);
     }
 }
