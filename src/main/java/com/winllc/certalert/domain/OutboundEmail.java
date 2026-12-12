@@ -29,6 +29,9 @@ import java.util.List;
             @Index(name = "idx_outbound_email_supersede", columnList = "supersede_key, state"),
             @Index(name = "idx_outbound_email_created", columnList = "created_at")
         })
+// Only the columns a state change touches are written, not the body, payload or result
+// alongside them (DB-10).
+@org.hibernate.annotations.DynamicUpdate
 public class OutboundEmail {
 
     /** Long enough for any round-up anybody would read; bodies longer are cut. */

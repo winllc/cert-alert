@@ -1707,7 +1707,7 @@ components:
         revocationStatus: { type: string, enum: [NOT_CHECKED, GOOD, REVOKED, UNKNOWN] }
         revokedAt: { type: [string, "null"], format: date-time }
         risks: { type: array, items: { type: string } }
-        cachedAt: { type: string, format: date-time }
+        cachedAt: { type: string, format: date-time, description: When the status last changed (first cached, or moved to another status); not touched by a sweep that finds it unchanged }
         pqcReadiness: { type: [string, "null"], enum: [NON_COMPLIANT, VULNERABLE, UNKNOWN, HYBRID, QUANTUM_SAFE, null], description: Post-quantum class under the policy in force; null where risk analysis is not licensed or not yet classified }
         pqcKey: { type: [string, "null"] }
         pqcSignature: { type: [string, "null"] }

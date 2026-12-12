@@ -472,8 +472,9 @@ public class DirectoryPersistenceService {
             }
 
             CertificateStatus previous = certificate.getStatus();
-            CertificateStatus current = evaluator.evaluate(certificate.getNotAfter(), now);
-            certificate.updateStatus(current, now);
+            Instant at = certificate.evaluationInstant(now);
+            CertificateStatus current = evaluator.evaluate(certificate.getNotAfter(), at);
+            certificate.updateStatus(current, at);
 
             if (!isNew && current != previous) {
                 changes.add(new Change(

@@ -16,6 +16,9 @@ import java.time.Instant;
  */
 @Entity
 @Table(name = "job_run")
+// Only the columns a state change touches are written, not the body, payload or result
+// alongside them (DB-10).
+@org.hibernate.annotations.DynamicUpdate
 public class JobRun {
 
     /** Longest error kept; the log has the rest. */

@@ -181,11 +181,19 @@ public class DirectorySyncService {
             }
         }
 
+        /**
+         * Each batch is judged as of when it is written, not when the sweep started (DB-1): a
+         * sweep runs for hours, and a certificate that crossed a threshold in between was
+         * moved on by the hourly refresh - and then moved back, and alerted about again, by
+         * a sweep still reading the time it began. Every entry is still seen after the start.
+         */
         @SuppressWarnings("unchecked")
         private BatchOutcome write(List<T> entries) {
+            Instant at = Instant.now(clock);
+            Instant batchNow = at.isAfter(now) ? at : now;
             return job == SyncJob.USERS
-                    ? persistenceService.upsertUsers((List<LdapUserEntry>) entries, now, actor)
-                    : persistenceService.upsertServers((List<LdapServerEntry>) entries, now, actor);
+                    ? persistenceService.upsertUsers((List<LdapUserEntry>) entries, batchNow, actor)
+                    : persistenceService.upsertServers((List<LdapServerEntry>) entries, batchNow, actor);
         }
 
         private String dnOf(T entry) {
