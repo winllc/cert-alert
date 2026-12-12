@@ -144,6 +144,13 @@ springBoot {
     buildInfo()
 }
 
+// The dev profile and its sample directory (in which every account has one well-known
+// password) are for bootRun and the tests, which read the resources where they are built;
+// the jars leave them out, so SPRING_PROFILES_ACTIVE=dev does nothing in a release (OPS-9).
+tasks.withType<Jar>().configureEach {
+    exclude("**/application-dev.yml", "**/dev-directory.ldif")
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     options.compilerArgs.add("-parameters")

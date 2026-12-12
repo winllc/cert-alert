@@ -106,7 +106,17 @@ if [ ! -f "$MARKER" ]; then
     # the hundred thousand this application was built for; ldif2db writes the database
     # directly. It replaces the backend's contents, which is why the suffix entry and the
     # access control travel with the data rather than being added first.
-    sed "s|@SERVICE_PASSWORD@|$SERVICE_PASSWORD|" "$BOOTSTRAP/00-base.ldif" > "$LOADED"
+    # The password goes in as text: not a sed replacement, where "|" ended the expression,
+    # "&" put the marker back and "\" began an escape (OPS-14). awk reads it from the
+    # environment, which -v would have unescaped, and splices it in by position.
+    SERVICE_PASSWORD="$SERVICE_PASSWORD" awk '{
+        line = $0; out = ""
+        while ((at = index(line, "@SERVICE_PASSWORD@")) > 0) {
+            out = out substr(line, 1, at - 1) ENVIRON["SERVICE_PASSWORD"]
+            line = substr(line, at + length("@SERVICE_PASSWORD@"))
+        }
+        print out line
+    }' "$BOOTSTRAP/00-base.ldif" > "$LOADED"
     for ldif in $sorted; do
         printf '\n' >> "$LOADED"
         cat "$ldif" >> "$LOADED"

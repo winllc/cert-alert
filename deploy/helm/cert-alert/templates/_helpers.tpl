@@ -193,7 +193,13 @@ not set at all. Takes (dict "root" $ "inline" <value> "existing" <secret name>
 {{- end -}}
 {{- end }}
 
-{{/* The database password for the chart's Secret: given, kept from the last release, or new. */}}
+{{/*
+The database password for the chart's Secret: given, kept from the last release, or new - but
+new only when this render can see the cluster (OPS-11). Under helm template and Argo CD lookup
+answers nothing, so a password generated there was a different one at every render: the
+embedded PostgreSQL kept the one it was initialised with, and checksum/secret rolled the pods
+at every sync. There, one has to be given.
+*/}}
 {{- define "cert-alert.db.password" -}}
 {{- if .Values.database.password -}}
 {{- .Values.database.password -}}
@@ -201,8 +207,10 @@ not set at all. Takes (dict "root" $ "inline" <value> "existing" <secret name>
 {{- $existing := lookup "v1" "Secret" .Release.Namespace (include "cert-alert.secretName" .) -}}
 {{- if and $existing $existing.data (hasKey $existing.data "db-password") -}}
 {{- index $existing.data "db-password" | b64dec -}}
-{{- else -}}
+{{- else if include "cert-alert.clusterVisible" . -}}
 {{- randAlphaNum 32 -}}
+{{- else -}}
+{{- fail "database.password or database.existingSecret: without access to the cluster (helm template, --dry-run=client, Argo CD) the embedded database's password cannot be generated and kept, so give one" -}}
 {{- end -}}
 {{- end -}}
 {{- end }}

@@ -290,6 +290,9 @@ cert-alert. To install it, use the release package or the Helm chart ([Install](
 ./gradlew bootRun --args='--spring.profiles.active=dev'
 ```
 
+The profile and its sample directory are left out of the jar and the image: only `bootRun` and
+the tests, which read the built resources directly, have them.
+
 The `dev` profile runs against an **embedded sample directory** (four people, four
 servers, a mix of valid, expiring and expired certificates) so the UI works with no LDAP
 server to hand. Open <http://localhost:8080/users> and sign in as `alice` / `password` —
@@ -4339,6 +4342,20 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### Packaging: no dev profile in the jar; the embedded database's password under Argo CD
+
+- **The jar and image no longer carry the `dev` profile or its sample directory**
+  (`application-dev.yml`, `dev-directory.ldif`), whose accounts share one password.
+  `SPRING_PROFILES_ACTIVE=dev` now does nothing in a release; `./gradlew bootRun` still has it.
+- **The Helm chart generates the embedded database's password only on `helm install`/`upgrade`.**
+  Rendered without cluster access (`helm template`, `--dry-run=client`, Argo CD), with the embedded
+  database and neither `database.password` nor `database.existingSecret`, the render now fails
+  and asks for one. Before, it made a new password at every render, which the database (still on
+  its first one) refused, and every sync rolled the pods.
+- **The default H2 file database no longer opens a TCP listener** (`AUTO_SERVER=TRUE` is gone from
+  the default URL), so a second process can no longer open the file while the application runs.
+  The source tree's `docker-compose.yml` now really runs on its PostgreSQL service.
 
 ### The audit file has a total size; the bundle has a memory limit
 

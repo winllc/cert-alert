@@ -37,6 +37,14 @@ jobs:
       - name: Build and test
         run: ./gradlew build --no-daemon
 
+      - name: The jar carries no dev profile or sample directory
+        run: |
+          jar=$(ls build/libs/*.jar | grep -v -- '-plain.jar$')
+          if unzip -l "$jar" | grep -E 'application-dev\.yml|dev-directory\.ldif'; then
+            echo "::error::$jar carries the dev profile or its sample directory" >&2
+            exit 1
+          fi
+
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -230,6 +238,18 @@ jobs:
           echo "$out" | grep -q 'audit.file.persistence.enabled: the claim is shared by every pod'
           helm template cert-alert "$CHART" -f "$CHART/ci/default-values.yaml" \
             | grep -q 'ENS_AUDIT_FILE_MAX_TOTAL: "800MB"'
+
+      - name: The embedded database's password is given, or generated only with cluster access
+        run: |
+          # helm template cannot keep a generated password: it would be new at every render.
+          if out=$(helm template cert-alert "$CHART" -f "$CHART/ci/embedded-db-values.yaml" \
+              --set database.password= 2>&1); then
+            echo "::error::the embedded database rendered with a password generated at render time"
+            exit 1
+          fi
+          echo "$out" | grep -q 'database.password or database.existingSecret'
+          helm template cert-alert "$CHART" -f "$CHART/ci/embedded-db-values.yaml" \
+            --set database.password= --set database.existingSecret=db-credentials >/dev/null
 
       - name: Render and validate
         run: |

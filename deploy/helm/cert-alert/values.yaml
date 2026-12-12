@@ -396,7 +396,8 @@ database:
   name: certalert
   username: certalert
   # CERT_ALERT_DB_PASSWORD. Inline, or from a Secret of your own. With the embedded database
-  # and neither set, a random one is generated once and kept across upgrades.
+  # and neither set, helm install generates a random one, kept across upgrades. Rendering
+  # without cluster access (helm template, Argo CD) cannot keep one, and fails: give it.
   password: ""
   existingSecret: ""
   existingSecretKey: db-password
