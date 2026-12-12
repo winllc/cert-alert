@@ -568,6 +568,24 @@ Flyway owns the schema and migrates on startup. Hibernate is set to `validate`, 
 mapping that drifts from the migrations fails at boot rather than silently altering
 tables.
 
+#### Faster search on a large directory
+
+The people and servers tables search every visible column for the term typed, which no
+ordinary index can answer: on a large directory each search reads the whole table. On
+PostgreSQL, `CERT_ALERT_SEARCH_TRIGRAM_INDEXES=true` (`cert-alert.search.trigram-indexes`)
+keeps a trigram index on each of those columns: built in the background after startup
+where missing (`CREATE INDEX CONCURRENTLY`, by one replica), dropped again if it is turned
+off. It needs the `pg_trgm` extension; where the database user may not create it, a
+database administrator runs `CREATE EXTENSION pg_trgm;` once, and the next start builds
+the indexes.
+
+It is off by default because it is not free. Measured on 201,268 people: a search for a
+rare term went from 490 ms to 0.3 ms and its count from 181 ms to 0.2 ms, but the indexes
+took 50 MB beside a 58 MB table, and an update of every row — which a sweep does, marking
+each entry seen — took 14–16 s instead of 7 s and wrote about 1.2 GB of WAL instead of
+0.3 GB. A very common term gains nothing either way. Turn it on where the directory is
+large and its tables are searched often.
+
 ## The two object types
 
 ```

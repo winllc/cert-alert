@@ -786,6 +786,15 @@ cert-alert:
     # again: one count(*) a minute per table rather than one per draw. 0s counts every draw.
     table-total-kept-for: 1m
 
+  # Trigram indexes for the people and servers tables' free-text search, PostgreSQL only.
+  # On: built in the background at startup where missing (CONCURRENTLY, by one replica);
+  # off: dropped where present. Measured on 201,268 people, a rare-term search went from
+  # 490 ms to 0.3 ms - but the indexes took 50 MB beside a 58 MB table, and a sweep's update
+  # of every row took twice as long and wrote about four times the WAL. Turn on where the
+  # directory is large and searched. Needs the pg_trgm extension (CREATE EXTENSION pg_trgm).
+  search:
+    trigram-indexes: ${CERT_ALERT_SEARCH_TRIGRAM_INDEXES:false}
+
   # Outbound webhooks for expiry alerts and job results, configured on Admin > Integrations.
   # Signed with HMAC-SHA256; https only; never to loopback, link-local or metadata addresses.
   webhooks:

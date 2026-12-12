@@ -42,7 +42,9 @@ class PostgresMigrationTest {
                     String.class, schema);
             assertThat(valid).contains("idx_user_identifier_user", "idx_server_poc_server",
                     "idx_notification_address", "idx_notification_kind",
-                    "idx_directory_user_lower_dn", "idx_directory_server_lower_dn");
+                    "idx_directory_user_lower_dn", "idx_directory_server_lower_dn",
+                    "idx_cached_certificate_lower_key_algorithm", "idx_cached_certificate_lower_hash_algorithm",
+                    "idx_cached_certificate_lower_pqc_key");
         } finally {
             jdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
         }
