@@ -53,6 +53,11 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
             + "size(p.servers) as servers from Project p")
     List<ProjectSize> countMembership();
 
+    /** {@link #countMembership()} for one project, for the answer to changing it. */
+    @Query("select p.id as projectId, size(p.members) as members, size(p.admins) as admins, "
+            + "size(p.servers) as servers from Project p where p.id = :projectId")
+    ProjectSize countMembershipOf(@Param("projectId") Long projectId);
+
     /** The projects an entry belongs to, for its details page. */
     @Query("select p from Project p join p.members m where m.id = :userId order by p.name")
     List<Project> findByMemberId(@Param("userId") Long userId);

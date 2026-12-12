@@ -353,13 +353,19 @@ paths:
       tags: [Servers]
       operationId: probeServer
       summary: Connect to the server's URL and read the certificate it presents
+      description: >-
+        The host comes from the directory entry; the port is the only thing the caller
+        chooses, and defaults to the one in the entry's URL, or the configured default port.
       x-required-scope: admin
       security:
         - apiToken: [admin]
       parameters:
         - $ref: "#/components/parameters/id"
+        - { name: port, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 65535 } }
       responses:
         "200": { $ref: "#/components/responses/Json" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /api/v1/servers/{id}/audit:
     get:
@@ -371,6 +377,8 @@ paths:
         - apiToken: [admin]
       parameters:
         - $ref: "#/components/parameters/id"
+        - { name: page, in: query, description: Zero-based page number., schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, description: Events per page., schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
       responses:
         "200": { $ref: "#/components/responses/Json" }
 
@@ -460,7 +468,7 @@ paths:
         - $ref: "#/components/parameters/id"
         - { name: userId, in: path, required: true, schema: { type: integer, format: int64 } }
       responses:
-        "200": { $ref: "#/components/responses/Json" }
+        "204": { description: Done }
     delete:
       tags: [Projects]
       operationId: removeProjectMember
@@ -472,7 +480,7 @@ paths:
         - $ref: "#/components/parameters/id"
         - { name: userId, in: path, required: true, schema: { type: integer, format: int64 } }
       responses:
-        "200": { $ref: "#/components/responses/Json" }
+        "204": { description: Done }
 
   /api/v1/projects/{id}/servers/{serverId}:
     post:
@@ -486,7 +494,7 @@ paths:
         - $ref: "#/components/parameters/id"
         - { name: serverId, in: path, required: true, schema: { type: integer, format: int64 } }
       responses:
-        "200": { $ref: "#/components/responses/Json" }
+        "204": { description: Done }
     delete:
       tags: [Projects]
       operationId: removeProjectServer
@@ -498,7 +506,7 @@ paths:
         - $ref: "#/components/parameters/id"
         - { name: serverId, in: path, required: true, schema: { type: integer, format: int64 } }
       responses:
-        "200": { $ref: "#/components/responses/Json" }
+        "204": { description: Done }
 
   /api/v1/projects/{id}/admins/{userId}:
     post:
@@ -512,7 +520,7 @@ paths:
         - $ref: "#/components/parameters/id"
         - { name: userId, in: path, required: true, schema: { type: integer, format: int64 } }
       responses:
-        "200": { $ref: "#/components/responses/Json" }
+        "204": { description: Done }
     delete:
       tags: [Projects]
       operationId: removeProjectAdmin
@@ -524,7 +532,7 @@ paths:
         - $ref: "#/components/parameters/id"
         - { name: userId, in: path, required: true, schema: { type: integer, format: int64 } }
       responses:
-        "200": { $ref: "#/components/responses/Json" }
+        "204": { description: Done }
 
   /api/v1/revocation:
     get:
@@ -1093,6 +1101,8 @@ paths:
         - apiToken: [admin]
       parameters:
         - $ref: "#/components/parameters/id"
+        - { name: page, in: query, description: Zero-based page number., schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, description: Events per page., schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
       responses:
         "200": { $ref: "#/components/responses/Json" }
 
@@ -1430,7 +1440,7 @@ paths:
     delete:
       tags: [Administration]
       operationId: deleteServerAttributeDefinition
-      summary: Retire an attribute, and every value of it
+      summary: Stop managing an attribute here (its values stay in the directory)
       x-required-scope: admin
       security:
         - apiToken: [admin]
@@ -1635,6 +1645,11 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     NotFound:
       description: No such thing
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: Not now, or already there; `detail` says which
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }

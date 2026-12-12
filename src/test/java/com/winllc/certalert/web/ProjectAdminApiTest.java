@@ -117,6 +117,20 @@ class ProjectAdminApiTest {
     }
 
     @Test
+    void aRenameAnswersWithWhoIsInTheProject() throws Exception {
+        // WEB-12: it answered with no members, administrators or servers, whatever it held.
+        projectService.addMember(projectId, aliceId);
+        projectService.addAdmin(projectId, aliceId);
+        mockMvc.perform(put("/api/v1/projects/" + projectId).with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Payroll move\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Payroll move"))
+                .andExpect(jsonPath("$.members").value(1))
+                .andExpect(jsonPath("$.admins").value(1))
+                .andExpect(jsonPath("$.servers").value(0));
+    }
+
+    @Test
     void anAdministratorHandsItOverAndTakesItBack() throws Exception {
         mockMvc.perform(post("/api/v1/projects/{id}/admins/{userId}", projectId, aliceId)
                         .with(admin())
