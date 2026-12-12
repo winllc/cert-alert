@@ -25,9 +25,15 @@ import com.winllc.certalert.support.TestCertificates;
 import jakarta.persistence.EntityManager;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -36,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -251,6 +258,55 @@ class PqcModuleTest {
         assertThat(tested).isNotSameAs(first);
         assertThat(tested.endpoints().recent()).isNotEmpty();
         endpointResults.deleteAll();
+    }
+
+    /**
+     * PQX-9: the outcomes are counted over every tested server's newest test, in the database.
+     * They were counted from the first thousand servers' tests read into memory, and a larger
+     * fleet was reported short, with nothing to say so.
+     */
+    @Test
+    void theEndpointOutcomesCountEveryTestedServer(@Autowired PqcReportService reports, @Autowired JdbcTemplate jdbc) {
+        long base = 900_000_000L;
+        int tested = 1_100;
+        Timestamp now = Timestamp.from(Instant.now());
+        Timestamp earlier = Timestamp.from(Instant.now().minus(Duration.ofDays(7)));
+        PqcEndpointTest.Outcome[] outcomes = PqcEndpointTest.Outcome.values();
+        List<Object[]> rows = new ArrayList<>();
+        List<Object[]> results = new ArrayList<>();
+        long id = base;
+        for (int i = 0; i < tested; i++) {
+            long serverId = base + i;
+            rows.add(new Object[] {serverId, "cn=fleet" + i + ",ou=scale", now, now});
+            results.add(new Object[] {++id, serverId, "fleet" + i + ".example.gov", now, outcomes[i % outcomes.length].name()});
+            if (i % 10 == 0) {
+                // An older test that came out otherwise: only the newest counts.
+                results.add(new Object[] {++id, serverId, "fleet" + i + ".example.gov", earlier, "FAIL"});
+            }
+        }
+        try {
+            jdbc.batchUpdate("insert into directory_server (id, dn, first_seen_at, last_synced_at) values (?, ?, ?, ?)", rows);
+            jdbc.batchUpdate("""
+                    insert into pqc_endpoint_test (id, server_id, host, port, tested_at, framework, outcome)
+                    values (?, ?, ?, 443, ?, 'nist-ir-8547', ?)
+                    """, results);
+            Map<String, Long> grouped = new HashMap<>();
+            jdbc.query("""
+                    select outcome, count(*) from pqc_endpoint_test t
+                    where t.tested_at = (select max(u.tested_at) from pqc_endpoint_test u where u.server_id = t.server_id)
+                    group by outcome
+                    """, row -> {
+                grouped.put(row.getString(1), row.getLong(2));
+            });
+
+            PqcReportService.EndpointSummary endpoints = reports.report().endpoints();
+            assertThat(endpoints.byOutcome()).containsAllEntriesOf(grouped);
+            assertThat(endpoints.byOutcome().values().stream().mapToLong(Long::longValue).sum()).isEqualTo(tested);
+            assertThat(endpoints.recent()).hasSize(20);
+        } finally {
+            // The tests go with their servers (ON DELETE CASCADE).
+            jdbc.update("delete from directory_server where id >= ?", base);
+        }
     }
 
     @Test

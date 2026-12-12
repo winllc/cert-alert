@@ -580,9 +580,10 @@ certificates.serverSubOrganizationProfiles(), certificates.userSubOrganizationPr
         for (PqcEndpointTest.Outcome outcome : PqcEndpointTest.Outcome.values()) {
             byOutcome.put(outcome.name(), 0L);
         }
-        List<PqcEndpointTest> latest = tests.findLatestPerServer(PageRequest.of(0, 1000));
-        latest.forEach(test -> byOutcome.merge(test.getOutcome().name(), 1L, Long::sum));
-        List<EndpointRow> recent = latest.stream().limit(20).map(this::endpointRow).toList();
+        // Counted in the database, over every tested server: counted from a page of tests read
+        // here, a fleet larger than the page was reported short with nothing to say so.
+        tests.countLatestPerServerByOutcome().forEach(row -> byOutcome.put(row.getOutcome().name(), row.getTotal()));
+        List<EndpointRow> recent = tests.findLatestPerServer(PageRequest.of(0, 20)).stream().map(this::endpointRow).toList();
         return new EndpointSummary(byOutcome, recent);
     }
 
