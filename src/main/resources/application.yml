@@ -745,9 +745,10 @@ cert-alert:
       # started in. Set it in your own configuration, or in the environment as
       # CERT_ALERT_NOTIFICATIONS_EMAIL_TEMPLATE_DIRECTORY.
       # template-directory: /etc/cert-alert/templates
-    # Off by default. When on, removes notifications read more than "after" ago, and those
-    # addressed to nobody who can sign in to read them (a distribution list, a serverPOC that
-    # names no entry) once older than "after" and repeat-after.
+    # Off by default. When on, removes notifications read, and those addressed to nobody who
+    # can sign in to read them (a distribution list, a serverPOC that names no entry), once
+    # older than both "after" and repeat-after. A read round-up stays: the round-up keeps
+    # its own up to date and removes it when there is nothing left to report.
     retention:
       enabled: false
       after: 90d

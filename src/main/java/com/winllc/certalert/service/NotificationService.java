@@ -936,6 +936,15 @@ public class NotificationService {
      * never comes, so "read" never removed it and the table only grew. Those go once they are
      * older than {@code after} and than {@code repeat-after}, so the record that a recipient
      * was told goes only once it would no longer stop them being told again.
+     *
+     * <p>The same holds for one that has been read: reading it does not make it any less the
+     * record that stops the next sweep raising the same alert. With {@code after} set below
+     * {@code repeat-after}, removing it at {@code after} had that sweep tell them again.
+     *
+     * <p>Round-ups are left alone. Each person has one, kept up to date by the round-up
+     * itself, which removes it when everything it named has been dealt with. One unchanged
+     * for longer than {@code after} is still true; removed here, the next run wrote it again
+     * as unread, which is the one thing an unchanged round-up must not do.
      */
     @Transactional
     public int trim() {
@@ -944,13 +953,14 @@ public class NotificationService {
             return 0;
         }
         Instant now = Instant.now(clock);
-        int read = notifications.deleteReadBefore(now.minus(retention.getAfter()));
-        Duration unreadable = retention.getAfter().compareTo(properties.getRepeatAfter()) >= 0
+        Duration kept = retention.getAfter().compareTo(properties.getRepeatAfter()) >= 0
                 ? retention.getAfter()
                 : properties.getRepeatAfter();
+        Instant cutoff = now.minus(kept);
+        int read = notifications.deleteReadBefore(cutoff, NotificationKind.EXPIRY_DIGEST);
         int unread = entityManager.createQuery(
                         "delete from Notification n where n.recipientUserId is null and n.createdAt < :cutoff")
-                .setParameter("cutoff", now.minus(unreadable))
+                .setParameter("cutoff", cutoff)
                 .executeUpdate();
         if (read + unread > 0) {
             log.info("Removed {} read notification(s), and {} addressed to nobody who can sign in", read, unread);
