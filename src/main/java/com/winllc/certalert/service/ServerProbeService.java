@@ -8,6 +8,7 @@ import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.domain.ProbeFinding;
 import com.winllc.certalert.net.AddressRange;
+import com.winllc.certalert.net.OutboundAddressPolicy;
 import com.winllc.certalert.repository.DirectoryServerRepository;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -221,7 +222,11 @@ public class ServerProbeService {
         return result;
     }
 
-    /** The first address the name resolves to, once every one of them has been checked. */
+    /**
+     * The first address the name resolves to, once every one of them has been checked: against
+     * {@code cert-alert.probe.refused-networks}, and against the addresses no outbound
+     * connection here goes to, whatever that list says (OUT-8).
+     */
     private InetAddress resolveAndCheck(String host) {
         InetAddress[] addresses;
         try {
@@ -230,12 +235,10 @@ public class ServerProbeService {
             throw new EndpointProbeException("'%s' does not resolve".formatted(host), e);
         }
         for (InetAddress resolved : addresses) {
-            for (AddressRange range : refused) {
-                if (range.matches(resolved)) {
-                    throw new EndpointProbeException(
-                            "%s resolves to %s, in %s, which cert-alert.probe.refused-networks refuses"
-                                    .formatted(host, resolved.getHostAddress(), range));
-                }
+            String refusal = OutboundAddressPolicy.refusal(resolved, refused, "cert-alert.probe.refused-networks");
+            if (refusal != null) {
+                throw new EndpointProbeException(
+                        "%s resolves to %s, %s".formatted(host, resolved.getHostAddress(), refusal));
             }
         }
         return addresses[0];

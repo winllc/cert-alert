@@ -34,7 +34,13 @@ public class ProbeProperties {
      * loopback, link-local (where cloud metadata services listen), unspecified, multicast and
      * broadcast. The host comes from a directory entry, which is somebody else's free text, the
      * port from whoever presses the button, and the connection is made from inside the network
-     * this runs on.
+     * this runs on. An IPv6 address carrying an IPv4 address in the list (NAT64, 6to4,
+     * IPv4-compatible) is refused with it.
+     *
+     * <p>On top of the addresses no outbound connection here goes to, whatever this says
+     * ({@link com.winllc.certalert.net.OutboundAddressPolicy}: link-local, cloud metadata,
+     * unspecified, multicast, broadcast and the IPv6 forms carrying them). Removing an entry
+     * allows only what is not among those - loopback, say.
      */
     private List<String> refusedNetworks = new ArrayList<>(List.of(
             "127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "0.0.0.0/8", "::/128",

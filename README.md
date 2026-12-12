@@ -2126,10 +2126,18 @@ server from here is not something this application should be doing.
 The host comes from the directory entry and the port from whoever asks, so the host is
 resolved once, every address it resolves to is checked against `cert-alert.probe.refused-networks`
 — loopback, link-local (cloud metadata), unspecified, multicast and broadcast, the same list
-as the post-quantum test's — and the connection is made to the address checked. An entry
+as the post-quantum test's, an IPv6 address carrying one of them (NAT64, 6to4,
+IPv4-compatible) included — and the connection is made to the address checked. An entry
 naming one of those is answered "refused" without anything being opened. **This is new:**
 before, the probe connected wherever the entry pointed, `localhost` included; remove a range
-from the list to allow it again.
+from the list to allow it again. Whatever the list says, the probe, the post-quantum test,
+revocation fetches and webhooks all refuse the same addresses: link-local (169.254.0.0/16,
+fe80::/10), the cloud metadata addresses that are not link-local (fd00:ec2::254,
+fd20:ce::254, 100.100.100.200, 168.63.129.16, 192.0.0.192), unspecified (0.0.0.0/8, ::),
+multicast and broadcast; an IPv6 address carrying one of those or loopback (NAT64
+64:ff9b::/96, 6to4 2002::/16, IPv4-compatible ::a.b.c.d); and Teredo (2001::/32), local-use
+NAT64 (64:ff9b:1::/48) and IPv4-mapped or SIIT addresses arriving as IPv6. So removing a
+range allows loopback, say, but never the metadata service.
 
 ### Revocation
 
@@ -2274,8 +2282,13 @@ wrote — so every download is held to limits, and to a list of places it may no
 | `cert-alert.revocation.block-private-networks` (`CERT_ALERT_REVOCATION_BLOCK_PRIVATE_NETWORKS`) | `false` | Refuse private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) unless `allowed-hosts` names them. Set it where every authority watched publishes on the internet: a certificate naming a host inside the network is then refused rather than asked |
 
 Whatever is configured, **link-local and cloud metadata addresses are never fetched from**
-(169.254.0.0/16 — which includes 169.254.169.254 — fe80::/10, fd00:ec2::254, 100.100.100.200,
-0.0.0.0/8), and **loopback only when its host is named in `allowed-hosts`**. The hosts of
+(169.254.0.0/16 — which includes 169.254.169.254 — fe80::/10, fd00:ec2::254, fd20:ce::254,
+100.100.100.200, 168.63.129.16, 192.0.0.192), nor unspecified (0.0.0.0/8, ::), multicast or
+broadcast addresses, an IPv6 address carrying one of those or loopback (NAT64, 6to4,
+IPv4-compatible), Teredo, local-use NAT64 or an IPv4-mapped or SIIT address arriving as IPv6 —
+the same addresses the probe and webhooks refuse — and **loopback only when its host is named
+in `allowed-hosts`**. `block-private-networks` reads an IPv6 address carrying a private one as
+private too. The hosts of
 `default-ocsp-url` and `default-crl-url` are always allowed, loopback included: they are a
 decision somebody made, not one a certificate made for them. A redirect is followed — at most
 three — only to http or https, and every hop is checked the same way; an OCSP request, which
@@ -3310,7 +3323,8 @@ The test reuses the probe's rules - `cert-alert.probe.enabled`, its timeouts, th
 from the entry (`serverURL`, then `icServerAddress`) with only the port chosen by the caller,
 and who may run it - and adds two of its own: the host is resolved once, every address
 checked against `cert-alert.pqc.endpoint-test.refused-networks` (loopback, link-local and
-cloud metadata, multicast ...), and the connection made to that checked address; and the same
+cloud metadata, multicast ...) and the addresses refused whatever that says (as for the probe),
+and the connection made to that checked address; and the same
 server is not tested again within `cooldown` (30 seconds), nor while a test of it is running on
 any replica. A test runs in the request that asked for it, so it is bounded: each connection
 by the probe's connect and read timeouts together (however slowly the endpoint drips its
@@ -3328,7 +3342,7 @@ endpoint probe has no schedule, so neither does this.
 | `cert-alert.pqc.backfill-on-startup` | `true` | Classify what is cached once started |
 | `cert-alert.pqc.page-size` | `500` | Certificates per page when classifying |
 | `cert-alert.pqc.report-for` | `60s` | How long the report is kept once worked out; a new policy or endpoint test shows at once |
-| `cert-alert.pqc.endpoint-test.refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Never connected to |
+| `cert-alert.pqc.endpoint-test.refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Never connected to; link-local, metadata, unspecified, multicast and broadcast are refused whatever this says |
 | `cert-alert.pqc.endpoint-test.cooldown` | `30s` | Between two tests of one server |
 | `cert-alert.pqc.endpoint-test.history` | `50` | Results kept per server |
 | `cert-alert.pqc.endpoint-test.time-limit` | `60s` | The longest one test asks questions for |
@@ -3578,11 +3592,13 @@ unclaimed, for the next one (`poll-interval`, 30 seconds).
 **Where it may go.** https only; no credentials in the URL. Before saving, and again at every
 send, the host is resolved and every address it resolves to is checked: never loopback,
 link-local (169.254.0.0/16 and fe80::/10, so never a cloud metadata service), the other
-metadata addresses (fd00:ec2::254, 100.100.100.200, Azure's 168.63.129.16), unspecified,
-multicast or broadcast, nor an IPv6 address carrying one of those (IPv4-compatible, 6to4,
-NAT64 - whose embedded IPv4 address is held to the private-network rule too); and never
-Teredo (2001::/32), the local-use NAT64 prefix (64:ff9b:1::/48), or an IPv4-mapped or
-SIIT IPv4-translated (::ffff:0:0/96) address arriving as IPv6. The post
+metadata addresses (AWS's fd00:ec2::254, Google's fd20:ce::254, Alibaba's 100.100.100.200,
+Azure's 168.63.129.16, Oracle's 192.0.0.192), unspecified, multicast or broadcast, nor an
+IPv6 address carrying one of those or loopback (IPv4-compatible, 6to4, NAT64 - whose embedded
+IPv4 address is held to the private-network rule too); and never Teredo (2001::/32), the
+local-use NAT64 prefix (64:ff9b:1::/48), or an IPv4-mapped or SIIT IPv4-translated
+(::ffff:0:0/96) address arriving as IPv6. These are the addresses the probe and revocation
+fetches refuse too. The post
 then goes to the address that was checked - the connection is not made by a second lookup -
 with TLS SNI and certificate hostname verification against the URL's host and the JVM's trust
 store. So a name that pointed somewhere harmless when it was saved and at the metadata
@@ -4321,7 +4337,7 @@ The endpoint probe, under `cert-alert.probe`:
 | `read-timeout`    | `5s`    | How long to wait for the handshake                    |
 | `concurrent`      | `4`     | Probes at once on a replica; more are refused as busy (`503`) |
 | `cooldown`        | `10s`   | How soon the same server may be probed again, on any port (`409` until then) |
-| `refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Addresses never connected to, whatever the entry says |
+| `refused-networks` | loopback, link-local, unspecified, multicast, broadcast | Addresses never connected to, whatever the entry says; link-local, metadata, unspecified, multicast and broadcast are refused whatever this says |
 
 Access, under `cert-alert.security`:
 
@@ -4375,6 +4391,24 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### Every outbound connection refuses the same addresses
+
+- **The endpoint probe and the post-quantum test refuse link-local, cloud metadata,
+  unspecified, multicast and broadcast addresses whatever `refused-networks` says**, as
+  webhooks and revocation fetches already did. A deployment that removed one of those from
+  `cert-alert.probe.refused-networks` or `cert-alert.pqc.endpoint-test.refused-networks` to
+  probe it is refused now; loopback and anything else still follow the list. Azure's
+  168.63.129.16, Alibaba's 100.100.100.200 and the IPv6 metadata addresses are newly refused
+  by the probe by default.
+- **The probe, the post-quantum test and revocation fetches now refuse an IPv6 address
+  carrying one of those addresses, or loopback** (NAT64, 6to4, IPv4-compatible), and Teredo,
+  local-use NAT64 and IPv4-mapped or SIIT addresses arriving as IPv6, as webhooks did.
+  Revocation fetches decoded NAT64 only, and now refuse broadcast too; the probe and the
+  post-quantum test decoded none. `refused-networks` and revocation's `block-private-networks`
+  read an IPv6 address carrying an address they refuse as that address.
+- **Google's fd20:ce::254 and Oracle's 192.0.0.192 join the metadata addresses** that no
+  webhook, fetch or probe goes to.
 
 ### Slack and Teams messages are plain text
 

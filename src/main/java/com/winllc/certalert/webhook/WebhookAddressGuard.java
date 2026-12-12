@@ -1,16 +1,13 @@
 package com.winllc.certalert.webhook;
 
 import com.winllc.certalert.net.AddressRange;
-import com.winllc.certalert.revocation.FetchPolicy;
+import com.winllc.certalert.net.OutboundAddressPolicy;
 import java.io.IOException;
-import java.net.Inet4Address;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,10 +21,10 @@ import org.springframework.stereotype.Component;
  *   <li>https only, with a host and no credentials in the URL;
  *   <li>where {@code cert-alert.webhooks.allowed-hosts} is set, only the hosts it names (by
  *       name, {@code *.suffix}, or address range);
- *   <li>never loopback, link-local (169.254.0.0/16, fe80::/10 - cloud metadata among them),
- *       a cloud metadata address, an unspecified, multicast or broadcast address, nor an
- *       IPv6 address carrying one of those IPv4 addresses inside it - whatever the allowlist
- *       says;
+ *   <li>never loopback, nor any address {@link OutboundAddressPolicy} refuses for every
+ *       outbound connection (link-local and cloud metadata, unspecified, multicast and
+ *       broadcast, an IPv6 address carrying one of those or loopback, Teredo and the like) -
+ *       whatever the allowlist says;
  *   <li>and no private address either, unless the allowlist names the host or its address,
  *       or {@code block-private-networks} is false - or, while it is unset, for a webhook saved
  *       before private addresses were refused by default.
@@ -46,30 +43,6 @@ public class WebhookAddressGuard {
     public interface Resolver {
         InetAddress[] resolve(String host) throws UnknownHostException;
     }
-
-    private static final List<AddressRange> PRIVATE = List.of(
-            AddressRange.parse("10.0.0.0/8"),
-            AddressRange.parse("172.16.0.0/12"),
-            AddressRange.parse("192.168.0.0/16"),
-            AddressRange.parse("100.64.0.0/10"),
-            AddressRange.parse("fc00::/7"),
-            AddressRange.parse("fec0::/10"));
-
-    /**
-     * Never posted to, whatever they carry: Teredo (2001::/32) tunnels to an address that
-     * cannot be read off it reliably, the local-use NAT64 prefix (64:ff9b:1::/48) translates
-     * however the network decides, and an IPv4-mapped address (::ffff:0:0/96) that reached
-     * here as IPv6 is one the JDK did not read as the IPv4 address it is.
-     */
-    private static final List<AddressRange> TRANSLATED = List.of(
-            AddressRange.parse("2001::/32"),
-            AddressRange.parse("64:ff9b:1::/48"));
-
-    private static final AddressRange NAT64 = AddressRange.parse("64:ff9b::/96");
-
-    private static final AddressRange IPV4_COMPATIBLE = AddressRange.parse("::/96");
-    private static final AddressRange SIX_TO_FOUR = AddressRange.parse("2002::/16");
-    private static final AddressRange BROADCAST = AddressRange.parse("255.255.255.255/32");
 
     private final WebhookProperties properties;
     private final Resolver resolver;
@@ -174,74 +147,28 @@ public class WebhookAddressGuard {
         return refusalFor(address, properties.blocksPrivateNetworks(false));
     }
 
-    /** Why this address is not posted to, or null where it may be; private ones only if {@code blockPrivate}. */
+    /**
+     * Why this address is not posted to, or null where it may be; private ones only if
+     * {@code blockPrivate}. Loopback never, and never what {@link OutboundAddressPolicy}
+     * refuses for every outbound connection (OUT-8).
+     */
     String refusalFor(InetAddress address, boolean blockPrivate) {
         if (address.isLoopbackAddress()) {
             return "a loopback address, which webhooks are never sent to";
         }
-        if (address instanceof Inet6Address && (TRANSLATED.stream().anyMatch(range -> range.matches(address))
-                || isMappedIpv4(address))) {
-            return "a Teredo, local-use NAT64, IPv4-mapped or IPv4-translated address, which webhooks are never sent to";
+        String never = OutboundAddressPolicy.refusal(address);
+        if (never != null) {
+            return never + ", which webhooks are never sent to";
         }
-        if (FetchPolicy.isNeverFetched(address) || BROADCAST.matches(address)) {
-            return "a link-local, metadata, unspecified or multicast address, which webhooks are never sent to";
-        }
-        InetAddress embedded = embeddedIpv4(address);
-        if (embedded != null && refusalFor(embedded, false) != null) {
-            return "an IPv6 address carrying " + embedded.getHostAddress() + ", which webhooks are never sent to";
-        }
-        if (blockPrivate && (PRIVATE.stream().anyMatch(range -> range.matches(address))
-                || (embedded != null && PRIVATE.stream().anyMatch(range -> range.matches(embedded))))) {
+        if (blockPrivate && OutboundAddressPolicy.isPrivate(address)) {
             return "a private address, which webhooks are not sent to unless cert-alert.webhooks.allowed-hosts "
                     + "names it (or cert-alert.webhooks.block-private-networks is false)";
         }
         return null;
     }
 
-    /**
-     * An IPv4 address carried in the low 32 bits after ::ffff - whether IPv4-mapped
-     * (::ffff:a.b.c.d, which the JDK normally turns into IPv4) or SIIT's IPv4-translated
-     * form (::ffff:0:a.b.c.d, ::ffff:0:0/96) - held as an IPv6 address.
-     */
-    private static boolean isMappedIpv4(InetAddress address) {
-        byte[] bytes = address.getAddress();
-        if (bytes.length != 16) {
-            return false;
-        }
-        for (int i = 0; i < 8; i++) {
-            if (bytes[i] != 0) {
-                return false;
-            }
-        }
-        boolean mapped = bytes[8] == 0 && bytes[9] == 0 && bytes[10] == (byte) 0xff && bytes[11] == (byte) 0xff;
-        boolean translated = bytes[8] == (byte) 0xff && bytes[9] == (byte) 0xff && bytes[10] == 0 && bytes[11] == 0;
-        return mapped || translated;
-    }
-
     private boolean isRestricted() {
         return !names.isEmpty() || !suffixes.isEmpty() || !ranges.isEmpty();
-    }
-
-    /**
-     * The IPv4 address a NAT64 (64:ff9b::a.b.c.d), IPv4-compatible (::a.b.c.d) or 6to4
-     * (2002:aabb:ccdd::) address carries - held to the same rules, private networks included.
-     */
-    private static InetAddress embeddedIpv4(InetAddress address) {
-        if (!(address instanceof Inet6Address)) {
-            return null;
-        }
-        byte[] bytes = address.getAddress();
-        try {
-            if (NAT64.matches(address) || IPV4_COMPATIBLE.matches(address)) {
-                return Inet4Address.getByAddress(Arrays.copyOfRange(bytes, 12, 16));
-            }
-            if (SIX_TO_FOUR.matches(address)) {
-                return Inet4Address.getByAddress(Arrays.copyOfRange(bytes, 2, 6));
-            }
-        } catch (UnknownHostException e) {
-            return null;
-        }
-        return null;
     }
 
     static URI parse(String url) throws RefusedDestinationException {

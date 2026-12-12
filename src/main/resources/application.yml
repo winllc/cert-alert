@@ -587,8 +587,9 @@ cert-alert:
     max-run-time: 20h
     # Where lists and responders may be fetched from, when set: host names, *.domain, or
     # addresses and ranges (10.20.0.0/16). Empty: wherever the certificates say - except
-    # link-local and cloud metadata addresses, which are never fetched from, and loopback,
-    # which is only fetched from when named here. The hosts of default-ocsp-url and
+    # link-local, cloud metadata, unspecified, multicast and broadcast addresses (and IPv6
+    # forms carrying them), which are never fetched from, and loopback, which is only fetched
+    # from when named here. The hosts of default-ocsp-url and
     # default-crl-url are always allowed. Redirects are followed to http and https only.
     allowed-hosts: ${CERT_ALERT_REVOCATION_ALLOWED_HOSTS:}
     # Refuse private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) unless
@@ -609,7 +610,10 @@ cert-alert:
     concurrent: 4
     cooldown: 10s
     # Never connected to, whatever a directory entry's serverURL says: loopback, link-local
-    # (cloud metadata), unspecified, multicast and broadcast. Remove an entry to allow it.
+    # (cloud metadata), unspecified, multicast and broadcast, and an IPv6 address carrying one
+    # of them. Remove an entry to allow it - except link-local, cloud metadata, unspecified,
+    # multicast and broadcast addresses, which no outbound connection here goes to whatever
+    # this says (README, "What the server is actually serving").
     refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
 
   # Post-quantum compliance (licensed as risk analysis, risky-names; the TLS test as
@@ -634,8 +638,8 @@ cert-alert:
     report-for: 60s
     endpoint-test:
       # Never connected to, whatever a directory entry says: loopback, link-local (cloud
-      # metadata), unspecified, multicast, broadcast. The probe's switch and timeouts
-      # (cert-alert.probe) apply as well.
+      # metadata), unspecified, multicast, broadcast - the last four whatever this says, as
+      # for the probe. The probe's switch and timeouts (cert-alert.probe) apply as well.
       refused-networks: [127.0.0.0/8, "::1/128", 169.254.0.0/16, "fe80::/10", 0.0.0.0/8, "::/128", 224.0.0.0/4, "ff00::/8", 255.255.255.255/32]
       # The same server is not tested again sooner than this, nor while it is being tested,
       # on this replica or another.
