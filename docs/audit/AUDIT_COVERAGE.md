@@ -14,9 +14,9 @@ or the build files was changed. The audit added only `docs/audit/`.
 | 4. Runtime analysis | Done, with limits (§7) | Isolated harness on PostgreSQL 16.15: load, EXPLAIN at 201k rows, browser lifecycle, malformed-input and PoC probes |
 | 5. Cross-layer analysis | Done | 8 shared root causes; the P6 table-draw path traced and measured end to end |
 | 6. Reporting | Done | 9 documents in this folder |
-| 7. Remediation approval | **Pending** | [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md) is proposed, not approved |
-| 8. Implementation | Not started | Waits on approval |
-| 9. Final verification | Not started | Method in TESTING_AND_BENCHMARK_PLAN.md §5 |
+| 7. Remediation approval | Done | Approved as a whole ("Apply all recommended fixes") |
+| 8. Implementation | Done, with three exceptions | Every work item in small batches with regression checks; not done: W3.5's code fix and two parts of W4.6 ([REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status)) |
+| 9. Final verification | Done, with limits (§10) | Suites, scans, CI and the before-and-after load comparison: [TESTING_AND_BENCHMARK_PLAN.md §7](TESTING_AND_BENCHMARK_PLAN.md#7-after-remediation) |
 
 Totals: 121 distinct findings (8 more merged into them by root cause): 1 Critical, 6 High, 33 Medium, 73 Low,
 8 Informational. One lead finding (GEN-6) was lowered to Informational after a runtime re-check refuted part of it.
@@ -119,7 +119,7 @@ Areas that were not covered, or only partly:
 - **No profiling.** JFR, async-profiler and GC logs were not collected. Heap, GC, allocation, thread and pool utilisation under load are therefore unmeasured, and the instructions for collecting them are in TESTING_AND_BENCHMARK_PLAN.md §4.
 - **Benchmark not run.** The repository's `./gradlew benchmark` (`DigestBenchmarkTest`) was not run.
 - **CodeQL.** Results could not be read: the API returned 403.
-- **Dependency vulnerability scan.** Not run locally. The CI image scan (Trivy) passed on the audited commit, and `.trivyignore` was reviewed.
+- **Dependency vulnerability scan.** Not run locally during the audit. The CI image scan (Trivy) passed on the audited commit, and `.trivyignore` was reviewed. Trivy was run locally during remediation (§10).
 - **Webjars.** The frontend reviewer could not find them in the Gradle cache. The lead measured the library sizes and behaviour at runtime instead.
 - **Maven Central.** It throttled the first dependency downloads (HTTP 429). A retry succeeded.
 - **OUT-1 crash loop.** Only the JVM exit was reproduced. Deploying the crafted certificate to a directory and watching an application crash-loop was not.
@@ -138,7 +138,8 @@ in `working/REGISTER.md`.
 | `REGISTER.md` | Lead's consolidated register: merges, GEN findings, severity and confidence changes, cross-cutting root causes |
 | `RUNTIME.md` | Lead's runtime notes: environment, page and asset measurements, lifecycle, load table, scaled EXPLAIN, amplification, end-to-end checks |
 | `SEC.md`, `WEB.md`, `SYNC.md`, `NOTIFY.md`, `OUT.md`, `AUD.md`, `DB.md`, `PQX.md`, `FE.md`, `OPS.md` | The ten reviewers' reports |
-| `load-results.txt`, `explain.txt`, `lifecycle.json`, `pages-pg.json`, `toggle.out`, `toggle-long.out`, `stats-check.out`, `asset-headers.txt` | Raw measurement output |
+| `load-results.txt`, `explain.txt`, `lifecycle.json`, `pages-pg.json`, `toggle.out`, `toggle-long.out`, `stats-check.out`, `asset-headers.txt` | Raw measurement output (audit) |
+| `ab-load-before.txt`, `ab-load-after.txt`, `ab-load-gen7.txt` | Raw output of the final before-and-after load comparison |
 
 The reproduction scripts are in [`tools/`](tools/). Proof-of-concept inputs for the Critical and High denial-of-service
 findings (the crafted certificate generator and the template) are **not** committed. The reports describe them in
@@ -162,3 +163,45 @@ These are rated Potential, or are confirmed only for their mechanism. Each says 
 | FE-10 | Whether a production ingress compresses responses | Check the deployed ingress or proxy configuration |
 | OPS-5, OPS-7, OPS-9 | Configuration confirmed; runtime consequence not seen | Two-replica run (B8) and a Helm install test |
 | PQX-2 | Actuator loggers reachable with a session on the main port | Re-test with the management port not separated |
+
+## 10. Remediation and final verification
+
+Stages 8 and 9, on branch `claude/wonderful-euler-10my1m`. Each work item was implemented as its own batch: by the
+lead, or by an agent working in a separate git worktree whose commits the lead reviewed before merging them. Every
+batch was tested on its own before it was merged.
+
+| Run | Result |
+|---|---|
+| `./gradlew test` on H2, final commit `7c4545b` | 1,543 tests, 0 failed, 10 skipped |
+| `./gradlew test` on PostgreSQL 16.15, set up as CI does, fresh database | 1,543 tests, 0 failed, 2 skipped |
+| `AuditHealthIndicatorTest` with `CERT_ALERT_TEST_FULL_VOLUME` on a 2 MB tmpfs | 6 tests, 0 failed, 0 skipped |
+| `./gradlew a11yTest` (root and `/ca` context path) | 82 page checks, 0 violations, 0 page errors |
+| GitHub Actions, manual runs on the branch | 49006440838 (at `9bf8f80`): all jobs green except the new PostgreSQL image scan step, which was fixed in `1e0a4bd`. 49009416829 (at `7c4545b`): all green on attempt 2; attempt 1's build failed resolving a dependency from Maven Central |
+| Load, before and after (B1), and GEN-7 at its production default | No regression; [TESTING_AND_BENCHMARK_PLAN.md §7.3-7.4](TESTING_AND_BENCHMARK_PLAN.md#73-load-before-and-after-b1) |
+
+Tools added in these stages:
+
+| Tool | Used for |
+|---|---|
+| Trivy 0.75.0 (the version CI pins, checksum-verified) | The old and new UBI runtime bases, the application jar (`trivy rootfs`), PostgreSQL 17.11 and 17.12 images |
+| shellcheck | Release scripts |
+| Helm 3 (`lint --strict`, `template` over every CI values file) | Chart changes (OPS-11, OPS-12, OPS-10) |
+| H2 2.4.240 and PostgreSQL 16 by hand | AUD-4's reset statement; DB-11's runbook (an interrupted V42); AUD-13 at 200,000 legacy rows in a 320 MB heap |
+
+Findings from §9 settled during remediation:
+- **AUD-13.** At 200,000 legacy rows in a 320 MB heap, the new code's old generation stays flat at 89 MB. The old
+  code peaked at 262 MB old generation and 304 of 320 MB in use.
+- **AUD-9.** The deadlock was reproduced on both databases, then fixed.
+- **SYNC-10.** Reproduced with a fake server that drops the paged-results control.
+- **DB-7 and SYNC-13.** Plans checked at 253,000 certificates.
+- **PQX-6 and PQX-7.** Reproduced by tests.
+
+The other §9 items are still open as written.
+
+Limits of the final verification:
+- **Release bundle and Podman.** A manual CI run does not build the release bundle, install it with Podman, or
+  publish. Those steps run on a pull request or a release tag.
+- **Container images.** No container engine here, so no image was built or run locally; the CI image job did both.
+- **CRD catalog pin.** Finding the commit means reading another repository, and this session was not allowed to.
+- **Not re-run at the end.** B2 and B5 to B8, and the frontend runs F1 to F3. The F1 figures for FE-10 are from its
+  own commit.

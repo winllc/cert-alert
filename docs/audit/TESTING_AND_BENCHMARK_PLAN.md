@@ -166,3 +166,141 @@ thread utilisation. To collect them during B2:
 | FE-10 | Versioned assets cause no network request on warm navigation. Compressed transfer of the cold login page is recorded and lower than 692 KB. |
 | OPS-1 | The readiness group excludes `db` (test). B7 with the database slowed leaves pods Ready. |
 | General | Full suites green on H2 and PostgreSQL; no new skipped tests; a11y scan has zero violations and zero page errors. |
+
+## 7. After remediation
+
+Final verification (audit stage 9) of branch `claude/wonderful-euler-10my1m` at `7c4545b`: 86 commits after the
+audited `6c83737` before this document's own update, 214 files changed under `src/main` and 117 under `src/test`.
+Implementation status per work item is in [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status).
+
+### 7.1 Test suites
+
+| Run | Before (`6c83737`) | After (`7c4545b`) |
+|---|---|---|
+| `./gradlew test` on H2 | 1,255 passed, 2 skipped | 1,543 tests, 0 failed, 10 skipped |
+| `./gradlew test` on PostgreSQL 16.15, fresh database, set up as CI does (`SPRING_DATASOURCE_*` and `CERT_ALERT_TEST_POSTGRES_URL`) | 1,256 passed, 1 skipped | 1,543 tests, 0 failed, 2 skipped (5 m 25 s) |
+| `./gradlew a11yTest` | one scan, 0 violations | two scans (root and `server.servlet.context-path=/ca`): 82 page checks, 0 WCAG violations, 0 page errors, 0 requests outside the context path |
+| GitHub Actions, manual run on the branch | n/a (audited commit's own run: all green) | run 49009416829 attempt 2: build, test-postgres (PostgreSQL 17.12), a11y, helm, release-bundle and image all green. The first attempt's build failed resolving a dependency version range from Maven Central, with no change to the build files since a run that passed; re-running the failed job passed. |
+
+The skips on H2 are the 8 PostgreSQL-only tests (plans, migrations, the session time zone check) plus the two
+below; on PostgreSQL they are only `DevLdifGenerator` (a generator, skipped by design) and
+`AuditHealthIndicatorTest.aVolumeThatFillsTurnsItDown`, which needs a small volume that really fills
+(`CERT_ALERT_TEST_FULL_VOLUME`). That test was run separately on the final commit against a 2 MB tmpfs and passed.
+Every test therefore ran on the final commit. One existing test, `CredentialPairTest`, depended on test order (it
+failed after any class that left a server in the shared database) and was fixed (`7c4545b`).
+
+A manual run does not build the release bundle, install it with Podman, or publish anything; those steps run only on
+a pull request or a release tag, and were not exercised for this branch.
+
+### 7.2 Image scans (Trivy 0.75.0, as CI)
+
+| Image | Before | After |
+|---|---|---|
+| Product image (`cert-alert:ci`, UBI 9) | about 60 fixable HIGH/CRITICAL on the old runtime base, 17 of them in `.trivyignore` | 0, with an empty `.trivyignore` |
+| Application jar (`trivy rootfs` on the boot jar) | n/a | 0 fixable HIGH/CRITICAL |
+| Bundled PostgreSQL | 17.11-alpine, not scanned in CI; 33 fixable HIGH/CRITICAL OS findings | 17.12-alpine by digest: 0 OS findings; 26 in its `gosu` binary (Go standard library), reported in the job summary, fixable only upstream |
+
+### 7.3 Load, before and after (B1)
+
+Method as in section 5: the same harness and scenario files for both commits, each on a freshly seeded PostgreSQL
+16.15 database (3,000 people, 1,000 servers), run back to back on the same 4 vCPU container (18:34 to 19:13 UTC). Each
+scenario had one warm-up run, then three 12 s runs at each concurrency. The figures are the medians of the three.
+Every request in both runs was answered 200, with no errors.
+
+| Scenario | c | rps before / after | p50 ms before / after | p95 ms before / after | p99 ms before / after | KB per response before / after | Statuses after |
+|---|---|---|---|---|---|---|---|
+| users_default | 1 | 255 / 265 | 3.7 / 3.6 | 5.0 / 4.7 | 7.7 / 6.5 | 15.7 / 15.7 | 200:9124 |
+| users_default | 10 | 1255 / 1188 | 7.4 / 7.8 | 13.6 / 14.4 | 17.8 / 18.6 | 15.7 / 15.7 | 200:42658 |
+| users_default | 50 | 1255 / 1231 | 36.3 / 37.6 | 95.7 / 96.5 | 124.6 / 130.8 | 15.7 / 15.7 | 200:44179 |
+| users_search | 1 | 109 / 114 | 9.0 / 8.7 | 11.1 / 10.0 | 13.0 / 11.3 | 0.1 / 0.1 | 200:4113 |
+| users_search | 10 | 450 / 462 | 21.3 / 20.8 | 34.5 / 33.9 | 41.9 / 40.6 | 0.1 / 0.1 | 200:16581 |
+| users_search | 50 | 450 / 452 | 108.9 / 108.5 | 213.1 / 212.5 | 273.9 / 288.6 | 0.1 / 0.1 | 200:16428 |
+| users_deep_page | 1 | 204 / 221 | 4.7 / 4.4 | 6.2 / 5.4 | 7.3 / 6.8 | 0.1 / 0.1 | 200:7967 |
+| users_deep_page | 10 | 889 / 958 | 10.6 / 9.9 | 18.4 / 16.9 | 22.7 / 20.8 | 0.1 / 0.1 | 200:34294 |
+| users_deep_page | 50 | 1018 / 1014 | 47.3 / 47.6 | 101.9 / 100.4 | 136.8 / 139.5 | 0.1 / 0.1 | 200:36547 |
+| servers_default | 1 | 271 / 287 | 3.6 / 3.4 | 4.7 / 4.2 | 6.3 / 5.8 | 19.2 / 19.2 | 200:10307 |
+| servers_default | 10 | 1274 / 1332 | 7.4 / 7.1 | 13.3 / 12.5 | 17.1 / 15.8 | 19.2 / 19.2 | 200:47864 |
+| servers_default | 50 | 1328 / 1386 | 35.7 / 34.5 | 79.4 / 78.9 | 101.2 / 100.6 | 19.2 / 19.2 | 200:49940 |
+| pqc_default | 1 | 206 / 200 | 4.7 / 4.9 | 5.7 / 6.1 | 7.2 / 7.6 | 14.3 / 14.3 | 200:7236 |
+| pqc_default | 10 | 867 / 871 | 11.0 / 10.8 | 18.7 / 19.0 | 23.5 / 23.6 | 14.3 / 14.3 | 200:30505 |
+| pqc_default | 50 | 920 / 883 | 51.3 / 53.7 | 132.6 / 136.8 | 167.2 / 165.3 | 14.3 / 14.3 | 200:32081 |
+| certs_api | 1 | 196 / 206 | 5.0 / 4.7 | 6.2 / 5.8 | 8.0 / 7.6 | 53.6 / 53.6 | 200:7395 |
+| certs_api | 10 | 763 / 772 | 12.5 / 12.2 | 21.3 / 21.2 | 26.2 / 26.5 | 53.6 / 53.6 | 200:27842 |
+| certs_api | 50 | 779 / 793 | 61.5 / 60.4 | 156.8 / 151.3 | 183.2 / 175.5 | 53.6 / 53.6 | 200:28736 |
+| unread_count | 1 | 725 / 759 | 1.3 / 1.3 | 1.8 / 1.7 | 2.8 / 2.7 | 0.0 / 0.0 | 200:27162 |
+| unread_count | 10 | 4040 / 4019 | 2.1 / 2.1 | 5.3 / 5.4 | 7.3 / 7.7 | 0.0 / 0.0 | 200:140012 |
+| unread_count | 50 | 4543 / 4704 | 9.3 / 9.2 | 24.7 / 23.3 | 33.7 / 31.4 | 0.0 / 0.0 | 200:169789 |
+| stats_users | 1 | 428 / 461 | 2.3 / 2.1 | 2.9 / 2.7 | 4.0 / 3.5 | 0.1 / 0.1 | 200:16695 |
+| stats_users | 10 | 2016 / 2238 | 4.5 / 4.1 | 9.0 / 8.0 | 12.2 / 10.5 | 0.1 / 0.1 | 200:80630 |
+| stats_users | 50 | 2500 / 2540 | 17.9 / 17.7 | 48.5 / 47.5 | 64.1 / 63.1 | 0.1 / 0.1 | 200:91247 |
+| page_users_html | 1 | 247 / 265 | 3.9 / 3.7 | 5.4 / 4.6 | 6.8 / 6.3 | 27.3 / 27.7 | 200:9483 |
+| page_users_html | 10 | 360 / 431 | 26.2 / 21.7 | 49.9 / 41.7 | 61.4 / 52.7 | 27.3 / 27.7 | 200:15564 |
+| page_users_html | 50 | 355 / 432 | 131.1 / 99.8 | 298.0 / 268.6 | 389.6 / 356.1 | 27.3 / 27.7 | 200:15612 |
+
+What this shows:
+- **No regression.** The bounds, escaping, authorization and audit changes on these paths cost nothing measurable.
+  Every difference in throughput and in p50/p95 on the table draws, the API, the counters and the statistics is
+  within the 10% that section 5 treats as noise, apart from the one below.
+- **`/users` HTML at c=10 and c=50: 20% more throughput** (360 → 431 and 355 → 432 rps; p50 131 → 100 ms at c=50).
+  The cause was not isolated. W2.5 is the change to what this page renders (asset links, and the changelog badge
+  only when its connector is on).
+- **What this run does not show.** The harness runs under the `test` profile, which counts every draw
+  (`table-total-kept-for: 0s`), and trigram search indexes are off by default. GEN-7 is therefore measured
+  separately at its production default in 7.4, and DB-6 is the EXPLAIN result in W2.2 (opt-in).
+
+The audit-time baseline in 1.2 was one run per scenario, with no warm-up, earlier in the day, and its absolute figures
+are lower throughout. Compare within this table, not across the two.
+
+### 7.4 Table totals at their production default (GEN-7)
+
+The final commit again, on another freshly seeded database, with `table-total-kept-for` at its production default
+of 1 minute instead of the `test` profile's 0 s. Same method; medians of three runs; all 200, no errors.
+
+| Scenario | c | rps 0 s / 1 m | p50 ms 0 s / 1 m | p95 ms 0 s / 1 m | p99 ms 0 s / 1 m |
+|---|---|---|---|---|---|
+| users_default | 1 | 265 / 296 | 3.6 / 3.2 | 4.7 / 4.1 | 6.5 / 6.6 |
+| users_default | 10 | 1188 / 1299 | 7.8 / 7.1 | 14.4 / 13.4 | 18.6 / 17.8 |
+| users_default | 50 | 1231 / 1314 | 37.6 / 34.5 | 96.5 / 90.6 | 130.8 / 120.5 |
+| users_search | 1 | 114 / 120 | 8.7 / 8.3 | 10.0 / 9.7 | 11.3 / 11.2 |
+| users_search | 10 | 462 / 475 | 20.8 / 20.2 | 33.9 / 32.9 | 40.6 / 40.9 |
+| users_search | 50 | 452 / 473 | 108.5 / 103.4 | 212.5 / 203.0 | 288.6 / 272.0 |
+| servers_default | 1 | 287 / 307 | 3.4 / 3.2 | 4.2 / 4.0 | 5.8 / 5.8 |
+| servers_default | 10 | 1332 / 1432 | 7.1 / 6.5 | 12.5 / 11.6 | 15.8 / 14.9 |
+| servers_default | 50 | 1386 / 1490 | 34.5 / 31.8 | 78.9 / 77.5 | 100.6 / 96.5 |
+| pqc_default | 1 | 200 / 234 | 4.9 / 4.2 | 6.1 / 5.0 | 7.6 / 6.4 |
+| pqc_default | 10 | 871 / 959 | 10.8 / 9.8 | 19.0 / 17.2 | 23.6 / 21.5 |
+| pqc_default | 50 | 883 / 995 | 53.7 / 47.0 | 136.8 / 124.3 | 165.3 / 158.6 |
+
+Draw throughput is 4-17% higher with the total kept, with lower p50 and p95 throughout. A draw inside the minute runs
+one statement fewer (`TableTotalStatementsTest`). At 3,000 rows that statement is cheap. At the 201,268 rows of the
+scaled EXPLAIN it was 12.1 ms per draw (section 1.2), so the saving grows with the table.
+
+### 7.5 Acceptance criteria (section 6)
+
+| Area | Result |
+|---|---|
+| OUT-1 | Met. Crafted CDP and AKI values, and a 20,000-deep nesting, parse with empty endpoints (regression tests in `74d5d90`); against the old parser the test JVM died ("Requested array size exceeds VM limit"). |
+| NOTIFY-1 | Met by test: the reviewer's two proof-of-concept templates are fixtures and are refused (`5bd983a`). The 5 s and 64 MB figures were not re-measured at the end. |
+| WEB-2 | Met. On the harness after Batch B, 20,000 duplicated columns were answered 400 in 54 ms (baseline 26,861 ms, 200). |
+| WEB-1 / WEB-10 | Met for the status: malformed requests are answered 400 by test (`a4a56d1`). The count of ERROR log lines was not re-checked. |
+| GEN-7 | Met: one statement fewer per draw inside the minute (`TableTotalStatementsTest`), and 7.4. |
+| DB-6 | Met, as opt-in. With trigram indexes on, the rare-term draw uses the BitmapOr plan (`TrigramIndexesTest`) and fell from 490 ms to 0.3 ms at 201k rows. A sweep-like full update took 14-16 s instead of 7 s with the indexes, which is why they are off by default (REMEDIATION_PLAN W2.2). |
+| DB-2 | Met by test: a sweep of an unchanged directory writes no certificate (`CertificateWritesTest`, `2801cdf`). |
+| SEC-2 | Mechanism met by test: no transaction, so no connection, is held during directory calls at sign-in (`CertificateSignInTransactionTest`). B7 (a slowed directory under concurrent sign-ins) was not run. |
+| FE-10 | Partly met. Cold sign-in page 737 KB to 147 KB and first page 822 KB to 216 KB (Playwright, demo profile, measured by `9ceecf9`); conditional requests per warm navigation 13-17 to 1, not 0. The one that remains was not identified. |
+| OPS-1 | Met by test: the readiness group is `readinessState` and `auditLog`, without `db` (`ObservabilityTest`). B7 with a slowed database was not run. |
+| General | Met: full suites green on H2 and PostgreSQL, every test ran (7.1), and the accessibility scans have no violations or page errors. |
+
+### 7.6 Not measured at the end
+
+- B2 (sustained load with JFR and GC logs), B5 (1M audit rows), B6 (`./gradlew benchmark`), B7 (slow LDAP or
+  database) and B8 (two replicas): not run, for the reasons in section 4 and AUDIT_COVERAGE.md §7. The memory
+  findings were checked one at a time instead (OUT-2, NOTIFY-1, AUD-13; see their commits).
+- F1 to F3 (frontend transfer, lifecycle, throttled devices) were not repeated on the final commit; FE-10's figures
+  above are from its own commit.
+- The release bundle build and its Podman install run in CI only on a pull request or a release tag, and were not
+  run for this branch.
+
+Raw output of 7.3 and 7.4 is in [`working/ab-load-before.txt`](working/ab-load-before.txt),
+[`working/ab-load-after.txt`](working/ab-load-after.txt) and [`working/ab-load-gen7.txt`](working/ab-load-gen7.txt);
+the runner is [`tools/run-load3.sh`](tools/run-load3.sh).

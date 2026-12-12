@@ -122,7 +122,7 @@ commit `6c83737`. Each change was checked against something that showed the prob
 regression test for code, and a CI check or a recorded command for build and deployment files. The commit message of
 each says which, and why the change is shaped as it is. A "deviation" is where the change differs from what this plan
 proposed; the reason is given with it. Final verification is in
-[TESTING_AND_BENCHMARK_PLAN.md §8](TESTING_AND_BENCHMARK_PLAN.md#8-after-remediation).
+[TESTING_AND_BENCHMARK_PLAN.md §7](TESTING_AND_BENCHMARK_PLAN.md#7-after-remediation).
 
 | Item | Findings | Status | Commits | Deviations and notes |
 |---|---|---|---|---|

@@ -13,7 +13,7 @@ possible, in an isolated runtime harness using synthetic data.
 every work item, each change with a regression check. Three things were not done: the license library's code fix
 (W3.5; it is maintained in another repository), the CRD catalog pin, and Gradle dependency verification (both part of
 W4.6). [REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status) lists each item's commits and how each change
-differs from what was proposed. [TESTING_AND_BENCHMARK_PLAN.md §8](TESTING_AND_BENCHMARK_PLAN.md#8-after-remediation)
+differs from what was proposed. [TESTING_AND_BENCHMARK_PLAN.md §7](TESTING_AND_BENCHMARK_PLAN.md#7-after-remediation)
 gives the final test runs and the before-and-after measurements. The findings below describe the audited commit.
 
 | Document | Content |
