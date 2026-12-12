@@ -193,7 +193,11 @@ public class AuditSinks {
         };
     }
 
-    /** Writes committed lines, in seq order. */
+    /**
+     * Writes one transaction's committed lines, in seq order. Each transaction writes its own
+     * after its commit, on its own thread, so the lines of two committing at once can come out
+     * in either order: a reader of stdout or the file orders by {@code seq}, not by position.
+     */
     void emit(List<String> lines, long lastSeq) {
         if (lines.isEmpty() || (!stdout.enabled && !file.enabled)) {
             return;

@@ -4102,8 +4102,13 @@ CertAlert keeps a complete, tamper-evident audit trail in the format every ENS p
 **`ens-audit/1`**: one JSON object per event, numbered by `seq` without gaps and chained by
 SHA-256, so an edited or deleted record shows. Administrators search, inspect, export and
 verify it at **`/admin/audit`**; Splunk or any SIEM receives it over HEC or syslog, pulls it
-from an API, or reads it from stdout or a file. The full format and the Splunk set-up are on
-the documentation site: [audit-logging.md](https://github.com/winllc/ens-apps-documentation/blob/master/docs/audit-logging.md).
+from an API, or reads it from stdout or a file. The chain has no key - anyone can recompute
+it - so it does not stand against somebody who can write the database: they can rewrite
+events, the hashes after them and the chain head together, and verification still passes.
+Against them, the evidence is the copies outside the database: the SIEM, the file, a collector
+reading stdout. Keep at least one where the database's administrators cannot change it. The
+full format and the Splunk set-up are on the documentation site:
+[audit-logging.md](https://github.com/winllc/ens-apps-documentation/blob/master/docs/audit-logging.md).
 
 ```json
 {"schema":"ens-audit/1","id":"…","seq":1234,"time":"2026-10-16T02:10:11.123Z","product":"certalert",
@@ -4183,7 +4188,7 @@ read-only included, since the audit trail is not a licensed feature:
 | `ENS_AUDIT_FILE` | empty (off) | a JSONL file, e.g. `/var/log/ens/certalert/audit.jsonl`, rotated daily or at 100 MB |
 | `ENS_AUDIT_FILE_KEEP` | `30` | days of rotated files kept |
 | `ENS_AUDIT_FILE_MAX_TOTAL` | `800MB` | the most the rotated files may add up to; the oldest go first. Keep it below the volume's size |
-| `ENS_AUDIT_RETENTION_DAYS` | `0` (forever) | prune events older than this, daily, once every forwarding output has delivered them; never the newest. `cert-alert.audit.retention.*` still applies while this is 0 |
+| `ENS_AUDIT_RETENTION_DAYS` | `0` (forever) | prune events older than this, daily, once every forwarding output (HEC, syslog) has delivered them; never the newest. Pull API readers are not waited for: they are told what was pruned (`prunedThrough`). `cert-alert.audit.retention.*` still applies while this is 0 |
 | `ENS_AUDIT_SPLUNK_URL` | empty (off) | Splunk HEC, e.g. `https://splunk.example:8088`; posts batches of up to 100 to `/services/collector/event` |
 | `ENS_AUDIT_SPLUNK_TOKEN` / `ENS_AUDIT_SPLUNK_TOKEN_FILE` | | the HEC token, or a file holding it |
 | `ENS_AUDIT_SPLUNK_INDEX` | empty | |
@@ -4201,7 +4206,9 @@ fifteen minutes records `audit.delivery-failed`, and `audit.delivery-recovered` 
 back. An event HEC refuses on its own (400 or 413) is set aside so the rest still arrive: it is
 recorded as `audit.delivery-skipped` with its sequence number, and can be read from the pull
 API. A syslog event too large for one UDP datagram (8 KiB) is sent as a stub carrying its
-`seq`, action, hash and size. Stdout and the file are written just after each commit. Startup logs one line per
+`seq`, action, hash and size. Stdout and the file are written just after each commit, each
+transaction's events in seq order; two transactions committing at once can write theirs in
+either order, so order by `seq` rather than by position. Startup logs one line per
 output saying whether it is on; the token is never logged. TLS trusts the JVM's trust store.
 
 A write to the file that fails - a full or vanished volume - is logged, shown against the
@@ -4232,9 +4239,12 @@ Any one of these:
 - **Pull API** — create a token on `/admin/audit`, then
   `GET /api/audit/events?after=<seq>&limit=<1..1000>` with `Authorization: Bearer <token>`.
   NDJSON by default, one event per line in seq order; with `Accept: application/json`,
-  `{"events":[…],"next":<seq>}`. Ask again with `after` set to the last seq you have. It needs
-  no session or CSRF token, works while the application is unlicensed, and is not itself
-  audited (the token's last use is recorded instead).
+  `{"events":[…],"next":<seq>,"prunedThrough":<seq>}` (NDJSON has them in the `X-Audit-Next`
+  and `X-Audit-Pruned-Through` headers). Ask again with `after` set to the last seq you have.
+  Retention waits for HEC and syslog, not for a reader of this API: `prunedThrough` is the last
+  seq retention has deleted, so when it is above your `after`, the events up to it that did
+  not come back are gone. It needs no session or CSRF token, works while the application is
+  unlicensed, and is not itself audited (the token's last use is recorded instead).
 
 ## Configuration
 
@@ -4405,12 +4415,16 @@ class SlackAlertNotifier implements AlertNotifier {
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
 
-### Audit delivery: no backlog for stdout and the file
+### Audit delivery: no backlog for stdout and the file; the pull API says what was pruned
 
 - **`/api/v1/admin/audit/delivery` sends `"backlog": null` for stdout and the file**, and the
   page shows n/a. Each replica writes them as its events commit, so nothing waits for them; the
   number it sent counted the whole trail since that replica started, and every event the other
   replicas wrote, as waiting. Splunk and syslog still have a number.
+- **The SIEM pull API (`/api/audit/events`) adds `prunedThrough`** to its JSON and an
+  `X-Audit-Pruned-Through` header to NDJSON: the last seq retention has deleted. Retention does
+  not wait for pull readers, so a reader whose `after` is below it has lost the events between.
+  Nothing else in the response changes.
 
 ### Every outbound connection refuses the same addresses
 

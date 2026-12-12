@@ -23,6 +23,12 @@ import java.util.Map;
  *   <li>{@code hash = hex(SHA-256(UTF-8(prevHash + "\n" + body)))}.
  *   <li>The line is the body with its final {@code }} replaced by {@code ,"hash":"<hash>"}}.
  * </ul>
+ *
+ * <p>The hash has no key: the format is shared, and anyone can recompute it. So the chain shows
+ * an event edited or deleted on its own, but whoever can write the database can rewrite events,
+ * the hashes after them and the {@code audit_chain_head} row together, and verification then
+ * passes. Against that, the evidence is the copies kept outside the database: the SIEM, the
+ * file, a collector reading stdout.
  */
 public final class AuditFormat {
 
