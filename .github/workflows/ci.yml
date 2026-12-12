@@ -477,7 +477,8 @@ jobs:
           # uses to drop root) are built upstream; what is found there is reported here, for a
           # newer image to fix, and does not stop a release that cannot change it.
           pin=$(awk '$1 == "FROM" { print $2; exit }' deploy/postgres/Dockerfile)
-          image="${pin%:*}@${pin#*@}"
+          ref=${pin%@*}                   # repository:tag
+          image="${ref%:*}@${pin#*@}"   # repository@sha256:...
           trivy image --no-progress --scanners vuln --pkg-types os \
             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
           trivy image --no-progress --scanners vuln --pkg-types library \
