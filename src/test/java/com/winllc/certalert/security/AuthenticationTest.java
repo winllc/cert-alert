@@ -476,7 +476,9 @@ class AuthenticationTest {
     /**
      * Five failures in a row for one name are an alert. They are counted under the name typed -
      * the uid - and a person signs in as their address; signing in still starts the count
-     * again, so one typo afterwards is not the fifth.
+     * again, so one typo afterwards is not the fifth. Repeated failures are collapsed into one
+     * event (AUD-5), but the first alert is written at once: had the count carried on, it
+     * would be in the trail.
      */
     @Test
     void signingInStartsTheCountOfFailedPasswordsAgain() throws Exception {
@@ -492,8 +494,8 @@ class AuthenticationTest {
                 .filter(event -> "auth.login".equals(event.action()))
                 .filter(event -> event.line().contains("\"outcome\":\"failure\"") && event.line().contains("\"boss\""))
                 .toList();
-        assertThat(failures).hasSize(5);
-        assertThat(failures.getLast().severity()).isNotEqualTo("alert");
+        assertThat(failures).isNotEmpty();
+        assertThat(failures).extracting(StoredEvent::severity).doesNotContain("alert");
     }
 
     @Test
