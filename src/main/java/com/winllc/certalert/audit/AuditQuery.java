@@ -1,6 +1,9 @@
 package com.winllc.certalert.audit;
 
 import com.winllc.certalert.domain.AuditEvent;
+import com.winllc.certalert.repository.LikePatterns;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -11,6 +14,9 @@ import org.springframework.data.jpa.domain.Specification;
 /**
  * The audit page's filters: a stretch of time, category, action, outcome, severity, actor and
  * target (contains), source address, and free text over the event's JSON. Every one optional.
+ * The contains filters take what is typed literally: an {@code _} or {@code %} is that
+ * character, and a DN with an escaped comma ({@code cn=Smith\, John}) is found as written
+ * ({@link LikePatterns}).
  *
  * @param from inclusive
  * @param to exclusive
@@ -50,20 +56,20 @@ public record AuditQuery(
                 where.add(builder.equal(root.get("sourceIp"), sourceIp.trim()));
             }
             if (present(actor)) {
-                String pattern = like(actor);
+                String pattern = LikePatterns.contains(actor);
                 where.add(builder.or(
-                        builder.like(builder.lower(root.get("actorId")), pattern),
-                        builder.like(builder.lower(root.get("actor")), pattern)));
+                        contains(builder, root.get("actorId"), pattern),
+                        contains(builder, root.get("actor"), pattern)));
             }
             if (present(target)) {
-                String pattern = like(target);
+                String pattern = LikePatterns.contains(target);
                 where.add(builder.or(
-                        builder.like(builder.lower(root.get("targetId")), pattern),
-                        builder.like(builder.lower(root.get("subjectName")), pattern),
-                        builder.like(builder.lower(root.get("targetType")), pattern)));
+                        contains(builder, root.get("targetId"), pattern),
+                        contains(builder, root.get("subjectName"), pattern),
+                        contains(builder, root.get("targetType"), pattern)));
             }
             if (present(text)) {
-                where.add(builder.like(builder.lower(root.get("line")), like(text)));
+                where.add(contains(builder, root.get("line"), LikePatterns.contains(text)));
             }
             return builder.and(where.toArray(Predicate[]::new));
         };
@@ -96,7 +102,7 @@ public record AuditQuery(
 
     private static void equal(
             List<Predicate> where,
-            jakarta.persistence.criteria.CriteriaBuilder builder,
+            CriteriaBuilder builder,
             jakarta.persistence.criteria.Path<String> path,
             String value) {
         if (present(value)) {
@@ -108,8 +114,8 @@ public record AuditQuery(
         return value != null && !value.isBlank();
     }
 
-    private static String like(String value) {
-        String escaped = value.trim().toLowerCase(Locale.ROOT);
-        return "%" + escaped + "%";
+    /** The column, lowercased, holding the term the pattern was made from (LikePatterns.contains). */
+    private static Predicate contains(CriteriaBuilder builder, Expression<String> column, String pattern) {
+        return builder.like(builder.lower(column), pattern, LikePatterns.ESCAPE);
     }
 }

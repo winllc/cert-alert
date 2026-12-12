@@ -5,7 +5,6 @@ import com.winllc.certalert.domain.AuditEvent;
 import com.winllc.certalert.domain.OwnerType;
 import java.time.Instant;
 import java.util.Collection;
-import java.util.Locale;
 import org.springframework.data.jpa.domain.Specification;
 
 /**
@@ -41,16 +40,18 @@ public final class AuditSpecifications {
 
     /**
      * What it was about, by name or by distinguished name - the two the record carries,
-     * copied in when it was written so they survive the entry being pruned.
+     * copied in when it was written so they survive the entry being pruned. The term is
+     * matched as typed ({@link LikePatterns}): a DN as LDAP writes it, escaped comma and all,
+     * finds that DN, and an {@code _} is an underscore rather than any character.
      */
     public static Specification<AuditEvent> subjectLike(String term) {
         if (term == null || term.isBlank()) {
             return (root, query, builder) -> null;
         }
-        String pattern = "%" + term.trim().toLowerCase(Locale.ROOT) + "%";
+        String pattern = LikePatterns.contains(term);
         return (root, query, builder) -> builder.or(
-                builder.like(builder.lower(root.get("subjectName")), pattern),
-                builder.like(builder.lower(root.get("subjectDn")), pattern));
+                builder.like(builder.lower(root.get("subjectName")), pattern, LikePatterns.ESCAPE),
+                builder.like(builder.lower(root.get("subjectDn")), pattern, LikePatterns.ESCAPE));
     }
 
     /**
@@ -61,8 +62,8 @@ public final class AuditSpecifications {
         if (term == null || term.isBlank()) {
             return (root, query, builder) -> null;
         }
-        String pattern = "%" + term.trim().toLowerCase(Locale.ROOT) + "%";
-        return (root, query, builder) -> builder.like(builder.lower(root.get("actor")), pattern);
+        String pattern = LikePatterns.contains(term);
+        return (root, query, builder) -> builder.like(builder.lower(root.get("actor")), pattern, LikePatterns.ESCAPE);
     }
 
     /**

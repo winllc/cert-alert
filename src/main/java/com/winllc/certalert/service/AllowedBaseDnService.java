@@ -5,6 +5,7 @@ import com.winllc.certalert.audit.AuditLog;
 import com.winllc.certalert.audit.AuditRecord;
 import com.winllc.certalert.domain.AllowedBaseDn;
 import com.winllc.certalert.repository.AllowedBaseDnRepository;
+import com.winllc.certalert.repository.LikePatterns;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.TypedQuery;
@@ -272,19 +273,15 @@ public class AllowedBaseDnService {
                 inside.append(" or ");
             }
             inside.append(spelled).append(" = :base").append(i)
-                    .append(" or ").append(spelled).append(" like :under").append(i).append(" escape '!'");
+                    .append(" or ").append(spelled).append(" like :under").append(i)
+                    .append(" escape '").append(LikePatterns.ESCAPE).append('\'');
         }
         TypedQuery<Long> query = entityManager.createQuery(
                 "select count(e) from " + entity + " e where not (" + inside + ")", Long.class);
         for (int i = 0; i < bases.size(); i++) {
             query.setParameter("base" + i, bases.get(i));
-            query.setParameter("under" + i, "%," + escapeLike(bases.get(i)));
+            query.setParameter("under" + i, "%," + LikePatterns.literal(bases.get(i)));
         }
         return Optional.ofNullable(query.getSingleResult()).orElse(0L);
-    }
-
-    /** A base DN as text a LIKE pattern matches literally, escaped with {@code !}. */
-    private static String escapeLike(String text) {
-        return text.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 }
