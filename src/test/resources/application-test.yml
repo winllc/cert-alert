@@ -59,6 +59,10 @@ cert-alert:
   probe:
     refused-networks: [169.254.0.0/16]
     cooldown: 0s
+  # Tests change a table and read its total at once, under one shared context; a total kept
+  # from the test before would be the wrong number. DataTablesDrawsTest covers the keeping.
+  api:
+    table-total-kept-for: 0s
   pqc:
     backfill-on-startup: false
     endpoint-test:

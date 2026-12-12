@@ -782,6 +782,9 @@ cert-alert:
     # certificates, audit records), page and count together. Ordinary draws take well under a
     # second; this stops one request occupying a connection for minutes.
     table-query-timeout-seconds: ${CERT_ALERT_API_TABLE_QUERY_TIMEOUT_SECONDS:30}
+    # How long a search table's "of N total" figure is kept before the whole table is counted
+    # again: one count(*) a minute per table rather than one per draw. 0s counts every draw.
+    table-total-kept-for: 1m
 
   # Outbound webhooks for expiry alerts and job results, configured on Admin > Integrations.
   # Signed with HMAC-SHA256; https only; never to loopback, link-local or metadata addresses.

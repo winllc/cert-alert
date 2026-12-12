@@ -54,6 +54,7 @@ public class DirectoryDataTablesController {
     private final Licensing licensing;
     private final ApiProperties apiProperties;
     private final Clock clock;
+    private final DataTablesDraws draws;
 
     public DirectoryDataTablesController(
             DirectoryUserRepository userRepository,
@@ -61,13 +62,15 @@ public class DirectoryDataTablesController {
             ServerContactRepository contactRepository,
             Licensing licensing,
             ApiProperties apiProperties,
-            Clock clock) {
+            Clock clock,
+            DataTablesDraws draws) {
         this.userRepository = userRepository;
         this.serverRepository = serverRepository;
         this.contactRepository = contactRepository;
         this.licensing = licensing;
         this.apiProperties = apiProperties;
         this.clock = clock;
+        this.draws = draws;
     }
 
     @PostMapping("/users")
@@ -95,7 +98,7 @@ public class DirectoryDataTablesController {
         filter = filter.and(DirectorySpecifications.namedAsPointOfContactBy(poc));
         filter = filter.and(riskFilter(risk));
         filter = filter.and(DirectorySpecifications.inProject(projectFilter(projectId), "members"));
-        return DataTablesRequests.checked(userRepository.findAll(input, filter, null, DirectoryUserRow::from));
+        return draws.draw("users", userRepository, userRepository::count, input, filter, DirectoryUserRow::from);
     }
 
     @PostMapping("/servers")
@@ -125,7 +128,7 @@ public class DirectoryDataTablesController {
         filter = filter.and(DirectorySpecifications.inProject(projectFilter(projectId), "servers"));
 
         return withContactCounts(
-                DataTablesRequests.checked(serverRepository.findAll(input, filter, null, DirectoryServerRow::from)));
+                draws.draw("servers", serverRepository, serverRepository::count, input, filter, DirectoryServerRow::from));
     }
 
     /**
