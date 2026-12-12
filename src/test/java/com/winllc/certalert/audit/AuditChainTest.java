@@ -380,4 +380,175 @@ class AuditChainTest {
         assertThat(repository.countBySubjectTypeAndSubjectId(com.winllc.certalert.domain.OwnerType.SERVER, 42L))
                 .isEqualTo(2);
     }
+
+    // --- a long history from before the format (AUD-13) ---------------------------------------
+
+    @Autowired
+    private org.springframework.context.ApplicationContext context;
+
+    /** The stdout and file outputs, counting the lines each emission hands them instead. */
+    static final class CountingSinks extends AuditSinks {
+
+        final List<Integer> emitted = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        CountingSinks(EnsAuditProperties properties) {
+            super(properties, java.time.Clock.systemUTC());
+        }
+
+        @Override
+        void emit(List<String> lines, long lastSeq) {
+            emitted.add(lines.size());
+        }
+
+        int total() {
+            return emitted.stream().mapToInt(Integer::intValue).sum();
+        }
+    }
+
+    /**
+     * Another instance of the writer on the same database, as a replica that has just started
+     * is: it has not chained the history yet, and numbers {@code batch} rows per transaction.
+     */
+    private AuditLog replica(AuditSinks sinks, int batch) {
+        AuditLog replica = new AuditLog(transactions, sinks,
+                context.getBean(com.enssolutions.license.LicenseManager.class),
+                context.getBeanProvider(org.springframework.boot.info.BuildProperties.class),
+                context.getBeanProvider(AuditDeliveryService.class),
+                context.getBeanProvider(com.winllc.certalert.observability.EnsMetrics.class),
+                java.time.Clock.systemUTC());
+        // The shared EntityManager, as the context gives the AuditLog bean.
+        context.getAutowireCapableBeanFactory().autowireBean(replica);
+        replica.historyBatch(batch);
+        return replica;
+    }
+
+    /**
+     * Rows as the application wrote them before ens-audit/1: no seq. Three to a timestamp, and
+     * the later ids the older, so their order is by time and then id, never by id alone.
+     *
+     * @return their ids, oldest first
+     */
+    private List<Long> seedHistory(int rows) {
+        // Clear of the ids the application hands out; each test starts from an empty table.
+        long firstId = 700_000_000L;
+        Instant start = Instant.parse("2024-01-01T00:00:00Z");
+        List<Object[]> values = new java.util.ArrayList<>();
+        for (int i = 0; i < rows; i++) {
+            values.add(new Object[] {firstId + i, java.sql.Timestamp.from(start.plusSeconds((rows - i) / 3)),
+                "CONTACT_ADDED", "SERVER", 42L, "cn=web01,ou=servers", "web01", "alice@example.gov",
+                "Added contact " + i});
+        }
+        jdbc.batchUpdate("insert into audit_event (id, occurred_at, action, subject_type, subject_id, subject_dn, "
+                + "subject_name, actor, summary) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", values);
+        return jdbc.queryForList("select id from audit_event where seq is null order by occurred_at, id", Long.class);
+    }
+
+    /** The ids numbered after {@code head}, in seq order. */
+    private List<Long> numberedAfter(long head) {
+        return jdbc.queryForList("select id from audit_event where seq > ? order by seq", Long.class, head);
+    }
+
+    /**
+     * The whole history used to be read, numbered and held - every line of it, to be emitted
+     * after one commit - in a single transaction holding the head lock. It goes a batch at a
+     * time now, each committed and its lines emitted before the next is read: nothing held
+     * grows with the length of the history.
+     */
+    @Test
+    void aLongHistoryIsChainedInCommittedBatchesNeverHeldAllAtOnce() {
+        List<Long> oldestFirst = seedHistory(1_050);
+        long head = store.headSeq();
+        CountingSinks sinks = new CountingSinks(properties);
+
+        replica(sinks, 100).chainHistory();
+
+        assertThat(sinks.emitted).hasSize(11).allMatch(lines -> lines <= 100);
+        assertThat(sinks.total()).isEqualTo(1_050);
+        assertThat(numberedAfter(head)).isEqualTo(oldestFirst);
+        assertThat(store.after(head, 1).getFirst().line()).contains("\"migrated\":true");
+        AuditVerifier.Result result = verifier.verify();
+        assertThat(result.intact()).as(result.summary()).isTrue();
+        assertThat(result.lastSeq()).isEqualTo(head + 1_050);
+    }
+
+    /** A run that stops part way keeps the batches it committed; the next carries on from them. */
+    @Test
+    void anInterruptedHistoryChainingKeepsWhatItDidAndResumes() {
+        List<Long> oldestFirst = seedHistory(1_050);
+        long head = store.headSeq();
+        // The 450th oldest cannot be read: the fifth batch of 100 fails on it.
+        long unreadable = oldestFirst.get(449);
+        jdbc.update("update audit_event set action = 'NOT_AN_ACTION' where id = ?", unreadable);
+        AuditLog replica = replica(new CountingSinks(properties), 100);
+
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(replica::chainHistory)
+                    .isInstanceOf(RuntimeException.class);
+
+            assertThat(numberedAfter(head)).isEqualTo(oldestFirst.subList(0, 400));
+            assertThat(verifier.verify().intact()).isTrue();
+        } finally {
+            // Readable again, whatever happened: an unreadable row fails every test after this one.
+            jdbc.update("update audit_event set action = 'CONTACT_ADDED' where id = ?", unreadable);
+        }
+        replica.chainHistory();
+
+        assertThat(numberedAfter(head)).isEqualTo(oldestFirst);
+        assertThat(verifier.verify().intact()).isTrue();
+    }
+
+    /**
+     * Replicas starting together each chain the history: they take turns at the head lock, each
+     * batch numbering the oldest rows still unnumbered, so every row is numbered once, in order.
+     */
+    @Test
+    void replicasChainingTheHistoryAtOnceNumberEachRowOnceInOrder() throws Exception {
+        List<Long> oldestFirst = seedHistory(1_050);
+        long head = store.headSeq();
+        CountingSinks first = new CountingSinks(properties);
+        CountingSinks second = new CountingSinks(properties);
+        AuditLog one = replica(first, 50);
+        AuditLog other = replica(second, 50);
+
+        java.util.concurrent.ExecutorService threads = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<?> a = threads.submit(one::chainHistory);
+            java.util.concurrent.Future<?> b = threads.submit(other::chainHistory);
+            a.get(2, java.util.concurrent.TimeUnit.MINUTES);
+            b.get(2, java.util.concurrent.TimeUnit.MINUTES);
+        } finally {
+            threads.shutdownNow();
+        }
+
+        assertThat(first.total() + second.total()).isEqualTo(1_050);
+        assertThat(numberedAfter(head)).isEqualTo(oldestFirst);
+        AuditVerifier.Result result = verifier.verify();
+        assertThat(result.intact()).as(result.summary()).isTrue();
+    }
+
+    /**
+     * An append made while history is still unnumbered - before startup has chained it, or after
+     * startup's run failed - numbers one batch of it ahead of its own events, not all of it.
+     */
+    @Test
+    void anAppendBeforeTheHistoryIsChainedNumbersOneBatchOfItFirst() {
+        List<Long> oldestFirst = seedHistory(250);
+        long head = store.headSeq();
+        CountingSinks sinks = new CountingSinks(properties);
+        AuditLog replica = replica(sinks, 100);
+
+        replica.record(event("test.during-history"));
+
+        assertThat(sinks.emitted).containsExactly(101);
+        assertThat(store.after(head + 100, 1).getFirst().action()).isEqualTo("test.during-history");
+
+        replica.chainHistory();
+
+        assertThat(sinks.emitted).containsExactly(101, 100, 50);
+        List<Long> numbered = numberedAfter(head);
+        assertThat(numbered).hasSize(251);
+        assertThat(numbered.subList(0, 100)).isEqualTo(oldestFirst.subList(0, 100));
+        assertThat(numbered.subList(101, 251)).isEqualTo(oldestFirst.subList(100, 250));
+        assertThat(verifier.verify().intact()).isTrue();
+    }
 }

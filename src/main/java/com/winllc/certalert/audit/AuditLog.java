@@ -9,13 +9,13 @@ import com.winllc.certalert.service.AuditActors;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.TypedQuery;
 import java.net.InetAddress;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -53,17 +53,31 @@ import org.springframework.transaction.support.TransactionTemplate;
  * nothing changes unaudited. {@link #recordQuietly} is for system and job events: it writes
  * in a transaction of its own and logs, rather than throws, when it cannot.
  *
- * <p><b>History.</b> Rows written before the format existed have no seq. The first append
- * after startup (and startup itself, see {@link AuditStartup}) numbers and chains them,
- * oldest first, ahead of anything new; each keeps its time and carries
- * {@code details.migrated=true}.
+ * <p><b>History.</b> Rows written before the format existed have no seq. Startup (see
+ * {@link AuditStartup}) numbers and chains them, oldest first, {@link #HISTORY_BATCH} at a time:
+ * each batch in a transaction of its own, which takes the head lock, numbers the next rows,
+ * commits, and hands their lines to the outputs before the next begins. A long history from an
+ * old installation therefore never sits in memory, nor in one transaction holding the lock
+ * that every writer waits for; an interrupted run keeps what it committed, and the next start
+ * carries on from there; and replicas starting together take turns at the lock, each batch
+ * numbering whatever is oldest and still unnumbered. An append made before that is done first
+ * numbers the next batch itself, ahead of its own events, so the history is finished even
+ * where startup's run failed. Each row keeps its time and carries {@code details.migrated=true}.
  */
 @Service
 public class AuditLog {
 
     private static final Logger log = LoggerFactory.getLogger(AuditLog.class);
 
-    private static final int MIGRATION_CHUNK = 500;
+    /**
+     * Rows from before the format numbered in one transaction. Small enough that a batch holds
+     * the head lock for well under a second, so writers waiting behind it are not held up for
+     * long (nor past H2's two-second lock timeout).
+     */
+    static final int HISTORY_BATCH = 1_000;
+
+    /** How often, in rows, a long history's chaining reports its progress. */
+    private static final int HISTORY_PROGRESS = 10_000;
 
     /**
      * How long a writer waits for the chain-head lock. Each holder has it for the moment it
@@ -89,6 +103,7 @@ public class AuditLog {
     private volatile AuditFormat.Origin origin;
     private volatile boolean historyChained;
     private volatile Duration headLockTimeout = HEAD_LOCK_TIMEOUT;
+    private volatile int historyBatch = HISTORY_BATCH;
 
     public AuditLog(
             PlatformTransactionManager transactions,
@@ -147,11 +162,51 @@ public class AuditLog {
     }
 
     /**
-     * Numbers and chains whatever history predates the format. Run at startup; harmless to
-     * run again.
+     * Numbers and chains whatever history predates the format, a batch at a time, each
+     * committed and its lines emitted before the next. Run at startup; harmless to run again,
+     * and on several replicas at once. Throws when a batch fails, keeping the batches before it.
      */
     public void chainHistory() {
-        independent.executeWithoutResult(status -> pending().touch());
+        Long waiting = independent.execute(status -> entityManager
+                .createQuery("select count(e) from AuditEvent e where e.seq is null", Long.class)
+                .getSingleResult());
+        if (waiting == null || waiting == 0) {
+            historyChained = true;
+            return;
+        }
+        int batchSize = historyBatch;
+        log.info("Chaining {} audit record(s) from before ens-audit/1 into the audit trail, {} at a time",
+                waiting, batchSize);
+        HistoryCursor after = null;
+        long chained = 0;
+        try {
+            while (true) {
+                HistoryCursor from = after;
+                HistoryBatch batch = java.util.Objects.requireNonNull(
+                        independent.execute(status -> chainHistory(lockHead(), from, batchSize)));
+                // Committed: its lines go out now, and are not kept for the batches after it.
+                emit(batch.lines(), batch.lastSeq());
+                chained += batch.lines().size();
+                if (batch.last()) {
+                    break;
+                }
+                after = batch.after();
+                if (chained % HISTORY_PROGRESS < batchSize) {
+                    log.info("Chained {} of {} audit record(s) from before ens-audit/1", chained, waiting);
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Chained {} of {} audit record(s) from before ens-audit/1 before failing; the rest are "
+                    + "chained with the next event or at the next start", chained, waiting);
+            throw e;
+        }
+        historyChained = true;
+        log.info("Chained {} audit record(s) from before ens-audit/1 into the audit trail", chained);
+    }
+
+    /** Rows from before the format numbered per transaction: a test's. */
+    void historyBatch(int rows) {
+        this.historyBatch = Math.max(1, rows);
     }
 
     /** How long an origin without the installation id is used before the id is asked for again. */
@@ -234,7 +289,7 @@ public class AuditLog {
     }
 
     /** Appends under the chain-head lock. Runs just before the transaction commits. */
-    private Written write(List<AuditRecord> events, boolean forceHistory) {
+    private Written write(List<AuditRecord> events) {
         // The transaction's own changes go to the database first, taking their row locks before
         // the head's, as every transaction then does. Flushed after the head was locked, a change
         // to a row another transaction had already flushed waited for that transaction while
@@ -243,10 +298,13 @@ public class AuditLog {
         AuditChainHead head = lockHead();
 
         List<String> lines = new ArrayList<>();
-        boolean chainedHistory = false;
-        if (!historyChained || forceHistory) {
-            lines.addAll(chainHistory(head));
-            chainedHistory = true;
+        boolean historyDone = historyChained;
+        if (!historyDone) {
+            // History that startup has not finished numbering goes first: one batch of it, so the
+            // append stays short. The next append, or startup's run, takes the batch after.
+            HistoryBatch batch = chainHistory(head, null, historyBatch);
+            lines.addAll(batch.lines());
+            historyDone = batch.last();
         }
         AuditFormat.Origin from = origin();
         for (AuditRecord event : events) {
@@ -255,7 +313,7 @@ public class AuditLog {
             entityManager.persist(row);
         }
         entityManager.flush();
-        return new Written(lines, head.getLastSeq(), chainedHistory, events);
+        return new Written(lines, head.getLastSeq(), historyDone, events);
     }
 
     /**
@@ -307,32 +365,36 @@ public class AuditLog {
         return line;
     }
 
-    /** Numbers the rows from before the format, oldest first. */
-    private List<String> chainHistory(AuditChainHead head) {
-        List<Long> ids = entityManager
-                .createQuery(
-                        "select e.id from AuditEvent e where e.seq is null order by e.occurredAt, e.id", Long.class)
-                .getResultList();
-        if (ids.isEmpty()) {
-            return List.of();
+    /**
+     * Numbers the next rows from before the format, oldest first (by time, then id), under the
+     * head lock the caller holds: at most {@code limit} of them, after {@code after} where that
+     * is given. Every row before the cursor is numbered already - by this run, or by another
+     * replica's, whose batches take the oldest unnumbered rows just the same - so reading on
+     * from it finds the same rows a read from the start would, without stepping over all those
+     * numbered so far. The rows leave the persistence context once written.
+     */
+    private HistoryBatch chainHistory(AuditChainHead head, HistoryCursor after, int limit) {
+        TypedQuery<AuditEvent> query = entityManager.createQuery(after == null
+                        ? "select e from AuditEvent e where e.seq is null order by e.occurredAt, e.id"
+                        : "select e from AuditEvent e where e.seq is null and (e.occurredAt > :at "
+                                + "or (e.occurredAt = :at and e.id > :id)) order by e.occurredAt, e.id",
+                        AuditEvent.class)
+                .setMaxResults(limit);
+        if (after != null) {
+            query.setParameter("at", after.occurredAt()).setParameter("id", after.id());
         }
-        log.info("Chaining {} audit record(s) from before ens-audit/1 into the audit trail", ids.size());
+        List<AuditEvent> rows = query.getResultList();
         AuditFormat.Origin from = origin();
-        List<String> lines = new ArrayList<>(ids.size());
-        for (int start = 0; start < ids.size(); start += MIGRATION_CHUNK) {
-            List<Long> chunk = ids.subList(start, Math.min(ids.size(), start + MIGRATION_CHUNK));
-            List<AuditEvent> rows = new ArrayList<>(entityManager
-                    .createQuery("select e from AuditEvent e where e.id in :ids", AuditEvent.class)
-                    .setParameter("ids", chunk)
-                    .getResultList());
-            rows.sort(Comparator.comparing(AuditEvent::getOccurredAt).thenComparing(AuditEvent::getId));
-            for (AuditEvent row : rows) {
-                lines.add(append(head, fromEntry(row, true), row, from));
-            }
-            entityManager.flush();
-            rows.forEach(entityManager::detach);
+        List<String> lines = new ArrayList<>(rows.size());
+        for (AuditEvent row : rows) {
+            lines.add(append(head, fromEntry(row, true), row, from));
         }
-        return lines;
+        entityManager.flush();
+        rows.forEach(entityManager::detach);
+        HistoryCursor last = rows.isEmpty()
+                ? after
+                : new HistoryCursor(rows.getLast().getOccurredAt(), rows.getLast().getId());
+        return new HistoryBatch(lines, head.getLastSeq(), last, rows.size() < limit);
     }
 
     /** An entry change as it is recorded now, by whoever is acting. */
@@ -397,16 +459,21 @@ public class AuditLog {
     }
 
     private void committed(Written written) {
-        if (written.chainedHistory()) {
+        if (written.historyDone()) {
             historyChained = true;
         }
         EnsMetrics counting = metrics.getIfAvailable();
         if (counting != null) {
             written.events().forEach(event -> counting.auditEvent(event.category().id(), event.outcome().id()));
         }
-        sinks.emit(written.lines(), written.lastSeq());
+        emit(written.lines(), written.lastSeq());
+    }
+
+    /** Committed lines to stdout and the file, and the forwarders told there is more. */
+    private void emit(List<String> lines, long lastSeq) {
+        sinks.emit(lines, lastSeq);
         AuditDeliveryService forwarders = delivery.getIfAvailable();
-        if (forwarders != null && !written.lines().isEmpty()) {
+        if (forwarders != null && !lines.isEmpty()) {
             forwarders.wake();
         }
     }
@@ -423,14 +490,20 @@ public class AuditLog {
         }
     }
 
-    private record Written(List<String> lines, long lastSeq, boolean chainedHistory, List<AuditRecord> events) {}
+    /** What an append wrote; {@code historyDone} once no row from before the format is left. */
+    private record Written(List<String> lines, long lastSeq, boolean historyDone, List<AuditRecord> events) {}
+
+    /** Where a run of history batches has got to: the last row it numbered. */
+    private record HistoryCursor(Instant occurredAt, long id) {}
+
+    /** One batch of history: its lines, the head after it, and whether it was the last. */
+    private record HistoryBatch(List<String> lines, long lastSeq, HistoryCursor after, boolean last) {}
 
     /** The events a transaction has recorded, written as it commits. */
     private static final class Pending implements TransactionSynchronization {
 
         private final AuditLog owner;
         private final List<AuditRecord> events = new ArrayList<>();
-        private boolean touched;
         private Written written;
 
         Pending(AuditLog owner) {
@@ -441,16 +514,12 @@ public class AuditLog {
             events.addAll(more);
         }
 
-        void touch() {
-            touched = true;
-        }
-
         @Override
         public void beforeCommit(boolean readOnly) {
-            if (events.isEmpty() && !touched) {
+            if (events.isEmpty()) {
                 return;
             }
-            written = owner.write(List.copyOf(events), touched);
+            written = owner.write(List.copyOf(events));
             events.clear();
         }
 

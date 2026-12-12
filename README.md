@@ -4136,7 +4136,11 @@ that trusted proxies (`ENS_X509_TRUSTED_PROXIES`) added.
 
 In the database, in `audit_event` — the same table the entry histories have always lived in,
 migrated by Flyway (`V18`); the records from before are numbered and chained at first
-startup, oldest first, keeping their times, with `details.migrated=true`. Each event is
+startup, oldest first, keeping their times, with `details.migrated=true`. That goes a thousand
+records at a time, each batch committed before the next, so a long history neither sits in
+memory nor holds up other writers for more than a moment; a start that stops part way leaves
+the rest for the next, and replicas starting together share the work. The log reports it
+every 10,000 records. Each event is
 written in the transaction that caused it, so a change and its record commit together; if
 the record cannot be written, a security change fails rather than happening unaudited.
 Writers are serialised by a row lock on the single `audit_chain_head` row, taken just before
