@@ -196,6 +196,35 @@ class ScheduledReportTest {
                 .andExpect(status().isBadRequest());
     }
 
+    /**
+     * PQX-11: the recipients are kept joined in a column of 2,000 characters, and the filter
+     * in another. Twenty long addresses, or one longer than an address can be, are the
+     * request's mistake, refused as one, rather than a 500 from the database; and a filter
+     * that fits once its '?' is dropped is kept without it.
+     */
+    @Test
+    void theRecipientsAndTheFilterAreHeldToWhatIsKept() throws Exception {
+        Authentication owner = administrator();
+        // Twenty addresses of 110 characters each: 2,219 together.
+        String twenty = java.util.stream.IntStream.range(0, 20)
+                .mapToObj(i -> "%02d".formatted(i) + "x".repeat(96) + "@example.gov")
+                .collect(java.util.stream.Collectors.joining(", "));
+        String oneTooLong = "x".repeat(243) + "@example.gov";
+        for (String recipients : List.of(twenty, oneTooLong)) {
+            mockMvc.perform(post(ScheduledReportController.PATH).with(authentication(owner)).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(WEEKLY.replace("pki@example.gov, ops@example.gov", recipients)))
+                    .andExpect(status().isBadRequest());
+        }
+
+        String longest = "q=" + "a".repeat(com.winllc.certalert.inventory.CertificateFilters.MAX_LENGTH - 2);
+        mockMvc.perform(post(ScheduledReportController.PATH).with(authentication(owner)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(WEEKLY.replace("hashAlgorithm=SHA-1", "?" + longest)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.query").value(longest));
+    }
+
     @Test
     void aReportIsEmailedWithItsFileOnSchedule() throws Exception {
         Long id = schedule(administrator());

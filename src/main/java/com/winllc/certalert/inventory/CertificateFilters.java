@@ -37,11 +37,18 @@ public final class CertificateFilters {
     /** A filter and the order that went with it. */
     public record Parsed(CertificateFilter filter, String sort) {}
 
-    public static Parsed parse(String query) {
+    /**
+     * A filter as it is kept: trimmed, and without the '?' a query string may start with. What
+     * {@link #parse} reads and measures, so a filter it accepts fits wherever it is kept; kept
+     * with its '?', one of {@value #MAX_LENGTH} characters was one too many for the column.
+     */
+    public static String normalise(String query) {
         String text = query == null ? "" : query.trim();
-        if (text.startsWith("?")) {
-            text = text.substring(1);
-        }
+        return text.startsWith("?") ? text.substring(1) : text;
+    }
+
+    public static Parsed parse(String query) {
+        String text = normalise(query);
         if (text.length() > MAX_LENGTH) {
             throw new IllegalArgumentException("A filter is at most " + MAX_LENGTH + " characters");
         }

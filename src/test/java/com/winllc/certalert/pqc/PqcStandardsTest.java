@@ -152,4 +152,26 @@ class PqcStandardsTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("nowhere");
     }
+
+    /**
+     * PQX-11: a framework's id is kept in columns of 64 characters and is the start of the
+     * policy key every certificate is stamped with. One longer, or not a plain lower-case id,
+     * is refused when the file is read rather than failing every write that names it.
+     */
+    @Test
+    void aFrameworkIdThatWouldNotFitIsRefused() throws Exception {
+        String bundled;
+        try (var in = PqcStandards.class.getResourceAsStream("/pqc/standards.yml")) {
+            bundled = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        for (String id : java.util.List.of("a".repeat(65), "CNSA 2.0 (web)")) {
+            String yaml = bundled.replace("- id: cnsa-2.0-web", "- id: \"" + id + "\"");
+            assertThatThrownBy(() -> PqcStandards.read(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(id);
+        }
+        String longest = "a".repeat(64);
+        String yaml = bundled.replace("- id: cnsa-2.0-web", "- id: " + longest);
+        assertThat(PqcStandards.read(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8))).framework(longest)).isPresent();
+    }
 }

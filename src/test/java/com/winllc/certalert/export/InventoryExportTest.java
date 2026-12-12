@@ -292,6 +292,25 @@ class InventoryExportTest {
         mockMvc.perform(delete("/api/v1/saved-views/" + id).with(reader("alice")).with(csrf())).andExpect(status().isNoContent());
     }
 
+    /**
+     * PQX-11: a view keeps its filter as it was read - without the '?' a query string may start
+     * with - so a filter short enough to be read is short enough to be kept. It was kept with
+     * the '?', and one character too long for its column failed as a 500.
+     */
+    @Test
+    void aSavedViewKeepsItsFilterWithoutTheQuestionMark() throws Exception {
+        String longest = "q=" + "a".repeat(com.winllc.certalert.inventory.CertificateFilters.MAX_LENGTH - 2);
+        mockMvc.perform(post("/api/v1/saved-views").with(reader("carol")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"page\":\"certificates\",\"name\":\"Longest\",\"query\":\"?" + longest + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.query").value(longest));
+        mockMvc.perform(post("/api/v1/saved-views").with(reader("carol")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"page\":\"certificates\",\"name\":\"Longer\",\"query\":\"?" + longest + "a\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
     @Test
     void oneContactIsAddedToManyServersWhereThePersonMayManageThem() throws Exception {
         mockMvc.perform(post("/api/v1/servers/contacts/bulk").with(admin()).with(csrf())

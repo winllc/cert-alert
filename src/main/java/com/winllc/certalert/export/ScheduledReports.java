@@ -129,7 +129,7 @@ public class ScheduledReports {
         if (name.isEmpty() || name.length() > 120) {
             throw new IllegalArgumentException("Give the report a name of up to 120 characters");
         }
-        String query = request.query() == null ? "" : request.query().trim();
+        String query = CertificateFilters.normalise(request.query());
         CertificateFilters.parse(query);
         CertificateExport.Format format = CertificateExport.Format.of(request.format());
         List<String> recipients = recipients(request.recipients());
@@ -341,6 +341,10 @@ public class ScheduledReports {
                     continue;
                 }
                 String address = part.trim().toLowerCase(Locale.ROOT);
+                if (address.length() > ScheduledReport.MAX_ADDRESS_LENGTH) {
+                    throw new IllegalArgumentException(
+                            "An email address is at most " + ScheduledReport.MAX_ADDRESS_LENGTH + " characters");
+                }
                 if (!EmailAddresses.isAddress(address)) {
                     throw new IllegalArgumentException("'" + part + "' is not an email address");
                 }
@@ -353,6 +357,11 @@ public class ScheduledReports {
         }
         if (addresses.isEmpty() || addresses.size() > 20) {
             throw new IllegalArgumentException("Send a report to between 1 and 20 addresses");
+        }
+        // Kept joined, in a column of 2,000 characters, which twenty long addresses overflow.
+        if (String.join(",", addresses).length() > ScheduledReport.MAX_RECIPIENTS_LENGTH) {
+            throw new IllegalArgumentException("The addresses come to more than " + ScheduledReport.MAX_RECIPIENTS_LENGTH
+                    + " characters together; send the report to fewer, or to a list");
         }
         return new ArrayList<>(addresses);
     }

@@ -27,6 +27,12 @@ public class ScheduledReport {
         DAILY, WEEKLY, MONTHLY
     }
 
+    /** The longest an email address can be (RFC 5321's limit on a path, less its brackets). */
+    static final int MAX_ADDRESS_LENGTH = 254;
+
+    /** The recipients, joined with commas, are kept in a column of this many characters. */
+    static final int MAX_RECIPIENTS_LENGTH = 2000;
+
     @Id
     @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "scheduled_report_seq")
     @SequenceGenerator(name = "scheduled_report_seq", sequenceName = "scheduled_report_seq", allocationSize = 50)
@@ -49,7 +55,7 @@ public class ScheduledReport {
     @Column(nullable = false, length = 8)
     private CertificateExport.Format format;
 
-    @Column(nullable = false, length = 2000)
+    @Column(nullable = false, length = MAX_RECIPIENTS_LENGTH)
     private String recipients;
 
     @Enumerated(EnumType.STRING)
