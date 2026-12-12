@@ -133,20 +133,29 @@ public class ProjectService {
                 .target("project", String.valueOf(id), project.getName()));
     }
 
+    /*
+     * Joining and leaving write the one row of the join table (ProjectRepository), rather than
+     * changing the project's sets, which loaded the whole side of the project to add or remove
+     * one entry. The project and the entry are still read: a missing one is a 404, and the
+     * audit record names both. A change is recorded only when a row was written or removed.
+     */
+
     @Transactional
     public void addMember(Long projectId, Long userId) {
         Project project = get(projectId);
         DirectoryUser user = users.findById(userId).orElseThrow(() -> ResourceNotFoundException.user(userId));
-        if (project.add(user)) {
+        if (projects.addMember(projectId, userId) > 0) {
             record(AuditEvent.SubjectRef.of(user), AuditAction.PROJECT_JOINED, project);
         }
     }
 
+    /** Leaving the project gives up running it: a non-member cannot administer it. */
     @Transactional
     public void removeMember(Long projectId, Long userId) {
         Project project = get(projectId);
         DirectoryUser user = users.findById(userId).orElseThrow(() -> ResourceNotFoundException.user(userId));
-        if (project.remove(user)) {
+        projects.removeAdmin(projectId, userId);
+        if (projects.removeMember(projectId, userId) > 0) {
             record(AuditEvent.SubjectRef.of(user), AuditAction.PROJECT_LEFT, project);
         }
     }
@@ -160,7 +169,8 @@ public class ProjectService {
     public void addAdmin(Long projectId, Long userId) {
         Project project = get(projectId);
         DirectoryUser user = users.findById(userId).orElseThrow(() -> ResourceNotFoundException.user(userId));
-        if (project.promote(user)) {
+        projects.addMember(projectId, userId);
+        if (projects.addAdmin(projectId, userId) > 0) {
             record(AuditEvent.SubjectRef.of(user), AuditAction.PROJECT_ADMIN_ADDED, project);
             log.info("{} now runs the project '{}'", user.getDn(), project.getName());
         }
@@ -171,7 +181,7 @@ public class ProjectService {
     public void removeAdmin(Long projectId, Long userId) {
         Project project = get(projectId);
         DirectoryUser user = users.findById(userId).orElseThrow(() -> ResourceNotFoundException.user(userId));
-        if (project.demote(user)) {
+        if (projects.removeAdmin(projectId, userId) > 0) {
             record(AuditEvent.SubjectRef.of(user), AuditAction.PROJECT_ADMIN_REMOVED, project);
         }
     }
@@ -181,7 +191,7 @@ public class ProjectService {
         Project project = get(projectId);
         DirectoryServer server =
                 servers.findById(serverId).orElseThrow(() -> ResourceNotFoundException.server(serverId));
-        if (project.add(server)) {
+        if (projects.addServer(projectId, serverId) > 0) {
             record(AuditEvent.SubjectRef.of(server), AuditAction.PROJECT_JOINED, project);
         }
     }
@@ -191,7 +201,7 @@ public class ProjectService {
         Project project = get(projectId);
         DirectoryServer server =
                 servers.findById(serverId).orElseThrow(() -> ResourceNotFoundException.server(serverId));
-        if (project.remove(server)) {
+        if (projects.removeServer(projectId, serverId) > 0) {
             record(AuditEvent.SubjectRef.of(server), AuditAction.PROJECT_LEFT, project);
         }
     }
