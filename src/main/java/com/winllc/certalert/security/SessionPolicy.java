@@ -122,8 +122,19 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
     private final ObjectProvider<FindByIndexNameSessionRepository> stored;
     private final ObjectProvider<org.springframework.jdbc.core.JdbcOperations> jdbc;
 
-    /** Each person's signed-in sessions, by who they are. */
+    /**
+     * Each person's signed-in sessions, by who they are. A list is only read or changed inside
+     * this map's compute for its person, so taking a session on and trimming to the limit is
+     * one step, and a list is dropped in the same step that empties it - never while a
+     * sign-in is about to add to it.
+     */
     private final Map<String, List<Held>> byUser = new ConcurrentHashMap<>();
+    /**
+     * The person holding each session in {@link #byUser}, so a session's end or new id touches
+     * that person's list alone rather than every person's. Kept until the session is
+     * destroyed, also after it has been pushed out of its list.
+     */
+    private final Map<String, String> holders = new ConcurrentHashMap<>();
     /** Sessions ended for being one too many, refused on their next request. */
     private final Set<String> pushedOut = ConcurrentHashMap.newKeySet();
 
@@ -350,18 +361,24 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         }
 
         String user = keyOf(authentication);
-        List<Held> held = byUser.computeIfAbsent(user, key -> new ArrayList<>());
+        String id = session.getId();
+        int max = properties.getSession().getMaxPerUser();
         List<Held> ended = new ArrayList<>();
-        synchronized (held) {
-            held.add(new Held(session.getId(), now));
-            int max = properties.getSession().getMaxPerUser();
+        // Added and trimmed in one step. Taking the list out of the map first and adding to it
+        // after let a session ending at the same moment drop the still-empty list from the
+        // map in between, and this session went into a list nobody counted.
+        byUser.compute(user, (key, current) -> {
+            List<Held> held = current == null ? new ArrayList<>() : current;
+            held.add(new Held(id, now));
+            holders.put(id, user);
             if (max > 0) {
                 held.sort(Comparator.comparing(Held::signedInAt));
                 while (held.size() > max) {
                     ended.add(held.removeFirst());
                 }
             }
-        }
+            return held;
+        });
         for (Held oldest : ended) {
             pushedOut.add(oldest.sessionId());
             log.info("Ending the oldest session of {}: over ENS_SESSION_MAX_PER_USER ({})",
@@ -393,7 +410,12 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         if (max <= 0) {
             return;
         }
-        // This session is not written until the request ends, so it is not among these.
+        // This session is not written until the request ends, so it is not among these. Nor is
+        // one signing in at the same moment on another replica, or in another tab: two such
+        // sign-ins each see the other's session not yet stored, and both are kept. The limit
+        // is not exceeded for long - the person's next sign-in finds both stored and pushes
+        // out the oldest - and closing the gap would take a recount after the session is
+        // written, at the end of the request, which nothing here runs.
         List<Session> others = new ArrayList<>();
         for (Session other : sessions.findByPrincipalName(holder).values()) {
             if (!other.getId().equals(session.getId())
@@ -431,12 +453,15 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
     @Override
     public void sessionIdChanged(HttpSessionEvent event, String oldSessionId) {
         String newId = event.getSession().getId();
-        for (List<Held> held : byUser.values()) {
-            synchronized (held) {
+        String user = holders.remove(oldSessionId);
+        if (user != null) {
+            holders.put(newId, user);
+            byUser.computeIfPresent(user, (key, held) -> {
                 held.replaceAll(entry -> entry.sessionId().equals(oldSessionId)
                         ? new Held(newId, entry.signedInAt())
                         : entry);
-            }
+                return held;
+            });
         }
         if (pushedOut.remove(oldSessionId)) {
             pushedOut.add(newId);
@@ -472,16 +497,15 @@ public class SessionPolicy implements HttpSessionListener, HttpSessionIdListener
         }
     }
 
+    /** Takes a session out of its holder's list, and the list out of the map once it is empty. */
     private void forget(String sessionId) {
-        byUser.values().forEach(held -> {
-            synchronized (held) {
-                held.removeIf(entry -> entry.sessionId().equals(sessionId));
-            }
-        });
-        byUser.entrySet().removeIf(entry -> {
-            synchronized (entry.getValue()) {
-                return entry.getValue().isEmpty();
-            }
+        String user = holders.remove(sessionId);
+        if (user == null) {
+            return;
+        }
+        byUser.computeIfPresent(user, (key, held) -> {
+            held.removeIf(entry -> entry.sessionId().equals(sessionId));
+            return held.isEmpty() ? null : held;
         });
     }
 
