@@ -1,8 +1,10 @@
 package com.winllc.certalert.service;
 
 import com.winllc.certalert.config.CredentialProperties;
+import com.winllc.certalert.config.NotificationProperties;
 import com.winllc.certalert.domain.AuditEvent;
 import com.winllc.certalert.domain.CachedCertificate;
+import com.winllc.certalert.domain.DirectoryEntry;
 import com.winllc.certalert.domain.DirectoryServer;
 import com.winllc.certalert.domain.DirectoryUser;
 import com.winllc.certalert.domain.KeyUsage;
@@ -28,7 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
  * pair and a single certificate, one expired and one not, a reader with a name and one
  * without - so a template that breaks on any of them is refused when it is saved rather
  * than on the night. And a real entry from the directory, built the way the round-up builds
- * it, so somebody can see their wording against their own data.
+ * it - the same certificates, chosen by the same {@link DigestSelection} - so somebody can
+ * see their wording against their own data, and what they see is what would be sent.
  */
 @Component
 public class DigestPreviews {
@@ -49,6 +52,7 @@ public class DigestPreviews {
     private final NotificationRecipients recipients;
     private final NotificationSettingsService settings;
     private final CredentialProperties credentials;
+    private final NotificationProperties notifications;
     private final Clock clock;
 
     public DigestPreviews(
@@ -58,6 +62,7 @@ public class DigestPreviews {
             NotificationRecipients recipients,
             NotificationSettingsService settings,
             CredentialProperties credentials,
+            NotificationProperties notifications,
             Clock clock) {
         this.users = users;
         this.servers = servers;
@@ -65,6 +70,7 @@ public class DigestPreviews {
         this.recipients = recipients;
         this.settings = settings;
         this.credentials = credentials;
+        this.notifications = notifications;
         this.clock = clock;
     }
 
@@ -103,6 +109,11 @@ public class DigestPreviews {
      * address it - or, where nothing of theirs is due, their certificates expiring soonest,
      * as though they were, and a note saying so.
      *
+     * <p>Due as the round-up decides it: not what has been renewed, not what a server holds
+     * beside the certificate it stands on, and nothing expired before the look-back, or at
+     * all where expired certificates are left out. Showing every certificate up to the
+     * horizon put in front of somebody a message the round-up would never send.
+     *
      * @return empty where there is no such entry, or it holds no certificates at all
      */
     @Transactional(readOnly = true)
@@ -110,6 +121,7 @@ public class DigestPreviews {
         Instant now = Instant.now(clock);
         int leadDays = settings.leadDays();
         AuditEvent.SubjectRef subject;
+        DirectoryEntry owner;
         List<CachedCertificate> held;
         List<NotificationRecipients.Recipient> to;
         // Read once, so the recipients and the reason given for there being none agree.
@@ -120,6 +132,7 @@ public class DigestPreviews {
                 return Optional.empty();
             }
             subject = AuditEvent.SubjectRef.of(user.get());
+            owner = user.get();
             held = certificates.findForUsers(List.of(id));
             to = recipients.forUser(id, scope);
         } else {
@@ -128,6 +141,7 @@ public class DigestPreviews {
                 return Optional.empty();
             }
             subject = AuditEvent.SubjectRef.of(server.get());
+            owner = server.get();
             held = certificates.findForServers(List.of(id));
             to = recipients.forServers(List.of(id), scope).getOrDefault(id, List.of());
         }
@@ -140,12 +154,13 @@ public class DigestPreviews {
                 .sorted(Comparator.comparing(CachedCertificate::getNotAfter))
                 .toList();
         Instant horizon = now.plus(Duration.ofDays(leadDays));
-        List<CachedCertificate> due = sorted.stream().filter(c -> !c.getNotAfter().isAfter(horizon)).toList();
+        List<CachedCertificate> due = DigestSelection.dueFor(owner, now, horizon, notifications.getDigest());
         String note = null;
         if (due.isEmpty()) {
             due = sorted.stream().limit(SOONEST).toList();
-            note = "Nothing of theirs expires in the next " + leadDays + " day(s), so today's round-up would not "
-                    + "write about them. These are the ones expiring soonest, shown as though they were due.";
+            note = "Today's round-up would not write about them: nothing they still depend on, and have not "
+                    + "renewed, expires in the next " + leadDays + " day(s)" + lapsedWithin(notifications.getDigest())
+                    + ". These are the ones expiring soonest, shown as though they were due.";
         }
         if (due.isEmpty()) {
             return Optional.empty();
@@ -179,6 +194,17 @@ public class DigestPreviews {
      * @param note anything about it the preview should say, or null
      */
     public record ForEntry(String address, String entryName, ExpiryDigest digest, String note) {}
+
+    /** The other half of what the round-up reports, as the note says it: what has expired, and since when. */
+    private static String lapsedWithin(NotificationProperties.Digest digest) {
+        if (!digest.isIncludeExpired()) {
+            return "";
+        }
+        Duration lookBack = digest.getExpiredLookBack();
+        return lookBack == null || lookBack.isZero() || lookBack.isNegative()
+                ? " or has expired"
+                : " or has expired in the last " + lookBack.toDays() + " day(s)";
+    }
 
     /** As {@link NotificationMailer} greets: not by a name that is only the address again. */
     private static String greeting(NotificationRecipients.Recipient recipient) {

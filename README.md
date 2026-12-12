@@ -2872,7 +2872,10 @@ Opening one gives:
 - **Preview**, rendered on the server in the same sandbox the round-up uses, against a
   made-up round-up (greeted by name, or not) or against somebody in the directory — a
   person for `expiring-user`, a server for `expiring-server` — built from their own
-  certificates and addressed as the round-up would address it. Nothing is saved or sent,
+  certificates and addressed as the round-up would address it. It shows the certificates
+  the round-up would report: not renewed ones, not a server's leftovers beside the one it
+  stands on, and expired ones only as `include-expired` and `expired-look-back` allow.
+  Where none is due it shows the soonest to expire and says so. Nothing is saved or sent,
   and the HTML is shown in a frame that runs nothing. Auditors may preview, drafts included;
 - **Send a test to me**, where a mail server is configured: the preview, to the signed-in
   administrator's own address in the directory and nobody else's, through the outbox;

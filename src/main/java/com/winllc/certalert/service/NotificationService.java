@@ -488,7 +488,7 @@ public class NotificationService {
         int limit = Math.clamp(digestSettings.getScanLimit(), 1, Integer.MAX_VALUE - 1);
         int pageSize = Math.clamp(digestSettings.getPageSize(), 1, limit + 1);
         Scan upcoming = readUpcoming(now, horizon, limit, pageSize);
-        Instant lookBackFloor = lookBackFloor(now, digestSettings.getExpiredLookBack());
+        Instant lookBackFloor = DigestSelection.lookBackFloor(now, digestSettings.getExpiredLookBack());
         Scan lapsed = digestSettings.isIncludeExpired()
                 ? readLapsed(lookBackFloor, now, limit, pageSize)
                 : Scan.NONE;
@@ -534,7 +534,7 @@ public class NotificationService {
             }
             DirectoryEntry owner = certificate.getUser() != null ? certificate.getUser() : certificate.getServer();
             if (owner != null
-                    && !dependedOn.computeIfAbsent(owner, this::stillDependedOn)
+                    && !dependedOn.computeIfAbsent(owner, DigestSelection::stillDependedOn)
                             .contains(certificate.getId())) {
                 superseded++;
                 continue;
@@ -841,19 +841,6 @@ public class NotificationService {
         }
     }
 
-    /** Where the look-back for expired certificates starts; the epoch for none, or one too long to subtract. */
-    private static Instant lookBackFloor(Instant now, Duration lookBack) {
-        if (lookBack == null || lookBack.isNegative() || lookBack.isZero()) {
-            return Instant.EPOCH;
-        }
-        try {
-            Instant floor = now.minus(lookBack);
-            return floor.isBefore(Instant.EPOCH) ? Instant.EPOCH : floor;
-        } catch (java.time.DateTimeException | ArithmeticException e) {
-            return Instant.EPOCH;
-        }
-    }
-
     /**
      * Everything about to expire, soonest first, a page at a time, up to the limit - read
      * one past it, which is how it knows there were more.
@@ -910,41 +897,6 @@ public class NotificationService {
 
     private DigestResult nothing(boolean dryRun, String note) {
         return DigestResult.nothing(dryRun, properties.getEmail().isEnabled(), note);
-    }
-
-    /**
-     * The certificates an entry is still relying on, by id.
-     *
-     * <p>Two things have to be true of a certificate before anybody is written to about it,
-     * and they answer different questions.
-     *
-     * <p>{@link DirectoryEntry#standingCertificates()} says what the entry's own state is
-     * based on. It is what the tables show, so a server reading VALID because it publishes
-     * a good certificate does not also generate mail about the one beside it; the page and
-     * the message agree, which they would not if this asked a question of its own.
-     *
-     * <p>{@link Renewals} says whether a certificate has been <em>replaced</em> - the same
-     * subject, published again and still live. That is what stops the round-up going on
-     * about a certificate somebody has already dealt with, which is how a round-up teaches
-     * people to ignore it. Note that it is not "the newest one wins": an entry holding two
-     * certificates for different names holds both because it needs both.
-     *
-     * <p>A person is asked the second question alone. They hold a pair, and the roll-up
-     * passing over an expired half because the other half is current does not mean anybody
-     * renewed it: half a pair lapsed and not replaced is the case most worth telling.
-     */
-    private Set<Long> stillDependedOn(DirectoryEntry entry) {
-        List<CachedCertificate> held = entry.getCertificates();
-        Set<Long> ids = new HashSet<>();
-        for (CachedCertificate certificate : entry instanceof DirectoryUser ? held : entry.standingCertificates()) {
-            if (certificate.getId() == null) {
-                continue;
-            }
-            if (!Renewals.replaced(certificate, held)) {
-                ids.add(certificate.getId());
-            }
-        }
-        return ids;
     }
 
     /**
