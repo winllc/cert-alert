@@ -49,6 +49,9 @@ const PAGES = [
 
 const results = [];
 let failedToScan = 0;
+// An uncaught script error on any page: a broken button is not an accessibility violation,
+// and axe would not see it, but a page that throws is not usable by anybody (FE-1).
+const pageErrors = [];
 
 async function settle(page) {
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -93,6 +96,10 @@ const browser = await chromium.launch();
 try {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
   const page = await context.newPage();
+  page.on('pageerror', (error) => {
+    pageErrors.push({ url: page.url(), message: error.message });
+    console.log(`ERR  page error on ${page.url()}: ${error.message}`);
+  });
 
   // Before signing in: the consent banner, where it is on, and the sign-in page.
   await page.goto(base + '/login', { waitUntil: 'domcontentloaded' });
@@ -197,6 +204,23 @@ try {
     }
   }
 
+  // A form that is submitted, not only looked at: adding an allowed base DN used to throw
+  // before any request was sent (FE-1), which only a page error reports. Whatever the server
+  // answers - added, or refused - the page must say so in its status line.
+  await page.goto(base + '/notifications', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  if (await page.locator('#allowed-dn-input').count()) {
+    await page.fill('#allowed-dn-input', 'ou=a11y-scan,dc=example,dc=gov');
+    await page.click('#allowed-dn-add');
+    const said = await page
+      .waitForFunction(() => document.querySelector('#allowed-dns-status').textContent.trim() !== '', null, { timeout: 10000 })
+      .then(() => true, () => false);
+    console.log(`${said ? 'ok  ' : 'FAIL'} adding an allowed base DN reports what happened`);
+    if (!said) {
+      results.push({ name: 'Notifications, add a base DN', url: base + '/notifications', violations: [{ id: 'form-submits', impact: 'serious', tags: ['wcag2a', 'wcag413'], help: 'Submitting the form reports its outcome', nodes: [] }] });
+    }
+  }
+
   // Keyboard: the skip link is the first thing Tab reaches, and it moves focus to the main region.
   await page.goto(base + '/users', { waitUntil: 'domcontentloaded' });
   await page.keyboard.press('Tab');
@@ -236,6 +260,11 @@ const lines = [
 ];
 writeFileSync(join(out, 'axe-summary.md'), lines.join('\n') + '\n');
 
+if (pageErrors.length) {
+  writeFileSync(join(out, 'page-errors.json'), JSON.stringify(pageErrors, null, 2));
+  console.log(`${pageErrors.length} uncaught page error(s); see ${join(out, 'page-errors.json')}`);
+  process.exit(1);
+}
 if (failedToScan) {
   console.log(`${failedToScan} page(s) could not be scanned`);
   process.exit(2);

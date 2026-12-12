@@ -226,7 +226,7 @@
     function addAllowedDn(event) {
         event.preventDefault();
         var $input = $('#allowed-dn-input');
-        var dn = $.trim($input.val());
+        var dn = String($input.val() || '').trim();
         if (!dn) {
             allowedStatus('Type a base DN to add, for example ou=servers,dc=example,dc=gov.', true);
             $input.attr('aria-invalid', 'true').trigger('focus');
