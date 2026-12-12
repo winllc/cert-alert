@@ -88,6 +88,9 @@ class PqcModuleTest {
     private PqcClassificationService classification;
 
     @Autowired
+    private com.winllc.certalert.cluster.JobRuns jobRuns;
+
+    @Autowired
     private PqcPolicyService policies;
 
     @Autowired
@@ -652,28 +655,52 @@ class PqcModuleTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"framework\":\"nowhere\"}"))
                 .andExpect(status().isBadRequest());
         try {
-            mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf())
+            String changed = mockMvc.perform(put("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"framework\":\"cnsa-2.0-web\",\"overrides\":{\"exclusive\":\"2032-12-31\"}}"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.policy.framework").value("cnsa-2.0-web"))
                     .andExpect(jsonPath("$.policy.milestones[?(@.id == 'exclusive')].date").value("2032-12-31"))
-                    .andExpect(jsonPath("$.reclassification.statusUrl").exists());
+                    .andExpect(jsonPath("$.reclassification.statusUrl").exists())
+                    .andReturn().getResponse().getContentAsString();
             assertThat(audit.search(new AuditQuery(null, null, null, "settings.changed", null, null, null, null, null, null), 0, 10).getContent())
                     .anySatisfy(event -> assertThat(event.getLine()).contains("cnsa-2.0-web"));
 
-            // The run started in the background; the walk is the same one, run here to be sure.
-            classification.reclassifyStale();
+            awaitWalk(changed);
             CachedCertificate rsa3072less = certificateOf(TestCertificates.sha256(rsa));
             assertThat(rsa3072less.getPqcReadiness()).isEqualTo(PqcReadiness.NON_COMPLIANT);
             CachedCertificate pq = certificateOf(TestCertificates.sha256(mlDsa));
             assertThat(pq.getPqcReadiness()).isEqualTo(PqcReadiness.HYBRID);
             assertThat(pq.getPqcMigrateBy()).isEqualTo(LocalDate.of(2032, 12, 31));
         } finally {
-            mockMvc.perform(delete("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf()))
-                    .andExpect(status().isOk());
-            classification.reclassifyStale();
+            awaitWalk(mockMvc.perform(delete("/api/v1/admin/pqc/policy").with(user("admin").roles("ADMIN")).with(csrf()))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString());
         }
         assertThat(certificateOf(TestCertificates.sha256(mlDsa)).getPqcReadiness()).isEqualTo(PqcReadiness.QUANTUM_SAFE);
+    }
+
+    /**
+     * Waits for the walk a change of policy started in the background, then walks once more
+     * under the walk's lock, as every caller outside a test does, to be sure. Walking without
+     * the lock while the background walk still ran would rewrite the day's counts alongside it,
+     * which the unique day-and-class key refuses; and a later test walking the same way would
+     * meet the same background walk.
+     */
+    private void awaitWalk(String response) throws InterruptedException {
+        String id = com.jayway.jsonpath.JsonPath.read(response, "$.reclassification.id");
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (!jobRuns.find(id).orElseThrow().finished()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("The walk the change of policy started did not finish");
+            }
+            Thread.sleep(20);
+        }
+        while (classification.reclassifyWhenFree().isEmpty()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("Another walk held the lock for thirty seconds");
+            }
+            Thread.sleep(20);
+        }
     }
 }
