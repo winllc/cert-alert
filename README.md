@@ -1026,8 +1026,11 @@ the agreement is refused (429), so the open form cannot be used to fill the audi
 
 Exempt, because they are not browser sessions or are what the banner is made of: `/consent`
 itself, `/css/**`, `/js/**`, `/img/**`, `/webjars/**`, `/favicon.ico`, `/error`, the health
-endpoints (`/actuator/health/**`, `/livez`, `/readyz`), `/actuator/prometheus` on the
-management port, and the SIEM pull API (`/api/audit/**`, bearer tokens).
+endpoints (`/actuator/health/**`, `/livez`, `/readyz`), `/actuator/info`,
+`/actuator/prometheus` on the management port, the API's OpenAPI document
+(`/api/v1/openapi.yaml`), SAML's service-provider metadata
+(`/saml2/service-provider-metadata/**`, which an identity provider fetches by URL), and the
+SIEM pull API (`/api/audit/**`, bearer tokens).
 
 ## Signing in
 
