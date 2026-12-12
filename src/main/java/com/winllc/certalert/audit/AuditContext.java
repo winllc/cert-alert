@@ -54,7 +54,10 @@ public final class AuditContext {
         }
     }
 
-    /** The signed-in person or service, or the system where nobody is. */
+    /**
+     * The signed-in person or service; somebody anonymous where an HTTP request came from
+     * nobody signed in; or the system where there is no request at all - a job, a startup.
+     */
     public static AuditRecord.Actor currentActor() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         return actorOf(authentication);
@@ -64,7 +67,12 @@ public final class AuditContext {
         if (authentication == null
                 || authentication instanceof AnonymousAuthenticationToken
                 || !authentication.isAuthenticated()) {
-            return AuditRecord.Actor.system(null);
+            // Not the system: a denial for an anonymous caller filed as the system's own work
+            // was mixed with the jobs and missed by a filter on anonymous actors (AUD-12).
+            return authentication instanceof AnonymousAuthenticationToken
+                            || RequestContextHolder.getRequestAttributes() != null
+                    ? AuditRecord.Actor.anonymous(null)
+                    : AuditRecord.Actor.system(null);
         }
         List<String> roles = rolesOf(authentication);
         if (authentication instanceof AuditTokenAuthentication token) {

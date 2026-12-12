@@ -116,7 +116,13 @@ public class SplunkHecForwarder implements AuditForwarder {
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
                 String detail = read(connection.getErrorStream());
-                throw new IOException("Splunk HEC answered " + status + (detail.isBlank() ? "" : ": " + detail));
+                String message = "Splunk HEC answered " + status + (detail.isBlank() ? "" : ": " + detail);
+                // 400 and 413 are about what was sent; anything else - a token refused, a
+                // server busy or down - is about the receiver, and worth trying again.
+                if (status == 400 || status == 413) {
+                    throw new AuditForwarder.Rejected(message);
+                }
+                throw new IOException(message);
             }
             read(connection.getInputStream());
         } finally {

@@ -190,12 +190,53 @@ public class AuditDeliveryService implements SmartLifecycle {
         }
         try {
             forwarder.send(batch);
+        } catch (AuditForwarder.Rejected rejected) {
+            return deliverOneByOne(name, forwarder, batch, cursor.getLastSeq());
         } catch (Exception e) {
             failed(name, e);
             throw e;
         }
         succeeded(name, batch.getLast().seq());
         return batch.size();
+    }
+
+    /**
+     * A batch the receiver refused, sent again an event at a time: what it takes is delivered,
+     * and an event it refuses on its own is set aside with an {@code audit.delivery-skipped}
+     * record, so the cursor moves past it. Any other failure stops here, as a batch's would.
+     */
+    private int deliverOneByOne(String name, AuditForwarder forwarder, List<StoredEvent> batch, long from)
+            throws Exception {
+        long delivered = from;
+        for (StoredEvent event : batch) {
+            try {
+                forwarder.send(List.of(event));
+            } catch (AuditForwarder.Rejected alone) {
+                skipped(name, event, alone);
+            } catch (Exception e) {
+                if (delivered > from) {
+                    succeeded(name, delivered);
+                }
+                failed(name, e);
+                throw e;
+            }
+            delivered = event.seq();
+        }
+        succeeded(name, delivered);
+        return batch.size();
+    }
+
+    private void skipped(String name, StoredEvent event, AuditForwarder.Rejected why) {
+        String reason = why.getMessage() == null ? "refused by the receiver" : why.getMessage();
+        log.warn("Audit output {} refused event {} on its own; set aside: {}", name, event.seq(), reason);
+        audit.recordQuietly(AuditRecord.of(AuditRecord.Category.AUDIT, "audit.delivery-skipped")
+                .actor(AuditRecord.Actor.system("audit delivery"))
+                .outcome(AuditRecord.Outcome.FAILURE)
+                .severity(AuditRecord.Severity.WARNING)
+                .reason(reason)
+                .detail("output", name)
+                .detail("seq", event.seq())
+                .detail("eventAction", event.action()));
     }
 
     private AuditDelivery cursor(String name) {

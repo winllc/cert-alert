@@ -102,6 +102,34 @@ public class SyslogForwarder implements AuditForwarder {
                 + printable(hostname, 255) + " " + printable(appName, 48) + " - " + msgId + " - " + event.line();
     }
 
+    /**
+     * The most one UDP message carries. A datagram over about 64 KB cannot be sent at all, so
+     * an event that long failed on every retry and held the cursor - and with it retention -
+     * where it was (AUD-1); and many receivers drop anything over a few KB anyway.
+     */
+    static final int MAX_DATAGRAM_BYTES = 8 * 1024;
+
+    /**
+     * One event as a datagram: the message, or where that is too long, the same header and a
+     * stub saying which event it was and that it was cut. The whole line stays in the store,
+     * and the TCP and TLS outputs, and the pull API, carry it in full.
+     */
+    byte[] datagram(StoredEvent event) {
+        byte[] bytes = message(event).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length <= MAX_DATAGRAM_BYTES) {
+            return bytes;
+        }
+        int severity = AuditRecord.Severity.of(event.severity()).syslog();
+        String msgId = event.action() == null || event.action().isBlank() ? "-" : printable(event.action(), 32);
+        String line = event.line();
+        String hash = line.length() > 66 ? AuditFormat.hashOf(line) : "";
+        String stub = "{\"seq\":" + event.seq() + ",\"action\":\"" + msgId + "\",\"hash\":\"" + hash
+                + "\",\"truncated\":true,\"bytes\":" + line.getBytes(StandardCharsets.UTF_8).length + "}";
+        return ("<" + (facility * 8 + severity) + ">1 " + AuditFormat.time(event.time()) + " "
+                + printable(hostname, 255) + " " + printable(appName, 48) + " - " + msgId + " - " + stub)
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
     @Override
     public synchronized void send(List<StoredEvent> events) throws IOException {
         if (events.isEmpty()) {
@@ -111,7 +139,7 @@ public class SyslogForwarder implements AuditForwarder {
             try (DatagramSocket datagrams = new DatagramSocket()) {
                 InetAddress address = InetAddress.getByName(host);
                 for (StoredEvent event : events) {
-                    byte[] bytes = message(event).getBytes(StandardCharsets.UTF_8);
+                    byte[] bytes = datagram(event);
                     datagrams.send(new DatagramPacket(bytes, bytes.length, address, port));
                 }
             }

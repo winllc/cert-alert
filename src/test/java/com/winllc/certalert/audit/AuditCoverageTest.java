@@ -161,6 +161,33 @@ class AuditCoverageTest {
         assertNoSecret(WRONG_PASSWORD);
     }
 
+    /**
+     * AUD-1: the attempted name is unauthenticated input. Seventy thousand characters, most
+     * of them three bytes in UTF-8, or a NUL, used to reach the stored line in full - past a
+     * datagram, past the line column, or failing the insert on PostgreSQL.
+     */
+    @Test
+    void aFailedSignInWithAnAbsurdNameIsRecordedClippedAndClean() throws Exception {
+        String huge = "\u4e2d".repeat(70_000);
+        mockMvc.perform(formLogin().user(huge).password(WRONG_PASSWORD)).andExpect(status().is3xxRedirection());
+        mockMvc.perform(formLogin().user("ali\u0000ce\nforged").password(WRONG_PASSWORD))
+                .andExpect(status().is3xxRedirection());
+
+        List<StoredEvent> logins = written().stream().filter(e -> e.action().equals("auth.login")).toList();
+        assertThat(logins).hasSize(2);
+        assertThat(logins.getFirst().line()).contains("\"id\":\"" + "\u4e2d".repeat(320) + "\"")
+                .doesNotContain("\u4e2d".repeat(321));
+        assertThat(logins.getLast().line()).contains("\"id\":\"aliceforged\"");
+    }
+
+    /** AUD-12: a refusal for somebody not signed in is theirs, not the system's. */
+    @Test
+    void aRefusalForAnAnonymousCallerIsFiledAsAnonymous() throws Exception {
+        mockMvc.perform(post("/api/v1/sync/users")).andExpect(status().isForbidden());
+        denials.flush();
+        assertThat(only("access.denied").line()).contains("\"actor\":{\"type\":\"anonymous\"");
+    }
+
     @Test
     void aSignOutIsRecorded() throws Exception {
         mockMvc.perform(post("/logout").with(reader()).with(csrf())).andExpect(status().is3xxRedirection());

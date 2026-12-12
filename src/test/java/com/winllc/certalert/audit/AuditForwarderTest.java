@@ -159,6 +159,49 @@ class AuditForwarderTest {
         });
     }
 
+    /**
+     * AUD-1: one event the receiver refuses on its own - too large, say - used to fail every
+     * batch it was in, for ever. The batch is sent again an event at a time, the rest are
+     * delivered, and the refused one is set aside with an audit.delivery-skipped record.
+     */
+    @Test
+    void anEventTheReceiverRefusesOnItsOwnIsSetAsideAndTheRestDelivered() throws Exception {
+        List<String> accepted = new CopyOnWriteArrayList<>();
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/services/collector/event", exchange -> {
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            int status = body.contains("test.poison") ? 413 : 200;
+            if (status == 200) {
+                accepted.add(body);
+            }
+            byte[] answer = (status == 200 ? "{\"text\":\"Success\",\"code\":0}" : "{\"text\":\"too large\"}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, answer.length);
+            exchange.getResponseBody().write(answer);
+            exchange.close();
+        });
+        server.start();
+        long head = store.headSeq();
+        cursors.save(new AuditDelivery("splunk", head));
+        EnsAuditProperties.Splunk settings = new EnsAuditProperties.Splunk();
+        settings.setUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        settings.setToken("test-hec-token");
+        delivery.register(new SplunkHecForwarder(settings, "host-1", "certalert"));
+
+        audit.record(AuditRecord.of(AuditRecord.Category.SYSTEM, "test.before").actor(AuditRecord.Actor.system("t")));
+        audit.record(AuditRecord.of(AuditRecord.Category.SYSTEM, "test.poison").actor(AuditRecord.Actor.system("t")));
+        audit.record(AuditRecord.of(AuditRecord.Category.SYSTEM, "test.after").actor(AuditRecord.Actor.system("t")));
+
+        while (delivery.deliverOnce("splunk") > 0) {
+            // until the backlog is empty
+        }
+
+        assertThat(cursors.findById("splunk").orElseThrow().getLastSeq()).isEqualTo(store.headSeq());
+        assertThat(String.join("\n", accepted)).contains("test.before").contains("test.after")
+                .contains("audit.delivery-skipped").doesNotContain("test.poison\"");
+        assertThat(store.after(head + 3, 10)).extracting(StoredEvent::action).contains("audit.delivery-skipped");
+    }
+
     @Test
     void syslogOverTcpIsRfc5424WithOctetCounting() throws Exception {
         try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {

@@ -65,6 +65,35 @@ class SyslogForwarderTest {
         }
     }
 
+    /**
+     * AUD-1: an event over about 64 KB could never be sent as a datagram, so UDP delivery
+     * failed on it for good and held the cursor - and retention - where it was. It goes as a
+     * stub saying which event it was.
+     */
+    @Test
+    void anEventTooLongForADatagramIsSentAsAStub() throws Exception {
+        try (java.net.DatagramSocket collector = new java.net.DatagramSocket(0, java.net.InetAddress.getLoopbackAddress())) {
+            collector.setSoTimeout(5000);
+            EnsAuditProperties.Syslog settings = new EnsAuditProperties.Syslog();
+            settings.setHost("127.0.0.1");
+            settings.setPort(collector.getLocalPort());
+            settings.setProtocol("udp");
+            settings.setFacility("local0");
+            SyslogForwarder udp = new SyslogForwarder(settings, "host-1", "certalert");
+            String hash = "a".repeat(64);
+            String longLine = "{\"actor\":\"" + "\u4e2d".repeat(23_000) + "\",\"hash\":\"" + hash + "\"}";
+
+            udp.send(List.of(event(41, longLine)));
+
+            java.net.DatagramPacket packet = new java.net.DatagramPacket(new byte[65_536], 65_536);
+            collector.receive(packet);
+            String received = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
+            assertThat(packet.getLength()).isLessThanOrEqualTo(SyslogForwarder.MAX_DATAGRAM_BYTES);
+            assertThat(received).contains("\"seq\":41").contains("\"truncated\":true").contains(hash);
+            udp.close();
+        }
+    }
+
     private static SyslogForwarder forwarder(int port) {
         EnsAuditProperties.Syslog settings = new EnsAuditProperties.Syslog();
         settings.setHost("127.0.0.1");
