@@ -4078,7 +4078,7 @@ DirectoryPersistenceService one transaction per batch of entries
 
 | Concern | How it is handled |
 |---------|-------------------|
-| Directory size limits | Paged searches (`page-size`, default 500). An unpaged search silently stops at the server's limit, which here would mean quietly forgetting certificates; a search the server still cuts short (some count the limit across all pages) fails the sweep rather than ending early. |
+| Directory size limits | Paged searches (`page-size`, default 500). An unpaged search silently stops at the server's limit, which here would mean quietly forgetting certificates; a search the server still cuts short (some count the limit across all pages) fails the sweep rather than ending early. So does a server, or a proxy in front of one, that drops the paged results response control or hands back the same page again: either would have the sweep read the same entries for ever. A cookie that stays the same from page to page is fine; 389 Directory Server pages that way. |
 | Memory | Entries are streamed to a consumer a page at a time and never collected. Materialising a six-figure result set, each entry carrying certificates, would cost hundreds of megabytes before a row reached the database. |
 | Round trips | Entries are written in batches (`batch-size`, default 200): one query to load what is already held, one flush. Per entry it would be two round trips each. |
 | Insert batching | Ids come from sequences, not identity columns — Hibernate cannot batch inserts behind an identity column, since it has to round trip for each generated key. |
