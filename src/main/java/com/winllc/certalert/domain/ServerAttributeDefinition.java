@@ -19,6 +19,7 @@ import jakarta.persistence.UniqueConstraint;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.hibernate.annotations.BatchSize;
 
 /**
@@ -35,7 +36,9 @@ import org.hibernate.annotations.BatchSize;
         name = "server_attribute_definition",
         uniqueConstraints = {
             @UniqueConstraint(name = "uk_server_attribute_definition_name", columnNames = "name"),
-            @UniqueConstraint(name = "uk_server_attribute_definition_ldap", columnNames = "ldap_attribute")
+            @UniqueConstraint(name = "uk_server_attribute_definition_ldap", columnNames = "ldap_attribute"),
+            @UniqueConstraint(name = "uk_server_attribute_definition_name_key", columnNames = "name_key"),
+            @UniqueConstraint(name = "uk_server_attribute_definition_ldap_key", columnNames = "ldap_attribute_key")
         })
 public class ServerAttributeDefinition {
 
@@ -54,6 +57,17 @@ public class ServerAttributeDefinition {
     /** What to call it on the page, where the attribute's own name reads badly. */
     @Column(nullable = false, length = 120)
     private String name;
+
+    /**
+     * The attribute and the label lowercased, each under a unique constraint: LDAP attribute
+     * names are not case sensitive, and two labels differing only in case read as one, so
+     * neither may be defined twice, even by two requests at once (WEB-7, DB-9).
+     */
+    @Column(name = "ldap_attribute_key", nullable = false, length = 160)
+    private String ldapAttributeKey;
+
+    @Column(name = "name_key", nullable = false, length = 160)
+    private String nameKey;
 
     /** What it is for, shown under the control so nobody has to guess. */
     @Column(length = 500)
@@ -115,7 +129,9 @@ public class ServerAttributeDefinition {
             Instant now) {
 
         this.ldapAttribute = ldapAttribute;
+        this.ldapAttributeKey = keyOf(ldapAttribute);
         this.name = name;
+        this.nameKey = keyOf(name);
         this.description = description;
         this.type = type;
         this.multiValued = multiValued;
@@ -125,6 +141,11 @@ public class ServerAttributeDefinition {
         this.createdAt = now;
         this.updatedBy = actor;
         this.updatedAt = now;
+    }
+
+    /** What two attributes, or two labels, are compared by: the same, whatever the case. */
+    public static String keyOf(String value) {
+        return value.toLowerCase(Locale.ROOT);
     }
 
     public void update(
@@ -139,7 +160,9 @@ public class ServerAttributeDefinition {
             Instant now) {
 
         this.ldapAttribute = ldapAttribute;
+        this.ldapAttributeKey = keyOf(ldapAttribute);
         this.name = name;
+        this.nameKey = keyOf(name);
         this.description = description;
         this.type = type;
         this.multiValued = multiValued;

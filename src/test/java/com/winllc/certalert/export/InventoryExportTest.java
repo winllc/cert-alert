@@ -314,6 +314,16 @@ class InventoryExportTest {
     }
 
     @Test
+    void aBulkAddForSomebodyWhoIsNotThereIsOneNotFound() throws Exception {
+        // WEB-9: it used to come back as every server not found, as though they were missing.
+        mockMvc.perform(post("/api/v1/servers/contacts/bulk").with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"serverIds\":[" + weakServer + "," + strongServer + "],\"userId\":999999}"))
+                .andExpect(status().isNotFound());
+        assertThat(contacts.count()).isZero();
+    }
+
+    @Test
     void theCertificatesPageRendersForAnyoneSignedIn() throws Exception {
         String page = mockMvc.perform(get("/certificates").with(reader("r")))
                 .andExpect(status().isOk())

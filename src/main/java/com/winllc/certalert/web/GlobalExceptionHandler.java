@@ -5,6 +5,7 @@ import com.winllc.certalert.license.LicenseRequiredException;
 import com.winllc.certalert.service.AlreadyExistsException;
 import com.winllc.certalert.service.ProbeUnavailableException;
 import com.winllc.certalert.service.ResourceNotFoundException;
+import com.winllc.certalert.service.UniqueViolations;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Clock;
@@ -12,8 +13,10 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -72,6 +75,23 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AlreadyExistsException.class)
     public Object handleDuplicate(AlreadyExistsException e, HttpServletRequest request) {
         return respond(request, HttpStatus.CONFLICT, e.getTitle(), e.getMessage());
+    }
+
+    /**
+     * Two requests adding the same thing at once (WEB-7): both pass the check that it is not
+     * there yet, and the database's unique constraint refuses the second. That is the answer
+     * the check would have given, so it is the one given - 409, not a 500 logged as a fault.
+     * Any other constraint failing is a fault, and goes to the catch-all.
+     */
+    @ExceptionHandler({DataIntegrityViolationException.class, ConstraintViolationException.class})
+    public Object handleConstraint(RuntimeException e,
+            HttpServletRequest request, HttpServletResponse response) throws Exception {
+        if (!UniqueViolations.is(e)) {
+            return handleUnexpected(e, request, response);
+        }
+        log.debug("Unique constraint refused a write to {}: {}", request.getRequestURI(), e.toString());
+        return respond(request, HttpStatus.CONFLICT, "Already exists",
+                "That already exists. Reload to see it.");
     }
 
     /**

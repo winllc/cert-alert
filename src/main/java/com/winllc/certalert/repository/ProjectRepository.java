@@ -11,9 +11,21 @@ import org.springframework.data.repository.query.Param;
 
 public interface ProjectRepository extends JpaRepository<Project, Long> {
 
-    Optional<Project> findByNameIgnoreCase(String name);
+    /**
+     * By name, whatever its case. Through the lowercased key, which is unique: lower(name)
+     * matched two rows when two projects differed only in case, and this threw (WEB-7).
+     */
+    default Optional<Project> findByNameIgnoreCase(String name) {
+        return findByNameKey(Project.keyOf(name));
+    }
 
-    boolean existsByNameIgnoreCase(String name);
+    default boolean existsByNameIgnoreCase(String name) {
+        return existsByNameKey(Project.keyOf(name));
+    }
+
+    Optional<Project> findByNameKey(String nameKey);
+
+    boolean existsByNameKey(String nameKey);
 
     List<Project> findAllByOrderByNameAsc();
 

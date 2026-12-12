@@ -45,8 +45,10 @@ class H2SchemaTest {
 
     private static String insertAttribute(long id, String type) {
         return "INSERT INTO server_attribute_definition"
-                + " (id, name, ldap_attribute, type, multi_valued, display_order, created_at, updated_at)"
-                + " VALUES (" + id + ", 'attribute " + id + "', 'attr" + id + "', '" + type + "', FALSE, 0,"
+                + " (id, name, name_key, ldap_attribute, ldap_attribute_key, type, multi_valued, display_order,"
+                + " created_at, updated_at)"
+                + " VALUES (" + id + ", 'attribute " + id + "', 'attribute " + id + "', 'attr" + id + "', 'attr" + id
+                + "', '" + type + "', FALSE, 0,"
                 + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
     }
 }
