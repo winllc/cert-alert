@@ -4169,7 +4169,9 @@ read-only included, since the audit trail is not a licensed feature:
   last one retention deleted, chained to its hash, and the walk must end at the chain head, so
   events deleted by other means from either end are reported;
 - **Delivery**: per output, whether it is on, the last seq delivered and when, the backlog
-  and the last error;
+  and the last error. Stdout and the file are written as each event commits, by the replica
+  that commits it, so nothing waits for them: their backlog shows n/a, and their last seq and
+  error are those of the replica serving the page;
 - **SIEM API tokens**: create (shown once, with a copy button), list, revoke;
 - **Retention**, as configured.
 
@@ -4402,6 +4404,13 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### Audit delivery: no backlog for stdout and the file
+
+- **`/api/v1/admin/audit/delivery` sends `"backlog": null` for stdout and the file**, and the
+  page shows n/a. Each replica writes them as its events commit, so nothing waits for them; the
+  number it sent counted the whole trail since that replica started, and every event the other
+  replicas wrote, as waiting. Splunk and syslog still have a number.
 
 ### Every outbound connection refuses the same addresses
 

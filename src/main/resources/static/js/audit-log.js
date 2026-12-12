@@ -202,6 +202,21 @@
             });
     }
 
+    /**
+     * What an output has still to deliver. Stdout and the file have nothing waiting - each
+     * replica writes them as its events commit - and the server sends no number for them.
+     */
+    function backlog(output) {
+        if (!output.enabled) {
+            return '';
+        }
+        if (output.backlog === null || output.backlog === undefined) {
+            return '<span class="text-secondary" title="Written as each event commits, by the replica that '
+                + 'commits it: nothing waits">n/a</span>';
+        }
+        return esc(output.backlog);
+    }
+
     function loadDelivery() {
         $.getJSON(API + '/delivery')
             .done(function (status) {
@@ -213,7 +228,7 @@
                             : '<span class="badge bg-green-lt">on</span>';
                     return '<tr><td>' + esc(output.output) + '</td><td>' + state + '</td>'
                         + '<td>' + (output.enabled && output.lastSeq ? 'seq ' + esc(output.lastSeq) + ' · ' + when(output.deliveredAt) : '') + '</td>'
-                        + '<td>' + (output.enabled ? esc(output.backlog) : '') + '</td>'
+                        + '<td>' + backlog(output) + '</td>'
                         + '<td class="small text-break">' + (output.lastError ? esc(output.lastError) + ' · ' + when(output.lastErrorAt) : '') + '</td></tr>';
                 }).join(''));
             })
