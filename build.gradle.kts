@@ -171,7 +171,7 @@ tasks.withType<Test>().configureEach {
 // The accessibility gate (AccessibilityScanTest): the pages scanned with axe-core in Chromium,
 // failing on serious or critical WCAG 2.1 A/AA violations. Needs `npm ci --prefix a11y` and a
 // Chromium for Playwright first; CI's a11y job does both. Reports in build/reports/a11y.
-val a11yTest by tasks.registering(Test::class) {
+val a11yTest = tasks.register<Test>("a11yTest") {
     description = "Scans every page with axe-core in Chromium"
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs
@@ -183,7 +183,7 @@ val a11yTest by tasks.registering(Test::class) {
 // How long the expiry round-up takes over a large estate, and how many queries it asks
 // (DigestBenchmarkTest). Not part of `check`. Results in build/benchmark/digest.txt;
 // -Pprofile adds a flight recording, build/benchmark/digest.jfr.
-val benchmark by tasks.registering(Test::class) {
+val benchmark = tasks.register<Test>("benchmark") {
     description = "Times the expiry round-up over a large estate"
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs
