@@ -3,8 +3,10 @@ package com.winllc.certalert.license;
 import com.enssolutions.license.LicenseCheck;
 import com.enssolutions.license.LicenseState;
 import com.winllc.certalert.security.DirectoryPrincipalResolver;
+import com.winllc.certalert.web.ReadingPosts;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+
 import java.util.List;
 import java.util.Set;
 import org.springframework.http.server.PathContainer;
@@ -43,13 +45,10 @@ public class LicenseInterceptor implements HandlerInterceptor {
 
     private static final Set<String> SAFE = Set.of("GET", "HEAD", "OPTIONS");
 
-    /**
-     * POSTs that only read: DataTables sends its paging and filters as a body, and the
-     * inventory export is a POST because it is audited.
-     */
-    private static final List<PathPattern> READING_POSTS = List.of(
-            PathPatternParser.defaultInstance.parse("/api/v1/datatables/**"),
-            PathPatternParser.defaultInstance.parse("/api/v1/certificates/export"));
+    /** POSTs that only read (see {@link ReadingPosts}). */
+    private static final List<PathPattern> READING_POSTS = ReadingPosts.PATHS.stream()
+            .map(PathPatternParser.defaultInstance::parse)
+            .toList();
 
     private final Licensing licensing;
 

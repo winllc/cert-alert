@@ -1,14 +1,13 @@
 package com.winllc.certalert.security;
 
-import com.winllc.certalert.mailtemplate.web.EmailTemplateAdminController;
-import com.winllc.certalert.pqc.web.PqcExportController;
+import com.winllc.certalert.web.ReadingPosts;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -37,28 +36,22 @@ public final class ReadOnlyRoleFilter extends OncePerRequestFilter {
 
     private static final Set<String> SAFE = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
 
-    private static final RequestMatcher READS_BY_POST = new OrRequestMatcher(List.of(
-            // DataTables sends its paging, ordering and search as a POST.
-            PathPatternRequestMatcher.withDefaults().matcher("/api/v1/datatables/**"),
-            // Checks the chain and records that it did; changes nothing in it.
-            PathPatternRequestMatcher.withDefaults().matcher("/api/v1/admin/audit/verify"),
-            // The trail as a file: a POST only to carry the CSRF token, as it is audited (WEB-11).
-            PathPatternRequestMatcher.withDefaults().matcher("/api/v1/admin/audit/export"),
-            // A person's own saved views of the inventory: a preference, not the data.
-            PathPatternRequestMatcher.withDefaults().matcher("/api/v1/saved-views"),
-            PathPatternRequestMatcher.withDefaults().matcher("/api/v1/saved-views/*"),
-            // The inventory as a file: a POST only to carry the CSRF token and be audited; it
-            // returns what an auditor may already read row by row.
-            PathPatternRequestMatcher.withDefaults().matcher("/api/v1/certificates/export"),
-            // The post-quantum inventory, entity summary and PDF report as files, for the same reason.
-            PathPatternRequestMatcher.withDefaults().matcher(PqcExportController.INVENTORY),
-            PathPatternRequestMatcher.withDefaults().matcher(PqcExportController.ENTITIES),
-            PathPatternRequestMatcher.withDefaults().matcher(PqcExportController.REPORT),
-            // An email template rendered, as saved or as drafted: nothing is saved or sent.
-            PathPatternRequestMatcher.withDefaults().matcher(EmailTemplateAdminController.PREVIEW),
-            PathPatternRequestMatcher.withDefaults().matcher("/login"),
-            PathPatternRequestMatcher.withDefaults().matcher("/logout"),
-            PathPatternRequestMatcher.withDefaults().matcher(ConsentFilter.PATH)));
+    private static final RequestMatcher READS_BY_POST = new OrRequestMatcher(Stream.concat(
+            // The POSTs that only read the data, the same list the licence check uses.
+            ReadingPosts.PATHS.stream(),
+            Stream.of(
+                    // Checks the chain and records that it did; changes nothing in it.
+                    "/api/v1/admin/audit/verify",
+                    // The trail as a file: a POST only to carry the CSRF token, as it is audited (WEB-11).
+                    "/api/v1/admin/audit/export",
+                    // A person's own saved views of the inventory: a preference, not the data.
+                    "/api/v1/saved-views",
+                    "/api/v1/saved-views/*",
+                    "/login",
+                    "/logout",
+                    ConsentFilter.PATH))
+            .<RequestMatcher>map(path -> PathPatternRequestMatcher.withDefaults().matcher(path))
+            .toList());
 
     /** Whether this is somebody who may read everything and change nothing. */
     public static boolean isReadOnly(Authentication authentication) {

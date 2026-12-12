@@ -168,6 +168,26 @@ class LicenseModesTest {
         }
 
         @Test
+        void everyPostThatOnlyReadsStillWorks() throws Exception {
+            // WEB-3: the post-quantum exports and the template preview read, as the inventory
+            // export does, and the licence used to refuse them.
+            mockMvc.perform(post("/api/v1/pqc/export/certificates").param("format", "csv").with(reader()).with(csrf()))
+                    .andExpect(status().isOk());
+            mockMvc.perform(post("/api/v1/pqc/export/entities").param("format", "csv").with(reader()).with(csrf()))
+                    .andExpect(status().isOk());
+            mockMvc.perform(post("/api/v1/pqc/export/report").with(reader()).with(csrf()))
+                    .andExpect(status().isOk());
+            mockMvc.perform(post("/api/v1/admin/email-templates/expiring-user/preview").with(admin()).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isOk());
+            // A saved view is written, so it is still refused.
+            mockMvc.perform(post("/api/v1/saved-views").with(reader()).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"mine\",\"query\":\"\"}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error").value("license_read_only"));
+        }
+
+        @Test
         void changingAnythingIsRefused() throws Exception {
             mockMvc.perform(post("/api/v1/sync").with(admin()).with(csrf()))
                     .andExpect(status().isForbidden())
