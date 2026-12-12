@@ -146,5 +146,17 @@ for tool in docker "${PODMAN_COMPOSE[@]/#/podman:}"; do
     sed -i -e 's/^CERT_ALERT_BIND_ADDRESS=.*/CERT_ALERT_BIND_ADDRESS=127.0.0.1/' \
         -e 's/^# CERT_ALERT_PORT=.*/CERT_ALERT_PORT=9443/' "$WORK/.env"
     check "$tool" "127.0.0.1:9443"
+    if [ "$tool" = docker ]; then
+        # A memory limit for the heap to be sized from, and longer to stop than Spring's
+        # 30-second graceful shutdown.
+        (cd "$WORK" && docker compose config --format json) | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["services"]["cert-alert"]
+assert s.get("mem_limit") in (2147483648, "2147483648", "2g"), "mem_limit %r" % s.get("mem_limit")
+assert s.get("stop_grace_period") == "45s", "stop_grace_period %r" % s.get("stop_grace_period")
+assert s["healthcheck"]["start_period"] == "10m0s", "start_period %r" % s["healthcheck"]["start_period"]
+' || fail "docker: the cert-alert service lacks its memory limit, stop grace period or start period"
+        echo "  docker: mem_limit 2g, stop_grace_period 45s, start_period 600s"
+    fi
 done
 echo "ok"

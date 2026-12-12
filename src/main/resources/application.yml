@@ -926,7 +926,9 @@ ens:
     stdout: ${ENS_AUDIT_STDOUT:true}
     # A JSONL file, e.g. /var/log/ens/certalert/audit.jsonl, rotated daily or at 100 MB.
     file: ${ENS_AUDIT_FILE:}
+    # Days of rotated files to keep, and the most they may add up to (the oldest go first).
     file-keep: ${ENS_AUDIT_FILE_KEEP:30}
+    file-max-total: ${ENS_AUDIT_FILE_MAX_TOTAL:800MB}
     # 0 keeps everything. Above 0, events older than this many days are pruned daily once
     # every forwarding output has delivered them.
     retention-days: ${ENS_AUDIT_RETENTION_DAYS:0}

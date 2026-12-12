@@ -719,9 +719,14 @@ audit:
   file:
     # ENS_AUDIT_FILE=/var/log/ens/certalert/audit.jsonl, rotated daily or at 100 MB.
     enabled: false
-    # ENS_AUDIT_FILE_KEEP: rotated files kept.
+    # ENS_AUDIT_FILE_KEEP: days of rotated files kept.
     keep: 30
-    # Without persistence the file is on an emptyDir and goes with the pod.
+    # ENS_AUDIT_FILE_MAX_TOTAL: the most the rotated files may add up to; the oldest go
+    # first. Keep it below persistence.size, so a busy day cannot fill the volume.
+    maxTotal: 800MB
+    # Without persistence the file is on an emptyDir and goes with the pod. With it, one
+    # claim is shared by every pod, which each write the same file: replicaCount above 1
+    # needs the file on the emptyDir (or stdout alone).
     persistence:
       enabled: false
       size: 1Gi

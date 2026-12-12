@@ -1252,6 +1252,10 @@
             "keep": {
               "type": "integer"
             },
+            "maxTotal": {
+              "type": "string",
+              "pattern": "^[0-9]+(B|KB|MB|GB|TB)$"
+            },
             "persistence": {
               "type": "object",
               "properties": {

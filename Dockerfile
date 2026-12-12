@@ -185,9 +185,13 @@ ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError" \
 # Docker and Compose honour this; Kubernetes ignores it and wants its own probes. Liveness
 # (/livez) rather than the aggregate health, which turns DOWN when the directory is
 # unreachable; and on the application's port even when MANAGEMENT_SERVER_PORT gives the
-# actuator one of its own. Open, so it can be reached before anyone signs in.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD curl -fsS "http://localhost:${SERVER_PORT}/livez" || exit 1
+# actuator one of its own. Open, so it can be reached before anyone signs in. HTTPS when
+# plain HTTP fails, since CERT_ALERT_TLS_ENABLED=true serves the same port over TLS (its
+# certificate need not be trusted for this). Ten minutes to start, as the Helm chart allows:
+# the first start's or an upgrade's migrations on a large database take a while.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --retries=3 \
+    CMD curl -fsS "http://localhost:${SERVER_PORT}/livez" \
+        || curl -fsSk "https://localhost:${SERVER_PORT}/livez" || exit 1
 
 # exec form, so the JVM is PID 1 and receives SIGTERM directly - which is what lets Spring
 # shut down gracefully and the changelog connector stop mid-poll rather than being killed.

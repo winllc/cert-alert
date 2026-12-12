@@ -218,6 +218,19 @@ jobs:
           fi
           echo "$out" | grep -q 'x509.source=header needs x509.trustedProxies'
 
+      - name: One audit file claim is refused above one replica
+        run: |
+          # Every pod would write and roll the same file, and a ReadWriteOnce claim cannot
+          # be mounted on a second node at all.
+          if out=$(helm template cert-alert "$CHART" -f "$CHART/ci/ha-sso-values.yaml" \
+              --set audit.file.enabled=true --set audit.file.persistence.enabled=true 2>&1); then
+            echo "::error::two replicas rendered with one audit file claim"
+            exit 1
+          fi
+          echo "$out" | grep -q 'audit.file.persistence.enabled: the claim is shared by every pod'
+          helm template cert-alert "$CHART" -f "$CHART/ci/default-values.yaml" \
+            | grep -q 'ENS_AUDIT_FILE_MAX_TOTAL: "800MB"'
+
       - name: Render and validate
         run: |
           for values in "$CHART"/ci/*.yaml; do

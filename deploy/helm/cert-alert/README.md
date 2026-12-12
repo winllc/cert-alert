@@ -199,8 +199,9 @@ and a CA.
 |---|---|---|
 | `audit.stdout` | `true` | `ENS_AUDIT_STDOUT` |
 | `audit.file.enabled` | `false` | `ENS_AUDIT_FILE=/var/log/ens/certalert/audit.jsonl` |
-| `audit.file.keep` | `30` | `ENS_AUDIT_FILE_KEEP` |
-| `audit.file.persistence.*` | disabled, `1Gi` | `enabled`, `size`, `storageClass`, `accessModes`, `existingClaim`; otherwise an `emptyDir` |
+| `audit.file.keep` | `30` | `ENS_AUDIT_FILE_KEEP` (days) |
+| `audit.file.maxTotal` | `800MB` | `ENS_AUDIT_FILE_MAX_TOTAL`: the rotated files' total; keep it below `persistence.size` |
+| `audit.file.persistence.*` | disabled, `1Gi` | `enabled`, `size`, `storageClass`, `accessModes`, `existingClaim`; otherwise an `emptyDir`. One claim for every pod, so only with `replicaCount: 1` |
 | `audit.retentionDays` | `0` | `ENS_AUDIT_RETENTION_DAYS` |
 | `audit.splunk.url` / `.index` / `.sourcetype` / `.insecure` | `""` / `""` / `ens:audit` / `false` | `ENS_AUDIT_SPLUNK_*` |
 | `audit.splunk.token` | `""` | `ENS_AUDIT_SPLUNK_TOKEN` (or `existingSecret` + `existingSecretKey`, `splunk-hec-token`) |

@@ -346,6 +346,9 @@ true
 {{- if eq (lower (toString .Values.session.store)) "memory" -}}
 {{- fail "replicaCount above 1 needs sessions in the database: leave session.store empty (jdbc)." -}}
 {{- end -}}
+{{- if and .Values.audit.file.enabled .Values.audit.file.persistence.enabled -}}
+{{- fail "replicaCount above 1 with audit.file.persistence.enabled: the claim is shared by every pod, which would all write and roll the same audit file (and a ReadWriteOnce claim cannot be mounted on two nodes at all). Turn audit.file.persistence off, so each pod writes to its own emptyDir for a forwarder to tail, or use the stdout output; the database holds the whole trail either way." -}}
+{{- end -}}
 {{- end -}}
 {{- if and (or .Values.sso.oidc.enabled .Values.sso.saml.enabled) (not (regexMatch "^https?://[^/{}?#]+(/[^{}?#]*)?$" (toString .Values.sso.publicUrl))) -}}
 {{- fail "Single sign-on needs sso.publicUrl: the absolute address people reach CertAlert at, e.g. https://certalert.example.gov. The providers' addresses are built from it, never from the request's headers." -}}

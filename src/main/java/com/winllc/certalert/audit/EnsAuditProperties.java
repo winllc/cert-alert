@@ -1,6 +1,7 @@
 package com.winllc.certalert.audit;
 
 import java.time.Duration;
+import org.springframework.util.unit.DataSize;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -17,8 +18,14 @@ public class EnsAuditProperties {
     /** {@code ENS_AUDIT_FILE}: a JSONL file, rotated daily or at 100 MB. Off when empty. */
     private String file = "";
 
-    /** {@code ENS_AUDIT_FILE_KEEP}: how many rotated files to keep. */
+    /** {@code ENS_AUDIT_FILE_KEEP}: how many days of rotated files to keep. */
     private int fileKeep = 30;
+
+    /**
+     * {@code ENS_AUDIT_FILE_MAX_TOTAL}: the most the rotated files may add up to; the oldest
+     * go first. Below the chart's default 1Gi volume, so a busy day cannot fill it.
+     */
+    private DataSize fileMaxTotal = DataSize.ofMegabytes(800);
 
     /**
      * {@code ENS_AUDIT_RETENTION_DAYS}: events older than this are pruned once every
@@ -61,6 +68,14 @@ public class EnsAuditProperties {
 
     public void setFileKeep(int fileKeep) {
         this.fileKeep = fileKeep;
+    }
+
+    public DataSize getFileMaxTotal() {
+        return fileMaxTotal;
+    }
+
+    public void setFileMaxTotal(DataSize fileMaxTotal) {
+        this.fileMaxTotal = fileMaxTotal;
     }
 
     public int getRetentionDays() {

@@ -4111,7 +4111,8 @@ read-only included, since the audit trail is not a licensed feature:
 |---|---|---|
 | `ENS_AUDIT_STDOUT` | `true` | each event as one raw JSON line on stdout (logger `ens.audit`, its own appender, no prefix) |
 | `ENS_AUDIT_FILE` | empty (off) | a JSONL file, e.g. `/var/log/ens/certalert/audit.jsonl`, rotated daily or at 100 MB |
-| `ENS_AUDIT_FILE_KEEP` | `30` | rotated files kept |
+| `ENS_AUDIT_FILE_KEEP` | `30` | days of rotated files kept |
+| `ENS_AUDIT_FILE_MAX_TOTAL` | `800MB` | the most the rotated files may add up to; the oldest go first. Keep it below the volume's size |
 | `ENS_AUDIT_RETENTION_DAYS` | `0` (forever) | prune events older than this, daily, once every forwarding output has delivered them; never the newest. `cert-alert.audit.retention.*` still applies while this is 0 |
 | `ENS_AUDIT_SPLUNK_URL` | empty (off) | Splunk HEC, e.g. `https://splunk.example:8088`; posts batches of up to 100 to `/services/collector/event` |
 | `ENS_AUDIT_SPLUNK_TOKEN` / `ENS_AUDIT_SPLUNK_TOKEN_FILE` | | the HEC token, or a file holding it |
@@ -4132,6 +4133,13 @@ recorded as `audit.delivery-skipped` with its sequence number, and can be read f
 API. A syslog event too large for one UDP datagram (8 KiB) is sent as a stub carrying its
 `seq`, action, hash and size. Stdout and the file are written just after each commit. Startup logs one line per
 output saying whether it is on; the token is never logged. TLS trusts the JVM's trust store.
+
+A write to the file that fails - a full or vanished volume - is logged, shown against the
+file on the delivery panel, and turns readiness (`auditLog`) DOWN until a line is written
+again; so does a volume with under a megabyte free. The lines it missed are in the database.
+The Helm chart's audit volume is one claim for every pod, so it refuses
+`audit.file.persistence.enabled` with more than one replica: there, each pod writes to an
+emptyDir of its own for a forwarder to tail, or use stdout.
 
 Syslog over `tcp` and `tls` has no delivery acknowledgement, so it is best effort. Before each
 batch the forwarder checks that the collector has not closed the connection, and it opens a new
@@ -4326,6 +4334,22 @@ class SlackAlertNotifier implements AlertNotifier {
 
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
+
+### The audit file has a total size; the bundle has a memory limit
+
+- **The audit JSONL file's rotated copies now stop at 800 MB in all** (`ENS_AUDIT_FILE_MAX_TOTAL`,
+  Helm `audit.file.maxTotal`), the oldest going first, as well as at `ENS_AUDIT_FILE_KEEP`
+  days. Before, a busy day could fill the chart's 1Gi volume. Raise it with the volume.
+- **Readiness turns DOWN while the audit file cannot be written** (a full volume), not only
+  when its permissions forbid it.
+- **The Helm chart refuses `audit.file.persistence.enabled` with `replicaCount` above 1**: every
+  pod mounted the one claim and wrote the same file. Turn persistence off (each pod writes to
+  its own emptyDir) or use stdout.
+- **The release bundle's cert-alert container is limited to 2 GB** (`CERT_ALERT_MEMORY` in
+  `.env`), which the heap is sized from; before, it was sized from the whole host. A stop or
+  upgrade now waits 45 seconds for it to shut down, and it, the image's own health check and
+  `install.sh` allow a start 10 minutes (`CERT_ALERT_START_WAIT`, 900 seconds, for
+  `install.sh`). The image's health check also tries HTTPS, for `CERT_ALERT_TLS_ENABLED=true`.
 
 ### PostgreSQL without the postgres profile must be in UTC
 

@@ -380,7 +380,11 @@ wait_until_healthy() {
     id=$(service_container cert-alert)
     [ -n "$id" ] || die "no cert-alert container was started. See: ${COMPOSE_CMD[*]} logs cert-alert"
     say "Waiting for cert-alert to report healthy ..."
-    for _ in $(seq 1 60); do
+    # While Docker says "starting": the image allows a start 10 minutes (an upgrade's
+    # migrations on a large database), so wait a little longer than that before giving up.
+    local wait
+    wait=$(env_value CERT_ALERT_START_WAIT); wait=${wait:-900}
+    for _ in $(seq 1 $(( (wait + 4) / 5 ))); do
         # Podman runs health checks from systemd timers; running one here as well means the
         # status is current without waiting for the next tick.
         [ "$ENGINE" != podman ] || engine healthcheck run "$id" > /dev/null 2>&1 || true
