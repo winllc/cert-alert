@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 
 import com.winllc.certalert.alert.AlertDispatcher;
 import com.winllc.certalert.alert.CertificateAlert;
+import com.winllc.certalert.domain.AuditAction;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.CertificateStatus;
 import com.winllc.certalert.domain.DirectoryServer;
@@ -64,6 +65,9 @@ class DirectorySyncServiceTest {
 
     @Autowired
     private com.winllc.certalert.ldap.LdapProperties ldapProperties;
+
+    @Autowired
+    private com.winllc.certalert.repository.AuditEventRepository auditEventRepository;
 
     @BeforeAll
     static void startDirectory() {
@@ -599,6 +603,38 @@ class DirectorySyncServiceTest {
         } finally {
             ldapProperties.setBatchSize(batchSize);
             directory.delete(unwritable);
+        }
+    }
+
+    @Test
+    void aCertificateWhoseSubjectIsLongerThanItsColumnIsCachedClipped() {
+        // Its holder chose this subject; before, it failed the batch it was swept with.
+        String subject = "CN=long," + "OU=" + "u".repeat(600) + ",O=" + "o".repeat(600) + ",C=US";
+        String neighbour = directory.addUser("longneighbour", "Long Neighbour", "longneighbour@example.gov",
+                TestCertificates.expiringIn("longneighbour", Duration.ofDays(200)));
+        String holder = directory.addUser("longsubject", "Long Subject", "longsubject@example.gov",
+                TestCertificates.expiringIn("longsubject", Duration.ofDays(200)));
+        int batchSize = ldapProperties.getBatchSize();
+        ldapProperties.setBatchSize(1_000);
+        try {
+            syncService.syncUsers();
+            // A certificate new to an entry already known is audited, with its subject quoted.
+            directory.replaceCertificates(holder, TestCertificates.withSubject(subject));
+            DirectorySyncResult result = syncService.syncUsers();
+
+            assertThat(result.errors()).isZero();
+            assertThat(userRepository.findByDn(neighbour)).isPresent();
+            CachedCertificate cached = userByDn(holder).getCertificates().getFirst();
+            assertThat(cached.getSubjectDn()).hasSize(1000).startsWith("C=US,O=ooo").endsWith("...");
+            assertThat(auditEventRepository.findAll())
+                    .filteredOn(event -> event.getAction() == AuditAction.CERTIFICATE_CACHED
+                            && holder.equals(event.getSubjectDn()))
+                    .singleElement()
+                    .satisfies(event -> assertThat(event.getSummary()).hasSize(1000));
+        } finally {
+            ldapProperties.setBatchSize(batchSize);
+            directory.delete(holder);
+            directory.delete(neighbour);
         }
     }
 

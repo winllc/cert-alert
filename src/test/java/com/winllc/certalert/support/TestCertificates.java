@@ -140,6 +140,33 @@ public final class TestCertificates {
     }
 
     /**
+     * A self-signed certificate valid for a year whose subject is this DN, in X.500 string
+     * form, however long it is.
+     */
+    public static byte[] withSubject(String subjectDn) {
+        try {
+            Instant now = Instant.now();
+            X500Name name = new X500Name(subjectDn);
+            JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+                    name,
+                    BigInteger.valueOf(SERIAL.getAndIncrement()),
+                    Date.from(now.minus(Duration.ofDays(1))),
+                    Date.from(now.plus(Duration.ofDays(365))),
+                    name,
+                    KEY_PAIR.getPublic());
+            ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA")
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .build(KEY_PAIR.getPrivate());
+            return new JcaX509CertificateConverter()
+                    .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                    .getCertificate(builder.build(signer))
+                    .getEncoded();
+        } catch (OperatorCreationException | java.security.cert.CertificateException e) {
+            throw new IllegalStateException("Could not build test certificate", e);
+        }
+    }
+
+    /**
      * A self-signed certificate carrying one non-critical extension whose value is exactly
      * these bytes, well-formed or not. The JDK keeps an extension it cannot parse as raw
      * bytes, which is how a crafted value reaches the application's own parsers.

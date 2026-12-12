@@ -274,14 +274,17 @@ public class CachedCertificate {
             String subjectAlternativeNames,
             Instant cachedAt) {
         this.sha256Fingerprint = sha256Fingerprint;
-        this.serialNumber = serialNumber;
-        this.subjectDn = subjectDn;
-        this.issuerDn = issuerDn;
+        // Whatever a certificate says, clipped to the column it goes in: anybody who may
+        // publish their own certificate decides how long these are, and one that did not
+        // fit failed the batch of entries it was swept with.
+        this.serialNumber = fit(serialNumber, 100);
+        this.subjectDn = fit(subjectDn, 1000);
+        this.issuerDn = fit(issuerDn, 1000);
         this.notBefore = notBefore;
         this.notAfter = notAfter;
-        this.signatureAlgorithm = signatureAlgorithm;
-        this.hashAlgorithm = hashAlgorithm;
-        this.keyAlgorithm = keyAlgorithm;
+        this.signatureAlgorithm = fit(signatureAlgorithm, 100);
+        this.hashAlgorithm = fit(hashAlgorithm, 32);
+        this.keyAlgorithm = fit(keyAlgorithm, 50);
         this.keySize = keySize;
         this.subjectAlternativeNames = subjectAlternativeNames;
         this.cachedAt = cachedAt;
@@ -564,6 +567,11 @@ public class CachedCertificate {
 
     public boolean isRevoked() {
         return revocationStatus == RevocationStatus.REVOKED;
+    }
+
+    /** As it is, but no longer than the column: unlike truncate, an empty value stays empty. */
+    private static String fit(String value, int length) {
+        return value == null || value.length() <= length ? value : value.substring(0, length - 3) + "...";
     }
 
     private static String truncate(String value, int length) {

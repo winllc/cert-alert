@@ -156,9 +156,10 @@ public class AuditEvent {
         this.action = action;
         this.subjectType = subjectType;
         this.subjectId = subjectId;
-        this.subjectDn = subjectDn;
-        this.subjectName = subjectName;
-        this.summary = summary;
+        // Summaries quote a certificate's subject DN, which its publisher chooses the length of.
+        this.subjectDn = clip(subjectDn, 512);
+        this.subjectName = clip(subjectName, 320);
+        this.summary = clip(summary, 1000);
         this.occurredAt = occurredAt;
     }
 
