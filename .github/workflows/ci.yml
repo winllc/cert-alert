@@ -164,6 +164,9 @@ jobs:
       CHART: deploy/helm/cert-alert
       KUBECONFORM_VERSION: v0.6.7
       KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
+      # datreeio/CRDs-catalog, main on 2026-12-12. Move it on deliberately, when a newer
+      # Prometheus Operator schema is wanted.
+      CRDS_CATALOG_COMMIT: d2e317b7e8745be8edec578f8fab731be1a4a345
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -278,11 +281,12 @@ jobs:
             # renders one, so only it may skip missing schemas.
             extra=()
             case "$values" in *openshift*) extra=(-ignore-missing-schemas) ;; esac
-            # ServiceMonitor (Prometheus Operator) is validated against the CRDs catalog.
+            # ServiceMonitor (Prometheus Operator) is validated against the CRDs catalog, at a fixed
+            # commit (CRDS_CATALOG_COMMIT) so the schema cannot change under the check unseen.
             helm template cert-alert "$CHART" -f "$values" \
               | kubeconform -strict -summary -kubernetes-version 1.29.0 \
                   -schema-location default \
-                  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+                  -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$CRDS_CATALOG_COMMIT/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
                   "${extra[@]}"
             echo "::endgroup::"
           done
