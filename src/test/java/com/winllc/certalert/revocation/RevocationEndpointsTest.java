@@ -127,6 +127,40 @@ class RevocationEndpointsTest {
                         "http://crl.example.gov/5.crl");
     }
 
+    /**
+     * OUT-6: a URI holding a line break, a tab, a space or any other control character is no
+     * address, and in a certificate it is a way to write log lines of one's own into every
+     * message that names the URL - or, past a space, a second URL, since the cache keeps the
+     * list space-separated. It is not read; the good one beside it is.
+     */
+    @Test
+    void aUriHoldingAControlCharacterOrASpaceIsNotRead() {
+        java.io.ByteArrayOutputStream uris = new java.io.ByteArrayOutputStream();
+        for (String uri : java.util.List.of(
+                "http://crl.example.gov/a.crl\r\n2026-12-12T00:00:00.000Z  WARN 1 --- [main] forged: line",
+                "http://crl.example.gov/b.crl\t2026-12-12 forged",
+                "http://crl.example.gov/c.crl http://169.254.169.254/",
+                "http://crl.example.gov/d\u0000.crl",
+                "http://crl.example.gov/e\u007f.crl",
+                "http://crl.example.gov/good.crl")) {
+            uris.writeBytes(tlv(0x86, uri.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+        }
+        uris.writeBytes(tlv(0x86, new byte[] {'h', 't', 't', 'p', ':', '/', '/', 'x', (byte) 0x9b, '/'}));
+        byte[] extension = tlv(0x30, tlv(0x30, tlv(0xA0, tlv(0xA0, uris.toByteArray()))));
+        var certificate = TestCertificates.certificateOf(
+                TestCertificates.withRawExtension("forged-cdp", "2.5.29.31", extension));
+
+        assertThat(RevocationEndpoints.of(certificate).crlUrls()).containsExactly("http://crl.example.gov/good.crl");
+
+        TestCa.Issued responder = ca.issue(
+                "web05.example.gov",
+                NOW.minus(Duration.ofDays(1)),
+                NOW.plus(Duration.ofDays(364)),
+                null,
+                "http://ocsp.example.gov/\r\n2026-12-12T00:00:00.000Z  WARN 1 --- [main] forged: line");
+        assertThat(RevocationEndpoints.of(responder.certificate()).ocspUrl()).isNull();
+    }
+
     /** A length near 2^31: the sum with the offset overflowed int and passed the bounds check (OUT-1). */
     private static final byte[] HUGE_LENGTH = {0x30, (byte) 0x84, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
 

@@ -1,5 +1,6 @@
 package com.winllc.certalert.revocation;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.config.RevocationProperties;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -245,7 +246,7 @@ public class CrlStore {
             CompletableFuture<Held> holding = held.get(oldest);
             if (holding != null && holding.getNow(null) == oldestHeld && held.remove(oldest, holding)) {
                 log.debug("Dropped the CRL from {} ({} bytes, about {} on the heap) to keep what is held under "
-                        + "{} bytes and {} on the heap", oldest, oldestHeld.bytes, oldestHeld.heap(), limit, heapLimit);
+                        + "{} bytes and {} on the heap", LogSafe.oneLine(oldest), oldestHeld.bytes, oldestHeld.heap(), limit, heapLimit);
             }
             total -= oldestHeld.bytes;
             heap -= oldestHeld.heap();
@@ -299,7 +300,7 @@ public class CrlStore {
                 // Not this list's fault: nothing is remembered against it, and whoever asks
                 // next tries again.
                 log.info("Did not fetch a CRL from {}: {} other lists were downloading for longer than {}",
-                        url, DOWNLOADS_AT_ONCE, with.patience());
+                        LogSafe.oneLine(url), DOWNLOADS_AT_ONCE, with.patience());
                 held.remove(url, mine);
                 mine.complete(new Held(null, clock.instant(), 0));
                 return Optional.empty();
@@ -312,7 +313,7 @@ public class CrlStore {
             Fetched answer = verify(fetched, url, issuer);
             mine.complete(fetched);
             log.info("Fetched a CRL from {}: {} entries, {} bytes (about {} MB on the heap), next update {}",
-                    url,
+                    LogSafe.oneLine(url),
                     crl.getRevokedCertificates() == null ? 0 : crl.getRevokedCertificates().size(),
                     bytes.length,
                     fetched.heap() / (1024 * 1024),
@@ -327,11 +328,13 @@ public class CrlStore {
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
             // One unreachable distribution point is not the end of the check; the next one
             // in the certificate may answer, and an unanswered question reads as unknown.
+            // The URL is the certificate's, and the failure can quote it or the host it names,
+            // so both go on one line (OUT-6).
             if (e instanceof FetchPolicy.RefusedDestinationException) {
                 // Not a network fault: a certificate naming somewhere this will not go.
-                log.warn("Did not fetch a CRL from {}: {}", url, describe(e));
+                log.warn("Did not fetch a CRL from {}: {}", LogSafe.oneLine(url), LogSafe.oneLine(describe(e)));
             } else {
-                log.info("Could not fetch a CRL from {}: {}", url, describe(e));
+                log.info("Could not fetch a CRL from {}: {}", LogSafe.oneLine(url), LogSafe.oneLine(describe(e)));
             }
             return Optional.empty();
         } finally {
@@ -356,7 +359,7 @@ public class CrlStore {
         try {
             return holding.get(Math.max(1, patience.toNanos()), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
-            log.info("Gave up waiting {} for a CRL from {} that is still being fetched", patience, url);
+            log.info("Gave up waiting {} for a CRL from {} that is still being fetched", patience, LogSafe.oneLine(url));
             return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -390,7 +393,7 @@ public class CrlStore {
                 return Boolean.TRUE;
             } catch (GeneralSecurityException e) {
                 log.warn("The CRL at {} is not signed by {}: {}",
-                        url, issuer.getSubjectX500Principal().getName(), describe(e));
+                        LogSafe.oneLine(url), issuer.getSubjectX500Principal().getName(), LogSafe.oneLine(describe(e)));
                 return Boolean.FALSE;
             }
         });

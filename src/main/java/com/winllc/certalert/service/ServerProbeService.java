@@ -1,5 +1,6 @@
 package com.winllc.certalert.service;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.config.ProbeProperties;
 import com.winllc.certalert.domain.AuditAction;
 import com.winllc.certalert.domain.AuditEvent;
@@ -205,7 +206,10 @@ public class ServerProbeService {
             TlsEndpointProbe.Handshake handshake = probe.probe(checked, address.host(), address.port());
             result = describe(address, handshake, server.getCertificates(), latest.orElse(null), expected, now);
         } catch (EndpointProbeException e) {
-            log.info("Probe of {} for '{}' failed: {}", address, server.getDn(), e.getMessage());
+            // The host and the DN are the directory's, and the failure names the host: one line
+            // each, so an entry cannot write log lines of its own (OUT-6).
+            log.info("Probe of {} for '{}' failed: {}",
+                    LogSafe.oneLine(address), LogSafe.oneLine(server.getDn()), LogSafe.oneLine(e.getMessage()));
             result = new Result(
                     address.host(), address.port(), false, e.getMessage(),
                     null, null, null, null, List.of(), expected, Set.of(), now);

@@ -1,5 +1,6 @@
 package com.winllc.certalert.revocation;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.config.RevocationProperties;
 import com.winllc.certalert.domain.CachedCertificate;
 import com.winllc.certalert.domain.RevocationMethod;
@@ -292,7 +293,8 @@ public class RevocationChecker {
 
     private static Outcome debugged(CachedCertificate certificate, String responder, Outcome outcome) {
         if (outcome.status() == RevocationStatus.UNKNOWN) {
-            log.debug("OCSP check for {} at {}: {}", certificate.getSha256Fingerprint(), responder, outcome.detail());
+            log.debug("OCSP check for {} at {}: {}", certificate.getSha256Fingerprint(),
+                    LogSafe.oneLine(responder), LogSafe.oneLine(outcome.detail()));
         }
         return outcome;
     }

@@ -117,8 +117,18 @@ public record RevocationEndpoints(List<String> crlUrls, String ocspUrl) {
         return method.number() == 6 && java.util.Arrays.equals(method.value(), ID_AD_OCSP);
     }
 
+    /**
+     * Whether this is a URI worth keeping: one of the schemes above, and nothing in it that no
+     * URI holds (OUT-6). A space, tab, line break or other control character - or a byte past
+     * ASCII, which an IA5String cannot hold - is never part of an address; in a certificate it
+     * is somebody writing a log line of their own into every message that names the URL, or a
+     * second URL past a space, which is how the cache stores the list.
+     */
     private static boolean fetchable(String url) {
         if (url == null || url.isBlank()) {
+            return false;
+        }
+        if (url.chars().anyMatch(c -> c < 0x21 || c >= 0x7f)) {
             return false;
         }
         String lower = url.toLowerCase(Locale.ROOT);

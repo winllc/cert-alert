@@ -1,5 +1,6 @@
 package com.winllc.certalert.pqc;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.cluster.JobLocks;
 import com.winllc.certalert.config.ProbeProperties;
 import com.winllc.certalert.domain.AuditAction;
@@ -199,7 +200,9 @@ public class PqcEndpointTestService {
 
             fill(result, findings, chain, chainError, policy);
         } catch (EndpointProbeException | RefusedAddressException e) {
-            log.info("Post-quantum test of {} for '{}' did not run: {}", address, server.getDn(), e.getMessage());
+            // The host and the DN are the directory's, and the failure names the host (OUT-6).
+            log.info("Post-quantum test of {} for '{}' did not run: {}",
+                    LogSafe.oneLine(address), LogSafe.oneLine(server.getDn()), LogSafe.oneLine(e.getMessage()));
             result.failed(e.getMessage());
         }
 

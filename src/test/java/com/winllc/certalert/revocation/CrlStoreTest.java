@@ -205,6 +205,32 @@ class CrlStoreTest {
     }
 
     /**
+     * OUT-6: a distribution point kept from before such URLs were refused can still hold a
+     * line break. Fetching it fails, and the failure is logged on one line, whatever the URL -
+     * and the error quoting it - holds.
+     */
+    @Test
+    void aUrlHoldingALineBreakIsLoggedOnOneLine() {
+        String forged = "http://pki.example.gov/a.crl\r\n2026-12-12T00:00:00.000Z  WARN 1 --- [main] forged: line";
+        CrlStore store = new CrlStore(properties, FetchPolicy.of(List.of()), clock);
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(CrlStore.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> lines =
+                new ch.qos.logback.core.read.ListAppender<>();
+        lines.start();
+        logger.addAppender(lines);
+        try {
+            assertThat(store.fetch(List.of(forged), null)).isEmpty();
+        } finally {
+            logger.detachAppender(lines);
+        }
+        assertThat(lines.list).extracting(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                .singleElement(org.assertj.core.api.InstanceOfAssertFactories.STRING)
+                .startsWith("Could not fetch a CRL from http://pki.example.gov/a.crl 2026-12-12")
+                .doesNotContain("\r", "\n");
+    }
+
+    /**
      * OUT-2: what is held is weighed as the heap it takes parsed, not as downloaded. A large
      * list - 300,000 entries, as a big PKI publishes - with room on the heap for one is held
      * alone: fetching a second drops the first.

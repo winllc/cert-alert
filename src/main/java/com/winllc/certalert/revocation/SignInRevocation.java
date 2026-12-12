@@ -1,5 +1,6 @@
 package com.winllc.certalert.revocation;
 
+import com.winllc.certalert.LogSafe;
 import com.winllc.certalert.config.RevocationProperties;
 import com.winllc.certalert.domain.RevocationStatus;
 import com.winllc.certalert.security.EnsX509Properties;
@@ -255,7 +256,7 @@ public class SignInRevocation {
         BigInteger serial = certificate.getSerialNumber();
         X509CRLEntry entry = crl.getRevokedCertificate(serial);
         if (entry != null) {
-            log.debug("{} lists serial {} as revoked", where, serial.toString(16));
+            log.debug("{} lists serial {} as revoked", LogSafe.oneLine(where), serial.toString(16));
             return new Answer(RevocationStatus.REVOKED, where);
         }
         return new Answer(RevocationStatus.GOOD, where);
