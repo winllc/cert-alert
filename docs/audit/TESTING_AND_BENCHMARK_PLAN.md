@@ -180,7 +180,7 @@ Implementation status per work item is in [REMEDIATION_PLAN.md](REMEDIATION_PLAN
 | `./gradlew test` on H2 | 1,255 passed, 2 skipped | 1,543 tests, 0 failed, 10 skipped |
 | `./gradlew test` on PostgreSQL 16.15, fresh database, set up as CI does (`SPRING_DATASOURCE_*` and `CERT_ALERT_TEST_POSTGRES_URL`) | 1,256 passed, 1 skipped | 1,543 tests, 0 failed, 2 skipped (5 m 25 s) |
 | `./gradlew a11yTest` | one scan, 0 violations | two scans (root and `server.servlet.context-path=/ca`): 82 page checks, 0 WCAG violations, 0 page errors, 0 requests outside the context path |
-| GitHub Actions, manual run on the branch | n/a (audited commit's own run: all green) | run 49009416829 attempt 2: build, test-postgres (PostgreSQL 17.12), a11y, helm, release-bundle and image all green. The first attempt's build failed resolving a dependency version range from Maven Central, with no change to the build files since a run that passed; re-running the failed job passed. |
+| GitHub Actions, manual runs on the branch | n/a (audited commit's own run: all green) | Run 49009416829 attempt 2 (at `7c4545b`): build, test-postgres (PostgreSQL 17.12), a11y, helm, release-bundle and image all green. The first attempt's build failed resolving a dependency version range from Maven Central, with no change to the build files since a run that passed; re-running the failed job passed. Run 49017175533 (at `efe03e1`, which changed only CI and documents) failed one H2 test, a race in the test itself (below). Run 49018279081 at the fix, `6386beb`: build, test-postgres, a11y, helm, release-bundle and image all green; the build's H2 suite ran 1,543 tests with 0 failed and 10 skipped, test-postgres 1,543 with 0 failed and 2 skipped. |
 
 The skips on H2 are the 8 PostgreSQL-only tests (plans, migrations, the session time zone check) plus the two
 below; on PostgreSQL they are only `DevLdifGenerator` (a generator, skipped by design) and
@@ -188,6 +188,16 @@ below; on PostgreSQL they are only `DevLdifGenerator` (a generator, skipped by d
 (`CERT_ALERT_TEST_FULL_VOLUME`). That test was run separately on the final commit against a 2 MB tmpfs and passed.
 Every test therefore ran on the final commit. One existing test, `CredentialPairTest`, depended on test order (it
 failed after any class that left a server in the shared database) and was fixed (`7c4545b`).
+
+A second existing test, `PqcModuleTest.anAdministratorChoosesTheFrameworkAndEveryCertificateIsClassifiedAgain`,
+raced the reclassification that its own change of policy starts. It walked the cache without the walk's lock while
+that background walk ran, and both rewrote the day's `pqc_snapshot` rows (delete, then insert), which the table's
+primary key refuses for one of them. It passed in every local run and in two CI runs, then failed once in CI
+(run 49017175533). Every caller outside the test holds `PqcBackfill.LOCK`, so the product is not affected; the race
+had been in the test since it was written. The test now waits for the background walk to finish and walks once more
+under the lock (`6386beb`). With a 300 ms pause put between the snapshot delete and insert for this check only, the
+old test produced the `PK_PQC_SNAPSHOT` violation and the new one none; three reruns of the class without the pause
+pass.
 
 A manual run does not build the release bundle, install it with Podman, or publish anything; those steps run only on
 a pull request or a release tag, and were not exercised for this branch.

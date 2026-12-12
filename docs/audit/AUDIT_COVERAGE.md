@@ -176,7 +176,7 @@ batch was tested on its own before it was merged.
 | `./gradlew test` on PostgreSQL 16.15, set up as CI does, fresh database | 1,543 tests, 0 failed, 2 skipped |
 | `AuditHealthIndicatorTest` with `CERT_ALERT_TEST_FULL_VOLUME` on a 2 MB tmpfs | 6 tests, 0 failed, 0 skipped |
 | `./gradlew a11yTest` (root and `/ca` context path) | 82 page checks, 0 violations, 0 page errors |
-| GitHub Actions, manual runs on the branch | 49006440838 (at `9bf8f80`): all jobs green except the new PostgreSQL image scan step, which was fixed in `1e0a4bd`. 49009416829 (at `7c4545b`): all green on attempt 2; attempt 1's build failed resolving a dependency from Maven Central |
+| GitHub Actions, manual runs on the branch | 49006440838 (at `9bf8f80`): all jobs green except the new PostgreSQL image scan step, which was fixed in `1e0a4bd`. 49009416829 (at `7c4545b`): all green on attempt 2; attempt 1's build failed resolving a dependency from Maven Central. 49017175533 (at `efe03e1`): one H2 test failed on a race in the test itself, fixed in `6386beb` ([TESTING_AND_BENCHMARK_PLAN.md §7.1](TESTING_AND_BENCHMARK_PLAN.md#71-test-suites)). 49018279081 (at `6386beb`): all green, 1,543 tests on H2 and on PostgreSQL with 0 failed |
 | Load, before and after (B1), and GEN-7 at its production default | No regression; [TESTING_AND_BENCHMARK_PLAN.md §7.3-7.4](TESTING_AND_BENCHMARK_PLAN.md#73-load-before-and-after-b1) |
 
 Tools added in these stages:
