@@ -15,7 +15,7 @@ or the build files was changed. The audit added only `docs/audit/`.
 | 5. Cross-layer analysis | Done | 8 shared root causes; the P6 table-draw path traced and measured end to end |
 | 6. Reporting | Done | 9 documents in this folder |
 | 7. Remediation approval | Done | Approved as a whole ("Apply all recommended fixes") |
-| 8. Implementation | Done, with three exceptions | Every work item in small batches with regression checks; not done: W3.5's code fix and two parts of W4.6 ([REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status)) |
+| 8. Implementation | Done, with two exceptions | Every work item in small batches with regression checks; not done: W3.5's code fix and W4.6's Gradle dependency verification ([REMEDIATION_PLAN.md](REMEDIATION_PLAN.md#implementation-status)) |
 | 9. Final verification | Done, with limits (§10) | Suites, scans, CI and the before-and-after load comparison: [TESTING_AND_BENCHMARK_PLAN.md §7](TESTING_AND_BENCHMARK_PLAN.md#7-after-remediation) |
 
 Totals: 121 distinct findings (8 more merged into them by root cause): 1 Critical, 6 High, 33 Medium, 73 Low,
@@ -186,6 +186,7 @@ Tools added in these stages:
 | Trivy 0.75.0 (the version CI pins, checksum-verified) | The old and new UBI runtime bases, the application jar (`trivy rootfs`), PostgreSQL 17.11 and 17.12 images |
 | shellcheck | Release scripts |
 | Helm 3 (`lint --strict`, `template` over every CI values file) | Chart changes (OPS-11, OPS-12, OPS-10) |
+| kubeconform v0.6.7 (the version CI pins, checksum-verified) | Every chart CI values file against the pinned CRD catalog (OPS-10) |
 | H2 2.4.240 and PostgreSQL 16 by hand | AUD-4's reset statement; DB-11's runbook (an interrupted V42); AUD-13 at 200,000 legacy rows in a 320 MB heap |
 
 Findings from §9 settled during remediation:
@@ -202,6 +203,5 @@ Limits of the final verification:
 - **Release bundle and Podman.** A manual CI run does not build the release bundle, install it with Podman, or
   publish. Those steps run on a pull request or a release tag.
 - **Container images.** No container engine here, so no image was built or run locally; the CI image job did both.
-- **CRD catalog pin.** Finding the commit means reading another repository, and this session was not allowed to.
 - **Not re-run at the end.** B2 and B5 to B8, and the frontend runs F1 to F3. The F1 figures for FE-10 are from its
   own commit.
