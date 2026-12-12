@@ -67,8 +67,8 @@ load_images() {
     tag_loaded_images
 }
 
-# docker save writes a Docker Hub image under its short name (postgres:17.11-alpine), and Podman 5
-# loads a short name as localhost/postgres:17.11-alpine, not as the docker.io/library/... the compose
+# docker save writes a Docker Hub image under its short name (postgres:17.12-alpine), and Podman 5
+# loads a short name as localhost/postgres:17.12-alpine, not as the docker.io/library/... the compose
 # file runs: Podman then pulled that image from Docker Hub after all, which an offline host cannot and
 # Docker Hub's anonymous pull limit refuses. So each docker.io image of images/IMAGES that is missing
 # under that name after loading, but there under localhost/, is tagged with its own name. Docker loads

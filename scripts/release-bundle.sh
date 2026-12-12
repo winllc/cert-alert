@@ -6,7 +6,9 @@
 #
 # The image refs are the product's own images, already present locally (CI passes the one it
 # just smoke-tested, retagged to its published name). Third-party images the compose file
-# needs - PostgreSQL - are added here and pulled if absent.
+# needs - PostgreSQL - are added here: pulled by the digest deploy/postgres/Dockerfile pins,
+# so every bundle of a release ships the same, scanned image, and saved under its tag, which
+# is what the compose file names and what an air-gapped host can find after loading it.
 #
 # Writes to $OUT_DIR (default dist/release-<version>):
 #
@@ -28,7 +30,15 @@ set -euo pipefail
 
 PRODUCT=cert-alert
 # Fully qualified, like every image the compose file names: Podman has no default registry.
-POSTGRES_IMAGE=${POSTGRES_IMAGE:-docker.io/library/postgres:17.11-alpine}
+# POSTGRES_IMAGE is the name the bundle uses; POSTGRES_DIGEST, the image it must be. Both
+# default to deploy/postgres/Dockerfile's pin. Overriding POSTGRES_IMAGE alone, with no
+# digest, takes whatever that tag is.
+POSTGRES_PIN=$(awk '$1 == "FROM" { print $2; exit }' "$(dirname "$0")/../deploy/postgres/Dockerfile")
+if [ -z "${POSTGRES_IMAGE:-}" ]; then
+    POSTGRES_IMAGE=${POSTGRES_PIN%@*}
+    POSTGRES_DIGEST=${POSTGRES_DIGEST-${POSTGRES_PIN#*@}}
+fi
+POSTGRES_DIGEST=${POSTGRES_DIGEST:-}
 REQUIRE_SBOM=${REQUIRE_SBOM:-false}
 SYFT=${SYFT:-syft}
 REQUIRE_CHART=${REQUIRE_CHART:-false}
@@ -81,7 +91,18 @@ for ref in "${APP_IMAGES[@]}"; do
     docker image inspect "$ref" > /dev/null 2>&1 \
         || die "image $ref is not present locally (build or retag it first)"
 done
-if ! docker image inspect "$POSTGRES_IMAGE" > /dev/null 2>&1; then
+if [ -n "$POSTGRES_DIGEST" ]; then
+    # By digest, then named by its tag: a tag moves, and the same release built twice would
+    # otherwise ship two different, unscanned database images.
+    pinned="${POSTGRES_IMAGE%:*}@$POSTGRES_DIGEST"
+    if ! docker image inspect "$pinned" > /dev/null 2>&1; then
+        echo "Pulling $pinned"
+        docker pull "$pinned"
+    fi
+    docker tag "$pinned" "$POSTGRES_IMAGE"
+    [ "$(docker image inspect -f '{{.Id}}' "$POSTGRES_IMAGE")" = "$(docker image inspect -f '{{.Id}}' "$pinned")" ] \
+        || die "$POSTGRES_IMAGE is not $pinned"
+elif ! docker image inspect "$POSTGRES_IMAGE" > /dev/null 2>&1; then
     echo "Pulling $POSTGRES_IMAGE"
     docker pull "$POSTGRES_IMAGE"
 fi

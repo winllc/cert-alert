@@ -426,9 +426,12 @@ database:
   # Not supported on OpenShift (the image expects its own uid 70).
   embedded:
     enabled: false
+    # deploy/postgres/Dockerfile's pin: the image the release bundle ships, by digest. With a
+    # digest the tag only names it; clear the digest to run a tag of your own.
     image:
       repository: docker.io/library/postgres
-      tag: 17.11-alpine
+      tag: 17.12-alpine
+      digest: sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
       pullPolicy: IfNotPresent
     persistence:
       size: 8Gi

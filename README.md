@@ -4367,6 +4367,12 @@ Read these before upgrading. They apply to the compose bundle, the Helm chart an
   `CERT_ALERT_CA_TRUSTSTORE_PASSWORD` in `.env` (a password left in `JAVA_OPTS` still works, and
   wins). `JAVA_OPTS` is now split at spaces and nothing else: a `*` or `?` in it is passed as it
   is rather than matched against file names.
+- **The bundled PostgreSQL is 17.12** (was 17.11), the same image the Helm chart's embedded
+  database now runs, by digest (`deploy/postgres/Dockerfile`). A minor release of the same major
+  version: the database's files are used as they are, with nothing to dump or restore. 17.11's
+  image had 33 HIGH or CRITICAL operating-system vulnerabilities with fixes; 17.12's has none.
+  Each release now ships the same, scanned image however often it is built, rather than whatever
+  the tag pointed to that day.
 
 ### The audit file has a total size; the bundle has a memory limit
 
@@ -4892,8 +4898,8 @@ scripts/release-bundle.sh 1.2.3 ghcr.io/winllc/cert-alert:1.2.3   # into dist/re
 ```
 
 SBOMs are generated when `syft` is on the PATH, and the chart is packaged when `helm` is;
-`POSTGRES_IMAGE` overrides the bundled
-PostgreSQL (`postgres:17.11-alpine`).
+`POSTGRES_IMAGE` (with `POSTGRES_DIGEST`) overrides the bundled
+PostgreSQL, which is otherwise `deploy/postgres/Dockerfile`'s pin (`postgres:17.12-alpine`, by digest).
 
 **How a customer checks a download**, in the directory holding the files:
 

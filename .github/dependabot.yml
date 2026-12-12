@@ -19,6 +19,16 @@ updates:
       docker-minor-and-patch:
         update-types: [minor, patch]
 
+  # The PostgreSQL image the release bundle and the Helm chart ship (deploy/postgres/Dockerfile,
+  # pinned by digest). scripts/check-release-bundle.sh then names the other places to move with it.
+  - package-ecosystem: docker
+    directory: /deploy/postgres
+    schedule:
+      interval: weekly
+    groups:
+      docker-postgres-minor-and-patch:
+        update-types: [minor, patch]
+
   # The stand-in directory for local development (docker-compose.yml).
   - package-ecosystem: docker
     directory: /docker/389ds

@@ -118,13 +118,13 @@ registry part gets the mirror prefixed.
 {{- end }}
 
 {{- define "cert-alert.dbImage" -}}
-{{- include "cert-alert.image" (dict "image" .Values.database.embedded.image "root" . "defaultTag" "17.11-alpine") }}
+{{- include "cert-alert.image" (dict "image" .Values.database.embedded.image "root" . "defaultTag" "17.12-alpine") }}
 {{- end }}
 
 {{/* pg_dump's image for the pre-upgrade backup: its own, or the embedded database's. */}}
 {{- define "cert-alert.backupImage" -}}
 {{- if .Values.upgradeBackup.image.repository -}}
-{{- include "cert-alert.image" (dict "image" .Values.upgradeBackup.image "root" . "defaultTag" "17.11-alpine") }}
+{{- include "cert-alert.image" (dict "image" .Values.upgradeBackup.image "root" . "defaultTag" "17.12-alpine") }}
 {{- else -}}
 {{- include "cert-alert.dbImage" . }}
 {{- end -}}

@@ -172,7 +172,7 @@ and a CA.
 | `database.connectionTimeoutMs` | `null` | `CERT_ALERT_DB_CONNECTION_TIMEOUT_MS` | How long a request waits for a connection (10000) |
 | `database.leakDetectionMs` | `null` | `CERT_ALERT_DB_LEAK_DETECTION_MS` | Log where a connection held this long was taken (0, off) |
 | `database.embedded.enabled` | `false` | | **Evaluation only, no backups**: one PostgreSQL pod with a PVC |
-| `database.embedded.image.*` | `docker.io/library/postgres:17.11-alpine` | | The release bundle's PostgreSQL |
+| `database.embedded.image.*` | `docker.io/library/postgres:17.12-alpine`, by digest | | The release bundle's PostgreSQL (`deploy/postgres/Dockerfile`) |
 | `database.embedded.persistence.*` | `8Gi`, `ReadWriteOnce` | | `size`, `storageClass`, `accessModes` |
 | `database.embedded.resources`, `podSecurityContext`, `containerSecurityContext`, `nodeSelector`, `tolerations`, `affinity` | | | uid 70, read-only root filesystem |
 
@@ -508,9 +508,9 @@ embedded database is not supported on OpenShift: use an external PostgreSQL ther
 # On a connected host: the chart and the images
 helm pull oci://ghcr.io/winllc/charts/cert-alert --version X.Y.Z    # or use the .tgz from the release download
 docker pull ghcr.io/winllc/cert-alert:X.Y.Z
-docker pull postgres:17.11-alpine                                    # only for database.embedded
+docker pull docker.io/library/postgres@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67   # only for database.embedded
 # Push them to your mirror as registry.example.gov/winllc/cert-alert:X.Y.Z
-# (and registry.example.gov/library/postgres:17.11-alpine), then:
+# (and registry.example.gov/library/postgres, by the same digest), then:
 helm install cert-alert ./cert-alert-X.Y.Z.tgz -f my-values.yaml \
   --set global.imageRegistry=registry.example.gov
 ```
@@ -626,9 +626,9 @@ be rolled. What `helm rollback` cannot undo is a migration: the way back is a ba
 
   ```bash
   kubectl scale deploy/cert-alert --replicas=0
-  kubectl run pg-restore --rm -it --restart=Never --image=docker.io/library/postgres:17.11-alpine \
+  kubectl run pg-restore --rm -it --restart=Never --image=docker.io/library/postgres:17.12-alpine \
     --overrides='{"spec":{"volumes":[{"name":"b","persistentVolumeClaim":{"claimName":"cert-alert-upgrade-backups"}}],
-      "containers":[{"name":"pg-restore","image":"docker.io/library/postgres:17.11-alpine","stdin":true,"tty":true,
+      "containers":[{"name":"pg-restore","image":"docker.io/library/postgres:17.12-alpine","stdin":true,"tty":true,
       "volumeMounts":[{"name":"b","mountPath":"/backups"}],"command":["sh"]}]}}'
   # in the pod: ls -t /backups, then
   #   { echo 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;'; gunzip -c /backups/<file>; } \
