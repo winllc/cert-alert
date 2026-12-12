@@ -178,8 +178,12 @@ VOLUME /var/log/ens
 EXPOSE 8080 8443
 
 # MaxRAMPercentage rather than a fixed -Xmx: the JVM reads the container's limit, so the
-# heap follows whatever the orchestrator gives it.
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError" \
+# heap follows whatever the orchestrator gives it. G1 named, because below about 1.8 GB the
+# JVM picks SerialGC by itself, whose full collections stopped everything for up to 450 ms
+# under load where G1's longest pause was 69 ms (OPS-3). 65% rather than 75%, because G1 and
+# the rest of the process (metaspace, code, threads) took about 280 MB beyond a 1 GB heap.
+# A heap dump in /tmp on running out, before the JVM exits for a restart.
+ENV JAVA_OPTS="-XX:+UseG1GC -XX:MaxRAMPercentage=65.0 -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=128m -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp" \
     SERVER_PORT=8080
 
 # Docker and Compose honour this; Kubernetes ignores it and wants its own probes. Liveness

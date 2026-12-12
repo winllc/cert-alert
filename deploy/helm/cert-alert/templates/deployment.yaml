@@ -265,7 +265,12 @@ spec:
             {{- end }}
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            {{- with $v.tmpSizeLimit }}
+            sizeLimit: {{ . }}
+            {{- else }}
+            {}
+            {{- end }}
         - name: license-state
           {{- if include "cert-alert.licenseVolumeMounted" . }}
           # The license state is in the database; this volume is where an installation

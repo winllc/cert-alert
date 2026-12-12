@@ -84,7 +84,7 @@ The license screen shows the installation id; after the first sign-in it is also
 | `podSecurityContext` | uid/gid/fsGroup `185`, `runAsNonRoot`, `seccompProfile: RuntimeDefault` | |
 | `containerSecurityContext` | no privilege escalation, drop `ALL`, `readOnlyRootFilesystem: true` | `/tmp` is an `emptyDir` |
 | `openshift.enabled` | `false` | Drops `runAsUser`, `runAsGroup` and `fsGroup` so the restricted SCC assigns them |
-| `resources` | requests `250m`/`768Mi`, limit `1536Mi` | The heap is 75% of the memory limit |
+| `resources` | requests `250m`/`768Mi`, limit `1536Mi` | The heap is 65% of the memory limit |
 | `nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`, `priorityClassName` | empty | |
 | `terminationGracePeriodSeconds` | `45` | Graceful shutdown takes up to 30s |
 | `livenessProbe.*` | `/actuator/health/liveness`, every 20s | `enabled`, `initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold` |
@@ -190,7 +190,8 @@ and a CA.
 | `revocation.defaultOcspUrl` / `.defaultCrlUrl` | `""` | `CERT_ALERT_DEFAULT_OCSP_URL` / `CERT_ALERT_DEFAULT_CRL_URL` |
 | `banner.enabled` / `.text` / `.textColor` / `.background` / `.height` | unset | `CERT_ALERT_BANNER_*` |
 | `thresholds.warningDays` / `.criticalDays` | `null` | `CERT_ALERT_WARNING_THRESHOLD_DAYS` / `CERT_ALERT_CRITICAL_THRESHOLD_DAYS` |
-| `javaOpts` | `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` | `JAVA_OPTS` |
+| `javaOpts` | `-XX:+UseG1GC -XX:MaxRAMPercentage=65.0 -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=128m -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp` | `JAVA_OPTS`; G1, the heap at 65%, a heap dump in `/tmp` on running out. A JFR recording: see values.yaml |
+| `tmpSizeLimit` | `2Gi` | The `/tmp` emptyDir's limit: room for a heap dump |
 | `schedulerThreads` | `null` (8) | `CERT_ALERT_SCHEDULER_THREADS` |
 
 ### Audit logging (ens-audit/1)

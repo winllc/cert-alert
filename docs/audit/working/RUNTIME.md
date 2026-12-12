@@ -152,3 +152,52 @@ Result: every /users load issues GET /api/v1/stats/users exactly once (3 of 3 lo
 The "stats/users x2" in the page survey above was a capture artifact: pages.js waits only for the `load` event after sign-in,
 so the landing /users page's still-pending stats response was recorded against the first surveyed page (also /users).
 GEN-6 duplicate claim refuted; the layout-wide unread-count and changelog calls remain (Informational).
+## OPS-3: SerialGC against G1 under load (W3.4, measured during remediation)
+
+Measured on the isolated runtime harness only: localhost, the test and demo profiles,
+synthetic directory data (3,000 people and 1,000 servers), H2. Each run drove the same nine
+scenarios at concurrency 1, 10 and 50 for 12 seconds each (`run-load.sh`).
+
+- **Collectors.** The first run used SerialGC, which the JVM picks by itself in a 1,536 MiB
+  container (reproduced earlier inside a cgroup). The second used G1.
+- **Heap.** Gradle's test task fixed the heap at 1 GiB in both runs, so the comparison is of
+  collectors at the same heap. The 75% against 65% sizing was not measured directly.
+- **Instruments.** GC logging (`-Xlog:gc*`), Native Memory Tracking and `ps` RSS at the end
+  of the load.
+- **Environment.** A 4-CPU, 16 GB container with no cgroup memory limit. The test profile
+  logs `com.winllc.certalert` at DEBUG, which adds allocation to both runs equally.
+
+| | SerialGC | G1 |
+|---|---|---|
+| GC pauses | 1,681 | 698 |
+| Total pause time | 15.4 s | 4.3 s |
+| Median pause | 5.8 ms | 4.6 ms |
+| p99 pause | 117.8 ms | 37.1 ms |
+| Longest pause | 448.9 ms | 69.1 ms |
+| Full collections | 10 | 0 |
+| RSS at the end | 1,163,276 KB | 1,339,836 KB |
+| NMT committed: total | 900 MB | 1,116 MB |
+| NMT committed: heap | 526 MB | 680 MB |
+| NMT committed: GC structures | 2 MB | 73 MB |
+| NMT committed: metaspace | 163 MB | 163 MB |
+| NMT committed: code | 112 MB | 91 MB |
+
+Request latency was mixed between the runs and noisy at this length (12 s per scenario).
+G1 was faster on the certificates API at concurrency 10 and 50, and on the post-quantum
+page at concurrency 50. SerialGC was faster on the people table at concurrency 10 and 50.
+The raw lines are in the scratch area (`load-serial.txt`, `load-g1.txt`) and are not
+repeated here. Throughput is not the reason for the change. The longest pauses are, and so
+is the memory G1 needs beyond the heap, about 280 MB over a 1 GB heap: at 75% of 1,536 MiB
+(1,152 MiB of heap), heap plus overhead would approach the limit.
+
+Chosen: `-XX:+UseG1GC -XX:MaxRAMPercentage=65.0 -XX:MaxMetaspaceSize=256m
+-XX:MaxDirectMemorySize=128m -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError
+-XX:HeapDumpPath=/tmp`. The G1 run above used the metaspace and direct-memory caps. Peak
+metaspace was 163 MB committed. A local check confirmed that the heap dump is written
+before ExitOnOutOfMemoryError ends the process.
+
+Not measured:
+- RSS inside a real 1,536 MiB cgroup at 65% (no container engine in this environment);
+- a full sweep against a large directory, and PDF exports, under the new options.
+
+`TESTING_AND_BENCHMARK_PLAN.md` B2/B6 describe how to take both.

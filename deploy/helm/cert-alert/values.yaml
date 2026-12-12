@@ -92,7 +92,8 @@ openshift:
   # embedded database and the test pod), so the restricted-v2 SCC assigns them.
   enabled: false
 
-# The JVM sizes its heap to 75% of the memory limit (JAVA_OPTS, below).
+# The JVM sizes its heap to 65% of the memory limit (JAVA_OPTS, below); the rest is for
+# G1, metaspace, code and threads, which took about 280 MB beside a 1 GB heap under load.
 resources:
   requests:
     cpu: 250m
@@ -632,9 +633,18 @@ metrics:
 # ens-audit/1 JSON either way.
 logFormat: json
 
-# JAVA_OPTS. Replaces the image default, so keep the heap setting. caTruststore adds its
-# -Djavax.net.ssl.* options to whatever is here.
-javaOpts: "-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
+# JAVA_OPTS. Replaces the image default, so keep the collector and heap settings.
+# caTruststore adds its -Djavax.net.ssl.* options to whatever is here. G1 is named because
+# below about 1.8 GB the JVM would pick SerialGC itself, whose full collections stop
+# everything for hundreds of milliseconds. A heap dump goes to /tmp (tmpSizeLimit) when the
+# heap runs out, and survives the container's restart within the pod (kubectl cp it out).
+# For a continuous flight recording to read after an incident, add
+#   -XX:StartFlightRecording=disk=true,maxsize=100m,maxage=6h,settings=default,filename=/tmp/cert-alert.jfr,dumponexit=true
+javaOpts: "-XX:+UseG1GC -XX:MaxRAMPercentage=65.0 -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=128m -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp"
+
+# The /tmp emptyDir: room for a heap dump (about the heap's size) and Tomcat's temporary
+# files. Past it, the kubelet evicts the pod.
+tmpSizeLimit: 2Gi
 
 # CERT_ALERT_SCHEDULER_THREADS (default 8): the threads the scheduled jobs share (sweeps,
 # refresh, revocation, round-up, cleanups, outboxes). Raising it may need a larger

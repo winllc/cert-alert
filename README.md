@@ -518,8 +518,13 @@ when what you want is volume — a hundred thousand people to watch the paged sw
 Notes on the image:
 
 - It runs as **uid 185**, not root — the base image's own user. Nothing it does needs privilege.
-- `JAVA_OPTS` defaults to `-XX:MaxRAMPercentage=75.0`, so the heap follows whatever limit
-  the orchestrator sets rather than a number baked in at build time.
+- `JAVA_OPTS` defaults to G1 with `-XX:MaxRAMPercentage=65.0`, so the heap follows whatever
+  limit the orchestrator sets rather than a number baked in at build time, with metaspace
+  and direct memory capped and a heap dump written to `/tmp` if the heap runs out. G1 is
+  named because below about 1.8 GB the JVM picks SerialGC by itself: under the same load
+  on a 1 GB heap, SerialGC's longest pause was 449 ms (ten full collections) and G1's 69 ms.
+  For a flight recording to read after an incident, add
+  `-XX:StartFlightRecording=disk=true,maxsize=100m,maxage=6h,settings=default,filename=/tmp/cert-alert.jfr,dumponexit=true`.
 - The JVM is PID 1 and receives `SIGTERM` directly, which is what lets Spring shut down
   gracefully and the changelog connector stop between changes rather than mid-batch.
 - **Probe `/actuator/health/liveness` and `/actuator/health/readiness`, not
