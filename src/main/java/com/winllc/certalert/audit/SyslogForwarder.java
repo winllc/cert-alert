@@ -8,6 +8,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -57,9 +58,12 @@ public class SyslogForwarder implements AuditForwarder {
     private final String hostname;
     private final String appName;
 
-    private Socket socket;
+    // Volatile: close() reads them without the monitor, while a send may hold it.
+    private volatile Socket socket;
     /** The TCP socket under {@link #socket} (the same one without tls). */
-    private Socket raw;
+    private volatile Socket raw;
+    /** Set by {@link #close}: the connection was closed on purpose, not lost. */
+    private volatile boolean closeRequested;
     private long lastUsed;
     /** The batch last written on the current connection, and one written on a connection that then broke. */
     private List<StoredEvent> lastBatch = List.of();
@@ -222,11 +226,16 @@ public class SyslogForwarder implements AuditForwarder {
     }
 
     private Socket connection() throws IOException {
+        if (closeRequested) {
+            // Closed while nothing was being sent: start afresh, with nothing to resend.
+            closeRequested = false;
+            disconnect();
+        }
         if (socket != null) {
             if (!socket.isConnected() || socket.isClosed() || peerClosed(socket)) {
                 broken();
             } else if (System.nanoTime() - lastUsed > TimeUnit.MILLISECONDS.toNanos(IDLE_RECONNECT_MILLIS)) {
-                close();
+                disconnect();
                 lastBatch = List.of();
             } else {
                 return socket;
@@ -234,6 +243,12 @@ public class SyslogForwarder implements AuditForwarder {
         }
         Socket plain = new Socket();
         raw = plain;
+        if (closeRequested) {
+            // close() ran after the check above and may have missed this socket: it sets the flag
+            // before it reads raw, and this reads the flag after setting raw, so one of the two sees it.
+            disconnect();
+            throw new SocketException("the syslog output was closed");
+        }
         plain.connect(new InetSocketAddress(host, port), TIMEOUT_MILLIS);
         plain.setSoTimeout(TIMEOUT_MILLIS);
         plain.setKeepAlive(true);
@@ -257,15 +272,30 @@ public class SyslogForwarder implements AuditForwarder {
             resend = lastBatch;
         }
         lastBatch = List.of();
-        close();
+        disconnect();
     }
 
-    @Override
-    public synchronized void close() {
-        closeQuietly(socket);
+    /** Closes the connection and forgets it. Under the monitor, by the thread sending. */
+    private void disconnect() {
         closeQuietly(raw);
+        closeQuietly(socket);
         socket = null;
         raw = null;
+    }
+
+    /**
+     * Closes the connection now, without waiting for a send in progress: not synchronized, so a
+     * shutdown is not held up for the write timeout behind a send blocked on a collector that
+     * stopped reading (AUD-16). Closing the TCP socket under the send fails its write or connect
+     * at once, and the send then fails as for a lost connection. The plain socket is closed
+     * before the TLS one, whose close would otherwise wait for the blocked writer's lock to send
+     * its close_notify. A send after this connects afresh.
+     */
+    @Override
+    public void close() {
+        closeRequested = true;
+        closeQuietly(raw);
+        closeQuietly(socket);
     }
 
     private static void closeQuietly(Socket s) {
