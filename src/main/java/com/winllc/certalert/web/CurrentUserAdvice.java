@@ -42,18 +42,30 @@ public class CurrentUserAdvice {
     private final ObjectProvider<DemoAccounts> demoAccounts;
     private final ObjectProvider<com.winllc.certalert.security.EnsSecurityProperties> ens;
     private final ObjectProvider<AllowedBaseDnService> allowedBaseDns;
+    private final com.winllc.certalert.ldap.ChangelogProperties changelog;
 
     public CurrentUserAdvice(
             Licensing licensing,
             DemoProperties demoProperties,
             ObjectProvider<DemoAccounts> demoAccounts,
             ObjectProvider<com.winllc.certalert.security.EnsSecurityProperties> ens,
-            ObjectProvider<AllowedBaseDnService> allowedBaseDns) {
+            ObjectProvider<AllowedBaseDnService> allowedBaseDns,
+            com.winllc.certalert.ldap.ChangelogProperties changelog) {
         this.licensing = licensing;
         this.demoProperties = demoProperties;
         this.demoAccounts = demoAccounts;
         this.ens = ens;
         this.allowedBaseDns = allowedBaseDns;
+        this.changelog = changelog;
+    }
+
+    /**
+     * Whether the changelog connector is switched on, so the header carries its badge - and its
+     * script asks where the connector has got to - only where there is a connector to ask about.
+     */
+    @ModelAttribute("changelogEnabled")
+    public boolean changelogEnabled() {
+        return changelog.isEnabled();
     }
 
     /**

@@ -24,10 +24,11 @@ import org.springframework.security.web.context.RequestAttributeSecurityContextR
  * kept, so an asset request never touches the session store.
  *
  * <p>Nor does Spring Security's {@code Cache-Control: no-cache, no-store} go on them, which had
- * every page view download every asset again. They are served {@code no-cache} (set under
- * {@code spring.web.resources}) with an ETag made from their content: a browser keeps them and
- * asks each time whether they have changed, and is answered 304 without the body until a
- * release changes one. Not by their modification time: the jar is built reproducibly, so every
+ * every page view download every asset again. The pages link scripts, stylesheets and libraries
+ * at addresses that name their content, kept for a year (see {@code StaticAssetHandlers});
+ * anything else is served {@code no-cache} (set under {@code spring.web.resources}) with an ETag
+ * made from its content: a browser keeps it and asks each time whether it has changed, and is
+ * answered 304 without the body until a release changes it. Not by their modification time: the jar is built reproducibly, so every
  * file in every release has the same one, and a browser asking "changed since?" would be told
  * no after an upgrade. The pages themselves keep {@code no-store}. With sessions in the
  * database the session filter passes these requests by too (see {@code SessionStoreConfig}):
@@ -46,12 +47,17 @@ public class StaticAssetsConfig {
                 || path.startsWith("/webjars/") || path.equals("/favicon.ico");
     }
 
-    /** An ETag from each asset's content, and a 304 where the browser already has it. */
+    /**
+     * An ETag from each asset's content, and a 304 where the browser already has it. A weak one:
+     * the same content goes out gzipped or not (server.compression), which a strong ETag would
+     * have to tell apart - and Tomcat leaves a response with a strong ETag uncompressed.
+     */
     @Bean
     public org.springframework.boot.web.servlet.FilterRegistrationBean<org.springframework.web.filter.ShallowEtagHeaderFilter>
             staticAssetsEtag() {
-        var registration = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(
-                new org.springframework.web.filter.ShallowEtagHeaderFilter());
+        var filter = new org.springframework.web.filter.ShallowEtagHeaderFilter();
+        filter.setWriteWeakETag(true);
+        var registration = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(filter);
         registration.addUrlPatterns("/css/*", "/js/*", "/img/*", "/webjars/*", "/favicon.ico");
         return registration;
     }

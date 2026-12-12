@@ -177,7 +177,7 @@
     </main>
 </div>
 
-<div th:replace="~{fragments/layout :: scripts}"></div>
+<div th:replace="~{fragments/layout :: scripts(dataTables=true)}"></div>
 <script th:src="@{/js/server-contacts.js}"></script>
 <script th:src="@{/js/server-attributes.js}"></script>
 <script th:src="@{/js/audit-table.js}"></script>

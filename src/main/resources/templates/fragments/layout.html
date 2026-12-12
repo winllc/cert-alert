@@ -28,7 +28,7 @@
          route to one. Tabler bundles the Bootstrap it is built on, so it comes first and
          DataTables' Bootstrap 5 integration layers on top. -->
     <link rel="stylesheet" th:href="@{/webjars/tabler__core/dist/css/tabler.min.css}">
-    <link rel="stylesheet" th:href="@{/webjars/datatables/css/dataTables.bootstrap5.css}">
+    <link rel="stylesheet" th:href="@{/webjars/datatables/css/dataTables.bootstrap5.min.css}">
     <link rel="stylesheet" th:href="@{/css/app.css}">
     <!--/*
       The classification banners, top and bottom.
@@ -303,9 +303,10 @@
             </div>
             <div class="col-auto ms-auto d-print-none">
                 <div class="btn-list align-items-center">
-                    <!-- Only appears when the changelog connector is enabled and licensed. -->
+                    <!-- Only there when the changelog connector is switched on and licensed: sync.js
+                         asks the connector's status only where it finds this badge. -->
                     <span id="changelog-status" class="d-none"
-                          th:if="${@licensing.isEnabled('changelog-sync')}"></span>
+                          th:if="${changelogEnabled == true and @licensing.isEnabled('changelog-sync')}"></span>
                     <th:block th:if="${sync}">
                         <span id="sync-status" class="text-secondary small" role="status" aria-live="polite"></span>
                         <button type="button" id="sync-now" class="btn btn-primary"
@@ -344,10 +345,14 @@
     </div>
 </div>
 
+<!-- The pages with a table call this as scripts(dataTables=true); the rest do without DataTables,
+     which nothing loads until a page's own ready callback builds a table. -->
 <div th:fragment="scripts">
     <script th:src="@{/webjars/jquery/jquery.min.js}"></script>
-    <script th:src="@{/webjars/datatables/js/dataTables.js}"></script>
-    <script th:src="@{/webjars/datatables/js/dataTables.bootstrap5.js}"></script>
+    <th:block th:if="${dataTables == true}">
+        <script th:src="@{/webjars/datatables/js/dataTables.min.js}"></script>
+        <script th:src="@{/webjars/datatables/js/dataTables.bootstrap5.min.js}"></script>
+    </th:block>
     <script th:src="@{/webjars/tabler__core/dist/js/tabler.min.js}"></script>
     <script th:src="@{/js/directory-table.js}"></script>
     <script th:src="@{/js/filter-panel.js}"></script>

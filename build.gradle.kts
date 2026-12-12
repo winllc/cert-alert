@@ -101,7 +101,8 @@ dependencies {
 
     // Front-end assets ship in the jar rather than loading from a CDN: this runs against
     // directories on networks that have no route to one.
-    runtimeOnly("org.webjars:webjars-locator-lite")
+    // On the compile classpath so StaticAssetHandlers can ask which version of a library the jar holds.
+    implementation("org.webjars:webjars-locator-lite")
     runtimeOnly("org.webjars:jquery:4.0.0")
     runtimeOnly("org.webjars:datatables:3.0.4")
     // Tabler (MIT) is the admin template the UI is built on; it bundles the Bootstrap 5

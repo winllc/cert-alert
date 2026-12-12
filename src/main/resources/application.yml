@@ -61,13 +61,20 @@ spring:
   jackson:
     default-property-inclusion: non_null
 
-  # What the pages are made of: kept by the browser, which asks whether each has changed
-  # and is answered 304 by its content's ETag until a release changes it. Not by modification
-  # time, which is the same for every file of every release in a reproducibly built jar.
-  # Served on a filter chain of their own that never reads the session (StaticAssetsConfig).
-  # The pages themselves are never cached.
+  # What the pages are made of. Scripts, stylesheets and libraries are linked at addresses
+  # that name their content (/js/app-<md5>.js, /webjars/jquery/4.0.0/...), which the browser
+  # keeps for a year without asking again: see StaticAssetHandlers. Everything else here -
+  # images, the favicon, and any address that does not name this release's content - is kept
+  # by the browser, which asks whether it has changed and is answered 304 by its content's
+  # ETag. Not by modification time, which is the same for every file of every release in a
+  # reproducibly built jar. Served on a filter chain of their own that never reads the session
+  # (StaticAssetsConfig). The pages themselves are never cached.
   web:
     resources:
+      chain:
+        # Rewrites the pages' @{...} links to those addresses. On already wherever the library
+        # locator is on the classpath; said here so that does not decide it.
+        enabled: true
       cache:
         use-last-modified: false
         cachecontrol:
@@ -119,6 +126,13 @@ server:
   port: 8080
   error:
     include-message: never
+
+  # Stylesheets and scripts go out gzipped where the browser accepts it: tabler.min.css is 635 KB
+  # as it is and about 80 KB compressed. Pages and JSON are left as they are. Off if a proxy in
+  # front already compresses (CERT_ALERT_COMPRESSION=false); compressing twice gains nothing.
+  compression:
+    enabled: ${CERT_ALERT_COMPRESSION:true}
+    mime-types: text/css,text/javascript,application/javascript
 
   # Redirects say "/login", not "http://<the host this server thinks it has>/login". Behind a
   # proxy that does not pass the original host and scheme on (or before

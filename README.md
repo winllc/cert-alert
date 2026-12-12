@@ -4291,6 +4291,22 @@ class SlackAlertNotifier implements AlertNotifier {
 Read these before upgrading. They apply to the compose bundle, the Helm chart and a plain
 `java -jar` alike.
 
+### Scripts and stylesheets are kept by address and sent gzipped
+
+- **Pages link scripts, stylesheets and libraries at addresses that name their content**:
+  `/js/sync-<md5>.js`, `/webjars/jquery/4.0.0/jquery.min.js`. The browser keeps such an address
+  for a year (`Cache-Control: max-age=31536000, public, immutable`) and asks nothing on later
+  pages; a release that changes a file changes its address. Images, the favicon and the plain
+  addresses are still `no-cache` with an ETag, as before. During a rolling update a replica asked
+  for the other release's address serves the file it has, `no-cache`, rather than a 404.
+- **CSS and JavaScript go out gzipped** where the browser accepts it. If a proxy in front
+  already compresses, `CERT_ALERT_COMPRESSION=false` (`server.compression.enabled`) leaves it to
+  the proxy. Asset ETags are now weak (`W/"..."`), as a compressed and an uncompressed copy share one.
+- **DataTables is loaded only on the pages with a table** (people, servers, post-quantum and the
+  two details pages), in its minified build.
+- **The header's changelog badge, and its status request, appear only when the changelog
+  connector is switched on** (`cert-alert.ldap.changelog.enabled`) as well as licensed.
+
 ### Sign-in asks the directory; the audit export is a POST; health details are an administrator's
 
 - **Certificate and single sign-on sign-ins read the matched entry from the directory** (see

@@ -10,6 +10,7 @@ import com.winllc.certalert.repository.DirectoryServerRepository;
 import com.winllc.certalert.repository.DirectoryUserRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -161,6 +162,26 @@ class LayoutTest {
                 .contains(String.format("%064x", 42L), "SHA256withRSA")
                 .containsPattern("aria-expanded=\"false\"\\s+data-bs-target=\"#cert-more-0\"\\s+aria-controls=\"cert-more-0\"")
                 .contains("class=\"collapse\" id=\"cert-more-0\"");
+    }
+
+    /**
+     * DataTables is loaded by the pages that build a table and no others, and its minified build;
+     * the changelog badge, whose script asks the connector's status, is left out while the
+     * connector is off.
+     */
+    @Test
+    void onlyThePagesWithATableLoadDataTables() throws Exception {
+        for (String path : List.of("/users", "/servers", "/pqc", "/users/" + userId)) {
+            assertThat(page(path, admin())).as(path)
+                    .contains("/webjars/datatables/js/dataTables.min.js", "/webjars/datatables/js/dataTables.bootstrap5.min.js")
+                    .doesNotContain("/webjars/datatables/js/dataTables.js");
+        }
+        for (String path : List.of("/certificates", "/admin", "/admin/audit", "/admin/integrations", "/notifications")) {
+            assertThat(page(path, admin())).as(path)
+                    .contains("/webjars/jquery/jquery.min.js", "/js/sync.js")
+                    .doesNotContain("/webjars/datatables/js/");
+        }
+        assertThat(page("/users", admin())).doesNotContain("id=\"changelog-status\"");
     }
 
     private String page(String path, RequestPostProcessor who) throws Exception {
