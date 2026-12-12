@@ -61,7 +61,10 @@
     function loadTokens() {
         $.getJSON(TOKENS).done(function (tokens) {
             $('#api-tokens tbody').html(tokens.length ? tokens.map(function (token) {
-                var badge = {active: 'bg-green-lt', expired: 'bg-yellow-lt', revoked: 'bg-secondary-lt'}[token.state];
+                // Out-ranked: its creator's roles no longer allow any of its scopes, which it
+                // never gets back - refused like an expired one.
+                var badge = {active: 'bg-green-lt', expired: 'bg-yellow-lt', 'out-ranked': 'bg-orange-lt',
+                    revoked: 'bg-secondary-lt'}[token.state] || 'bg-secondary-lt';
                 var revoke = token.state !== 'active' || readOnly ? ''
                     : '<button type="button" class="btn btn-sm btn-outline-danger api-token-revoke" data-id="'
                         + esc(token.id) + '" aria-label="Revoke token ' + esc(token.name) + '">Revoke</button>';

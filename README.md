@@ -3527,7 +3527,11 @@ curl -H "Authorization: Bearer cat_…" \
   created without one, the most that may be asked for, and the age at which any token stops
   working; `0` removes it.
 - **Refused** (401, `error="invalid_token"`) when unknown, revoked, past its expiry, out-ranked,
-  or off (`cert-alert.api.tokens-enabled: false`).
+  or off (`cert-alert.api.tokens-enabled: false`). The Integrations page lists each token by
+  the same tests: *revoked*; *expired* (past its own expiry, or older than `max-lifetime`);
+  *out-ranked* (its creator's roles, as their sign-ins have narrowed them, allow none of its
+  scopes, which it never gets back); otherwise *active*. The live directory is read only when
+  a token is used, so a creator gone or disabled since shows only then.
 - **Rate-limited** per token, per replica: `cert-alert.api.requests-per-minute` (300); beyond
   it, 429 with `Retry-After`. The limit applies before the creator's entry is read, so a client
   over it costs the directory nothing.

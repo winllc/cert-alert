@@ -252,8 +252,7 @@ public class ApiTokens {
         if (token.isRevoked()) {
             return refuse(token, Refusal.REVOKED, now, null);
         }
-        Duration max = maxLifetime();
-        if (token.isExpired(now) || (max != null && !now.isBefore(token.getCreatedAt().plus(max)))) {
+        if (pastItsLifetime(token, now)) {
             return refuse(token, Refusal.EXPIRED, now, null);
         }
         // Before the directory is asked anything: a client over its rate costs it nothing.
@@ -280,12 +279,7 @@ public class ApiTokens {
         }
         Set<ApiScope.Role> ceiling = token.getCreatorRoles();
         ceiling.retainAll(rolesFrom(creator.roles()));
-        Set<ApiScope> effective = EnumSet.noneOf(ApiScope.class);
-        for (ApiScope scope : ApiScope.expand(token.getScopes())) {
-            if (scope.allowedFor(ceiling)) {
-                effective.add(scope);
-            }
-        }
+        Set<ApiScope> effective = scopesWithin(token, ceiling);
         if (effective.isEmpty()) {
             return refuse(token, Refusal.CREATOR_ROLE_GONE, now, "the creator no longer holds a role its scopes need");
         }
@@ -294,6 +288,44 @@ public class ApiTokens {
         }
         return new Outcome(
                 new ApiTokenAuthentication(token.getId(), token.getName(), token.getCreatedBy(), effective), null, 0);
+    }
+
+    /**
+     * What a use of this token would meet, as the token list shows it (WEB-14): {@code revoked};
+     * {@code expired}, past its own expiry or older than {@code cert-alert.api.max-lifetime}
+     * whatever expiry it carries; {@code out-ranked}, its creator's roles as they were last
+     * narrowed allowing none of its scopes, which a token never gets back; otherwise
+     * {@code active}. The tests {@link #authenticate} makes, in its order, short of the live
+     * directory, which is read when the token is used rather than for every row of a list.
+     */
+    public String stateOf(ApiToken token, Instant now) {
+        if (token.isRevoked()) {
+            return "revoked";
+        }
+        if (pastItsLifetime(token, now)) {
+            return "expired";
+        }
+        if (scopesWithin(token, token.getCreatorRoles()).isEmpty()) {
+            return "out-ranked";
+        }
+        return "active";
+    }
+
+    /** Past its own expiry, or older than the maximum lifetime, whatever expiry it was given. */
+    private boolean pastItsLifetime(ApiToken token, Instant now) {
+        Duration max = maxLifetime();
+        return token.isExpired(now) || (max != null && !now.isBefore(token.getCreatedAt().plus(max)));
+    }
+
+    /** The token's scopes these roles still allow: none, and it is refused. */
+    private static Set<ApiScope> scopesWithin(ApiToken token, Set<ApiScope.Role> roles) {
+        Set<ApiScope> effective = EnumSet.noneOf(ApiScope.class);
+        for (ApiScope scope : ApiScope.expand(token.getScopes())) {
+            if (scope.allowedFor(roles)) {
+                effective.add(scope);
+            }
+        }
+        return effective;
     }
 
     /**

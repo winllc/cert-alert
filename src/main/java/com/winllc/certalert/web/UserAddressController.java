@@ -6,6 +6,7 @@ import com.winllc.certalert.repository.DirectoryUserRepository;
 import com.winllc.certalert.repository.UserEmailAliasRepository;
 import com.winllc.certalert.security.DirectoryPrincipal;
 import com.winllc.certalert.security.DirectoryPrincipalResolver;
+import com.winllc.certalert.security.ReadOnlyRoleFilter;
 import com.winllc.certalert.security.SecurityProperties;
 import com.winllc.certalert.service.ResourceNotFoundException;
 import com.winllc.certalert.service.UserEmailAliasService;
@@ -131,6 +132,12 @@ public class UserAddressController {
 
     private boolean mayEdit(Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {
+            return false;
+        }
+        // An auditor reads everything and changes nothing (ReadOnlyRoleFilter refuses the
+        // request whatever this says), so the page offers them nothing that would be refused
+        // - with contact-editors at AUTHENTICATED too, as ServerAccessPolicy does (WEB-14).
+        if (ReadOnlyRoleFilter.isReadOnly(authentication)) {
             return false;
         }
         if (securityProperties.getContactEditors() == SecurityProperties.ContactEditors.AUTHENTICATED) {

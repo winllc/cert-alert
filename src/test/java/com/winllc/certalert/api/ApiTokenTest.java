@@ -25,7 +25,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectOutputStream;
 import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -336,6 +339,9 @@ class ApiTokenTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("no longer holds")));
         mockMvc.perform(get("/api/v1/certificates").header("Authorization", bearer(reader))).andExpect(status().isOk());
+        // And the list says so, rather than calling a token nothing will accept active (WEB-14).
+        assertThat(listedState(runner)).isEqualTo("out-ranked");
+        assertThat(listedState(reader)).isEqualTo("active");
 
         // Put back in the group and signed in as an administrator again: the token does not
         // get back what it lost.
@@ -497,6 +503,39 @@ class ApiTokenTest {
         mockMvc.perform(get("/api/v1/certificates").header("Authorization", bearer(old)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.detail").value("This API token has expired"));
+        // Listed as what a use of it meets, not as active (WEB-14).
+        assertThat(listedState(old)).isEqualTo("expired");
+    }
+
+    /**
+     * The list is as of the application's clock, the one authentication reads, not the
+     * system's (WEB-14): a token with no expiry of its own is active until it is a year old,
+     * and expired from then on.
+     */
+    @Test
+    void theListIsAsOfTheApplicationsClock() throws Exception {
+        String token = create("certificates:read");
+        Long id = idOf(token);
+        jdbc.update("UPDATE api_token SET expires_at = NULL WHERE id = ?", id);
+        Instant made = tokens.list().stream().filter(t -> t.getId().equals(id)).findFirst().orElseThrow().getCreatedAt();
+        Authentication admin = signedIn("uid=admin," + EmbeddedDirectory.PEOPLE_DN, DirectoryPrincipal.AuthenticationMethod.LDAP);
+
+        ApiTokenAdminController aDayOn = new ApiTokenAdminController(tokens, Clock.fixed(made.plus(Duration.ofDays(1)), ZoneOffset.UTC));
+        ApiTokenAdminController aYearOn = new ApiTokenAdminController(tokens, Clock.fixed(made.plus(Duration.ofDays(366)), ZoneOffset.UTC));
+        assertThat(aDayOn.list(admin)).filteredOn(row -> row.id().equals(id)).singleElement()
+                .extracting(ApiTokenAdminController.TokenRow::state).isEqualTo("active");
+        assertThat(aYearOn.list(admin)).filteredOn(row -> row.id().equals(id)).singleElement()
+                .extracting(ApiTokenAdminController.TokenRow::state).isEqualTo("expired");
+    }
+
+    /** The state the token list shows an administrator for this token. */
+    private String listedState(String secret) throws Exception {
+        String body = mockMvc.perform(get(ApiTokenAdminController.PATH).with(admin()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        List<String> states = com.jayway.jsonpath.JsonPath.read(body, "$[?(@.id == " + idOf(secret) + ")].state");
+        assertThat(states).hasSize(1);
+        return states.getFirst();
     }
 
     @Test
