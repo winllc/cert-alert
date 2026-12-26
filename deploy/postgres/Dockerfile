@@ -5,4 +5,4 @@
 # Dependabot's docker ecosystem keeps the pin current, and so there is one place that names
 # the image. CI's "One PostgreSQL image" step fails when any of those others disagree with it,
 # and the image job scans it.
-FROM docker.io/library/postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+FROM docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
